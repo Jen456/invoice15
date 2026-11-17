@@ -122,6 +122,16 @@ class TestTabla:
         assert paginas.LIMITES['respaldo']['texto'] == 'PDF, JPG, PNG, XLSX o CSV, hasta 8 MB.'
         assert paginas.LIMITES['peticion'] == {'bytes': 10 * 1024 * 1024}
 
+    def test_limite_de_la_importacion_de_auxiliares(self):
+        """El de `tipo=auxiliares` (U4) sale de auxiliares.py, donde P1 lo fija tras la medida K8; no del de la tabla."""
+        from core.contabilidad import auxiliares
+        mb = 1024 * 1024
+        limite = paginas.LIMITES['auxiliares']
+        assert (limite['bytes'], limite['filas'], limite['extensiones']) == (
+            auxiliares.MAX_BYTES, auxiliares.MAX_FILAS, ['.csv', '.xlsx'])
+        assert limite['texto'] == (f'CSV (UTF-8) o XLSX, hasta {auxiliares.MAX_BYTES // mb} MB y '
+                                   + f'{auxiliares.MAX_FILAS:,}'.replace(',', ' ') + ' filas.')
+
 
 class TestPlantillas:
 

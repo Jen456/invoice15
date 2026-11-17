@@ -15,6 +15,14 @@ capacidades.py:
 Todo servicio de auxiliares lee el detalle que vale para una línea con apertura.detalle_de (en una apertura confirmada
 vale la copia fijada, no el auxiliar que la cuenta declara hoy). Las inserciones por lotes están permitidas aquí
 (lotes.MODULOS_CON_LOTES)."""
+from core.contabilidad import lectura_tabular
+
+# Límite de la importación de auxiliares (`POST apertura/<id>/importar/` con `tipo=auxiliares`). P1 lo fija aquí tras la
+# medida K8 de decisiones.md (si 20 000 filas pasan de 20 s, se queda en el de la tabla: 2 MB y 5 000 filas) y lo usa al
+# leer el archivo. paginas.LIMITES['auxiliares'] lo anuncia a la pantalla (U4, `fp.pagina.limites.auxiliares`): los dos
+# nombres no cambian.
+MAX_BYTES = lectura_tabular.MAX_BYTES
+MAX_FILAS = lectura_tabular.MAX_FILAS
 
 
 def evaluar(ev):

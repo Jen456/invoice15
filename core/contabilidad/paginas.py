@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from django.urls import path
 from django.views.generic import TemplateView
 
+from core.contabilidad import auxiliares
 from core.contabilidad import capacidades as cap
 from core.contabilidad import lectura_tabular, respaldos
 from core.security.menu import ESTRUCTURA
@@ -27,12 +28,20 @@ from core.tenancy.pestanas import empresa_cambiada
 
 API = '/contabilidad/api/'
 MB = 1024 * 1024
-# Lo que la interfaz anuncia y comprueba antes de enviar un archivo (el servidor lo vuelve a comprobar todo). `peticion`
-# es el tope de nginx por petición: por encima responde un 413 en HTML, que el cliente común convierte en un aviso.
+
+
+def _tabla(max_bytes, max_filas):
+    return {'bytes': max_bytes, 'filas': max_filas, 'extensiones': ['.csv', '.xlsx'],
+            'texto': f'CSV (UTF-8) o XLSX, hasta {max_bytes // MB} MB y ' + f'{max_filas:,}'.replace(',', ' ') + ' filas.'}
+
+
+# Lo que la interfaz anuncia y comprueba antes de enviar un archivo (el servidor lo vuelve a comprobar todo). `tabla`: el
+# plan de cuentas y los saldos de la apertura; `auxiliares`: la importación de auxiliares, con el límite que fije P1 en
+# auxiliares.py. `peticion` es el tope de nginx por petición: por encima responde un 413 en HTML, que el cliente común
+# convierte en un aviso.
 LIMITES = {
-    'tabla': {'bytes': lectura_tabular.MAX_BYTES, 'filas': lectura_tabular.MAX_FILAS, 'extensiones': ['.csv', '.xlsx'],
-              'texto': f'CSV (UTF-8) o XLSX, hasta {lectura_tabular.MAX_BYTES // MB} MB y '
-                       + f'{lectura_tabular.MAX_FILAS:,}'.replace(',', ' ') + ' filas.'},
+    'tabla': _tabla(lectura_tabular.MAX_BYTES, lectura_tabular.MAX_FILAS),
+    'auxiliares': _tabla(auxiliares.MAX_BYTES, auxiliares.MAX_FILAS),
     'respaldo': {'bytes': respaldos.MAX_BYTES, 'extensiones': ['.pdf', '.jpg', '.jpeg', '.png', '.xlsx', '.csv'],
                  'texto': f'PDF, JPG, PNG, XLSX o CSV, hasta {respaldos.MAX_BYTES // MB} MB.'},
     'peticion': {'bytes': 10 * MB},
