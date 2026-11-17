@@ -1,0 +1,291 @@
+"""Archivos inválidos en las tres subidas del recorrido contable: importar el plan de cuentas, importar los saldos de la
+apertura y los respaldos de la apertura (core/contabilidad/lectura_tabular.py, respaldos.py, importar_cuentas.py y
+apertura_importar.py).
+
+La orden pide que un archivo inválido muestre un error comprensible y conserve el formulario. En el servidor eso es, para
+cada clase de archivo y cada ruta:
+
+- 400 en JSON con el texto que dice la causa: en `error` con su `codigo`, como antes, y SIEMPRE en `errores.archivo`, que
+  es donde la pantalla pinta el error de cada campo (los respaldos ya respondían así; las dos importaciones no);
+- nada guardado: ni lote o respaldo, ni archivo en la carpeta privada de la empresa, ni evento, ni auditoría;
+- la misma `clave` sirve después con un archivo bueno: la pantalla reintenta sin cambiarla.
+
+Y los textos que no decían la causa: el XLSX que crece al abrirse y el XLS antiguo como respaldo, el texto en UTF-16, el
+CSV separado por tabuladores o por barras (antes se aceptaba como una tabla de una columna), la celda que no cabe y el JSON
+subido como tabla. Además, los topes de peso y de filas del lector se piden por llamada (los usará la importación de los
+auxiliares). Las defensas del lector las prueba enteras tests/test_cuentas_importacion.py. Datos ficticios."""
+import functools
+import io
+import os
+import zipfile
+from types import SimpleNamespace
+
+import openpyxl
+import pytest
+from django.conf import settings as configuracion
+
+from core.contabilidad import api, apertura_importar, importar_cuentas, lectura_tabular
+from core.contabilidad.models import ImportacionApertura, ImportacionCuentas
+from core.tenancy.models import AuditLog
+from tests import ayudas_contables as ayudas
+from tests import helpers
+from tests.test_apertura_importar import PDF, imagen, saldos_con_entidad, subir as subir_saldos
+from tests.test_apertura_preparar import creada, en, eventos, leer, API as API_APERTURA
+from tests.test_cuentas_importacion import csv_de, subir as subir_plan, xlsx_con, xlsx_de
+
+pytestmark = pytest.mark.django_db
+
+MB = lectura_tabular.MB
+ENCABEZADOS = ('Código', 'Nombre', 'Debe', 'Haber')
+TABLA = (ENCABEZADOS, ('1.1.01', 'Caja', '100.00', ''), ('3.1.01', 'Capital social', '', '100.00'))
+EN_TEXTO = 'Código;Nombre;Debe;Haber\r\n1.1.01;Caja;100,00;\r\n3.1.01;Capital social;;100,00\r\n'
+SIN_TILDES = 'Codigo;Nombre;Debe;Haber\r\n1.1.01;Caja;100,00;\r\n'
+XLS = b'\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1' + b'\x00' * 64   # la firma de un XLS (o DOC) de antes de 2007
+
+
+# ---------------------------------------------------------------- archivos de prueba
+
+@functools.lru_cache(maxsize=None)
+def libro_que_crece():
+    """Un XLSX válido, de los que salen de una hoja de cálculo, que pesa menos de 2 MB y ocupa más de 20 MB al abrirlo: una
+    hoja de 60 000 filas con textos repetidos (se comprimen muy bien)."""
+    libro = openpyxl.Workbook(write_only=True)
+    hoja = libro.create_sheet()
+    for n in range(60000):
+        hoja.append([f'1.1.{n:05d}', 'Cuenta de respaldo con un nombre largo ' * 3, n, n * 2, 'observación ' * 6])
+    salida = io.BytesIO()
+    libro.save(salida)
+    datos = salida.getvalue()
+    with zipfile.ZipFile(io.BytesIO(datos)) as comprimido:
+        assert sum(parte.file_size for parte in comprimido.infolist()) > lectura_tabular.MAX_DESCOMPRIMIDO
+    assert len(datos) < lectura_tabular.MAX_BYTES
+    return datos
+
+
+@functools.lru_cache(maxsize=None)
+def tabla_con_demasiado_texto(filas_de_mas=1):
+    """Un XLSX de pocos kilobytes cuya tabla trae más texto del que cabe en un archivo de 2 MB (40 columnas de 300
+    caracteres); con `filas_de_mas=0`, justo el que cabe."""
+    columnas, celda = lectura_tabular.MAX_COLUMNAS, 'N' * lectura_tabular.CELDA_MAX
+    caben = lectura_tabular.MAX_CARACTERES // (columnas * len(celda))
+    return xlsx_de(['Código', 'Nombre', *(f'Columna {n}' for n in range(3, columnas + 1))],
+                   *([[celda] * columnas] * (caben + filas_de_mas)))
+
+
+NO_ES_UN_LIBRO = {'saldos.csv': EN_TEXTO.encode()}                                       # un ZIP cualquiera
+DE_WORD = {'[Content_Types].xml': b'<Types/>', 'word/document.xml': b'<w:document/>'}   # un DOCX también es un ZIP
+
+
+# clase de archivo → (contenido, caso del lector, `codigo` de la respuesta, datos de su texto). Los casos son los de
+# lectura_tabular.TEXTOS; el texto de cada uno lo da la importación (el plan habla de cuentas; la apertura, de saldos).
+TABLAS = {
+    'vacio': lambda: (b'', 'vacio', 'formato', {}),
+    'solo_saltos_de_linea': lambda: (b'\r\n\r\n', 'vacio', 'formato', {}),
+    'solo_encabezados': lambda: (csv_de(ENCABEZADOS), 'sin_filas', 'formato', {}),
+    # otro tipo de archivo
+    'pdf': lambda: (PDF, 'formato', 'formato', {}),
+    'imagen_png': lambda: (imagen('PNG'), 'formato', 'formato', {}),
+    'pagina_html': lambda: (b'<html><body><table><tr><td>1</td></tr></table></body></html>', 'formato', 'formato', {}),
+    'json': lambda: (b'{"cuentas": [{"codigo": "1.1.01", "nombre": "Caja"}]}', 'formato', 'formato', {}),
+    'json_por_lineas': lambda: (b'{"codigo": "1.1.01", "debe": 100}\n{"codigo": "3.1.01", "haber": 100}\n', 'formato',
+                                'formato', {}),
+    'xls_antiguo': lambda: (XLS, 'xls', 'formato', {}),
+    'zip_que_no_es_un_libro': lambda: (xlsx_con(NO_ES_UN_LIBRO), 'formato', 'formato', {}),
+    'documento_de_word': lambda: (xlsx_con(DE_WORD), 'formato', 'formato', {}),
+    # dañado
+    'xlsx_cortado': lambda: (xlsx_de(*TABLA)[:len(xlsx_de(*TABLA)) // 2], 'formato', 'formato', {}),
+    'xlsx_con_entidades_xml': lambda: (saldos_con_entidad(), 'xlsx_declaraciones', 'formato', {}),
+    'csv_con_comillas_sin_cerrar': lambda: (b'Codigo;Nombre;Debe;Haber\r\n1.1.01;"Caja;100,00;\r\n3.1.01;Capital;;100,00\r\n',
+                                            'comillas', 'formato', {'fila': 2}),
+    # una celda que el lector de CSV no llega a leer: un texto enorme, o unas comillas sin cerrar con mucho archivo detrás
+    'csv_con_una_celda_enorme': lambda: (b'Codigo;Nombre;Debe;Haber\r\n1.1.01;' + b'x' * 200_000 + b';100,00;\r\n',
+                                         'celda_larga', 'formato', {'fila': 2}),
+    'csv_con_comillas_sin_cerrar_y_mucho_detras': lambda: (
+        b'Codigo;Nombre;Debe;Haber\r\n1.1.01;Caja;100,00;\r\n1.1.02;"Bancos;50,00;\r\n'
+        + b''.join(b'9.%05d;Cuenta de relleno;1,00;\r\n' % n for n in range(6000)), 'celda_larga', 'formato', {'fila': 3}),
+    # otra codificación
+    'csv_en_windows_1252': lambda: (EN_TEXTO.encode('cp1252'), 'codificacion', 'formato', {}),
+    'csv_en_utf16_con_bom': lambda: (EN_TEXTO.encode('utf-16'), 'codificacion', 'formato', {}),
+    'csv_en_utf16_sin_bom': lambda: (EN_TEXTO.encode('utf-16-le'), 'codificacion', 'formato', {}),
+    'csv_en_utf16_sin_bom_ni_tildes': lambda: (SIN_TILDES.encode('utf-16-be'), 'codificacion', 'formato', {}),
+    'texto_unicode_de_la_hoja_de_calculo': lambda: (EN_TEXTO.replace(';', '\t').encode('utf-16'), 'codificacion',
+                                                    'formato', {}),
+    'csv_con_un_nul': lambda: (b'Codigo;Nombre;Debe;Haber\r\n1.1.01;Ca\x00ja;100,00;\r\n', 'formato', 'formato', {}),
+    # otro separador
+    'csv_con_tabuladores': lambda: (EN_TEXTO.replace(';', '\t').encode(), 'separador', 'formato',
+                                    {'separador': 'tabuladores'}),
+    'csv_con_tabuladores_y_comas_en_el_encabezado': lambda: (
+        'Código\tNombre, detalle\tDebe\tHaber\r\n1.1.01\tCaja, bancos\t100,00\t\r\n'.encode(), 'separador', 'formato',
+        {'separador': 'tabuladores'}),
+    'csv_con_barras': lambda: (EN_TEXTO.replace(';', '|').encode(), 'separador', 'formato',
+                               {'separador': 'barras verticales (|)'}),
+    # demasiado grande
+    'pesa_mas_de_2_mb': lambda: (csv_de(*TABLA) + b'\r\n' * MB, 'archivo_grande', 'archivo_grande', {}),
+    'xlsx_que_crece_al_abrirse': lambda: (libro_que_crece(), 'descomprimido', 'archivo_grande', {}),
+    'tabla_con_demasiado_texto': lambda: (tabla_con_demasiado_texto(), 'demasiado_texto', 'archivo_grande', {}),
+    'mas_de_5000_filas': lambda: (csv_de(ENCABEZADOS, *((f'9.{n:05d}', f'Cuenta {n}', '1.00', '') for n in range(5001))),
+                                  'demasiadas_filas', 'demasiadas_filas', {}),
+    'mas_de_40_columnas': lambda: (csv_de([f'c{n}' for n in range(41)], ['1'] * 41), 'demasiadas_columnas', 'formato', {}),
+}
+
+
+# ---------------------------------------------------------------- ayudas
+
+def archivos_de(empresa):
+    """Los archivos que hay en la carpeta privada de la empresa, con su ruta dentro de ella."""
+    raiz = os.path.join(configuracion.MEDIA_ROOT, 'privado', 'empresas', str(empresa.uuid))
+    return sorted(os.path.relpath(os.path.join(carpeta, nombre), raiz)
+                  for carpeta, _, nombres in os.walk(raiz) for nombre in nombres)
+
+
+def auditadas(empresa):
+    return AuditLog.objects.filter(company=empresa).count()
+
+
+def negativa(lector, *args, **kwargs):
+    with pytest.raises(api.ErrorApi) as error:
+        lector(*args, **kwargs)
+    return error.value
+
+
+@pytest.fixture
+def web(client, empresa, admin):
+    ayudas.plan_minimo(empresa)
+    helpers.iniciar_sesion(client, admin, empresa=empresa)
+    return client
+
+
+@pytest.fixture(params=['plan', 'saldos'])
+def importacion(request, web, empresa):
+    """Cada una de las dos importaciones, con lo que las distingue: su ruta, sus textos, un archivo bueno y el rastro que
+    deja en la empresa (lotes, archivos guardados, eventos de la apertura y su versión, auditoría)."""
+    if request.param == 'plan':
+        return SimpleNamespace(
+            textos=importar_cuentas.TEXTOS, bueno=csv_de(('Código', 'Nombre'), ('7', 'Cuentas de orden')),
+            subir=lambda contenido, clave: subir_plan(web, empresa, contenido, clave=clave),
+            rastro=lambda: (en(empresa, ImportacionCuentas.objects.count), archivos_de(empresa), auditadas(empresa)))
+    abierta = creada(web, empresa)
+    return SimpleNamespace(
+        textos={**lectura_tabular.TEXTOS, **apertura_importar.TEXTOS_LECTOR}, bueno=csv_de(*TABLA),
+        subir=lambda contenido, clave: subir_saldos(web, empresa, abierta['id'], contenido, clave=clave),
+        rastro=lambda: (en(empresa, ImportacionApertura.objects.count), archivos_de(empresa), auditadas(empresa),
+                        eventos(empresa, abierta['id']),
+                        leer(web, f'{API_APERTURA}{abierta["id"]}/', empresa)['apertura']['version']))
+
+
+# ---------------------------------------------------------------- importar el plan y los saldos
+
+class TestTablaInvalida:
+
+    @pytest.mark.parametrize('clase', list(TABLAS))
+    def test_dice_la_causa_en_el_campo_del_archivo_y_no_guarda_nada(self, importacion, clase):
+        contenido, caso, codigo, datos = TABLAS[clase]()
+        texto = importacion.textos[caso].format(**datos) if datos else importacion.textos[caso]
+        antes = importacion.rastro()
+        respuesta = importacion.subir(contenido, 'archivo-invalido-0001')
+        assert respuesta.status_code == 400, respuesta.content[:300]
+        assert respuesta['Content-Type'] == 'application/json'
+        # el texto de siempre con su código y, además, en el campo del archivo: una sola regla para la pantalla
+        assert respuesta.json() == {'error': texto, 'codigo': codigo, 'errores': {'archivo': [texto]}}
+        assert importacion.rastro() == antes   # ni lote, ni archivo en el disco, ni evento, ni auditoría
+        # la misma clave vale para reintentar con un archivo bueno
+        buena = importacion.subir(importacion.bueno, 'archivo-invalido-0001')
+        assert buena.status_code == 200, buena.content[:300]
+        assert buena.json()['repetido'] is False and buena.json()['lote']['estado'] == 'vista_previa'
+        lotes, archivos = importacion.rastro()[:2]
+        assert (lotes, len(archivos)) == (antes[0] + 1, len(antes[1]) + 1)
+
+    def test_los_textos_dicen_la_causa(self):
+        """Lo que cada texto nuevo le dice al usuario, con los del lector común (las dos importaciones no los cambian)."""
+        for textos in (lectura_tabular.TEXTOS, importar_cuentas.TEXTOS,
+                       {**lectura_tabular.TEXTOS, **apertura_importar.TEXTOS_LECTOR}):
+            assert 'tabuladores' in textos['separador'].format(separador='tabuladores') and 'XLSX' in textos['separador']
+            assert 'fila 7' in textos['celda_larga'].format(fila=7) and 'comillas' in textos['celda_larga']
+            assert 'UTF-8' in textos['codificacion']
+        assert set(lectura_tabular.CASOS) <= set(importar_cuentas.TEXTOS)
+
+
+class TestSeparadorYJson:
+    """Solo se rechaza lo que no es una tabla separada por `;` o `,`: lo demás se sigue leyendo como antes."""
+
+    def test_tabuladores_y_barras(self):
+        for contenido, separador in (('Código\tNombre\r\n1\tActivo\r\n', 'tabuladores'),
+                                     ('\r\n\r\nCódigo\tNombre\r\n1\tActivo\r\n', 'tabuladores'),   # tras filas en blanco
+                                     ('Código|Nombre\r\n1|Activo\r\n', 'barras verticales (|)')):
+            error = negativa(lectura_tabular.leer, contenido.encode())
+            assert (error.codigo, str(error)) == ('formato', lectura_tabular.TEXTOS['separador'].format(separador=separador))
+            assert error.errores == {'archivo': [str(error)]}
+        # un tabulador al borde de una celda es un espacio de más; una barra en una tabla de varias columnas, un texto;
+        # y una tabla de una sola columna sin tabuladores ni barras se lee (le faltarán columnas al elegirlas)
+        assert lectura_tabular.leer('Código\t;Nombre\r\n1;Activo\r\n'.encode())[1] == ['Código', 'Nombre']
+        assert lectura_tabular.leer('Código;Debe|Haber\r\n1;2\r\n'.encode())[1] == ['Código', 'Debe|Haber']
+        assert lectura_tabular.leer('Código Nombre\r\n1 Activo\r\n'.encode())[1] == ['Código Nombre']
+        # en los datos no se mira: un nombre con un tabulador dentro se lee con un espacio
+        assert lectura_tabular.leer('Código;Nombre\r\n1;Caja\tchica\r\n'.encode())[2][0]['c'] == ['1', 'Caja chica']
+
+    def test_un_json_no_es_una_tabla(self):
+        for contenido in (b'{"codigo": "1"}', b'[{"codigo": "1"}, {"codigo": "2"}]', b'\xef\xbb\xbf  [1, 2, 3]\n',
+                          b'[' * 100_000):
+            error = negativa(lectura_tabular.leer, contenido)
+            assert (error.codigo, str(error)) == ('formato', lectura_tabular.TEXTOS['formato']), contenido[:20]
+        # lo que empieza por un corchete o una llave y no es JSON sigue siendo un CSV
+        assert lectura_tabular.leer('[Código];[Nombre]\r\n1;Activo\r\n'.encode())[1] == ['[Código]', '[Nombre]']
+        assert lectura_tabular.leer('{Código};Nombre\r\n1;Activo\r\n'.encode())[1] == ['{Código}', 'Nombre']
+
+    def test_utf16_solo_si_lo_parece(self):
+        assert lectura_tabular.es_utf16(EN_TEXTO.encode('utf-16')) and lectura_tabular.es_utf16(EN_TEXTO.encode('utf-16-be'))
+        assert lectura_tabular.es_utf16(SIN_TILDES.encode('utf-16-le'))
+        for contenido in (b'', EN_TEXTO.encode(), EN_TEXTO.encode('cp1252'), b'\x00' * 64, imagen('PNG'), PDF,
+                          b'\xff\xfe' + imagen('PNG'), b'Codigo;Nombre\r\n1;Ca\x00ja\r\n'):
+            assert not lectura_tabular.es_utf16(contenido), contenido[:20]
+        # un binario con ceros sigue siendo «no se pudo leer», no «otra codificación»
+        error = negativa(lectura_tabular.leer, b'\x01\x02\x00\x00\xff\xfe\x00\x03' * 8)
+        assert str(error) == lectura_tabular.TEXTOS['formato']
+
+
+# ---------------------------------------------------------------- topes por llamada
+
+class TestTopesPorLlamada:
+    """`leer(datos, textos, max_bytes=…, max_filas=…)`: cada importación pide su peso y sus filas; sin pedirlos valen los de
+    siempre (2 MB y 5 000 filas), que son los del plan de cuentas y los saldos."""
+
+    def test_filas(self):
+        datos = csv_de(*TABLA)   # dos filas de datos
+        assert len(lectura_tabular.leer(datos, max_filas=2)[2]) == 2
+        error = negativa(lectura_tabular.leer, datos, max_filas=1)
+        assert (error.codigo, str(error)) == ('demasiadas_filas',
+                                              'El archivo tiene más de 1 filas: divídelo e impórtalo por partes.')
+        assert error.errores == {'archivo': [str(error)]}
+        # por encima del tope de siempre
+        muchas = csv_de(ENCABEZADOS, *((f'9.{n:05d}', f'Auxiliar {n}', '1.00', '') for n in range(5001)))
+        assert negativa(lectura_tabular.leer, muchas).codigo == 'demasiadas_filas'
+        assert len(lectura_tabular.leer(muchas, max_filas=20_000)[2]) == 5001
+        error = negativa(lectura_tabular.leer, muchas, max_filas=5_000)
+        assert str(error) == lectura_tabular.TEXTOS['demasiadas_filas'] and '5 000' in str(error)
+
+    def test_peso(self):
+        datos = csv_de(*TABLA) + b'\r\n' * MB   # algo más de 2 MB
+        assert negativa(lectura_tabular.leer, datos).codigo == 'archivo_grande'
+        assert len(lectura_tabular.leer(datos, max_bytes=5 * MB)[2]) == 2
+        error = negativa(lectura_tabular.leer, datos, max_bytes=MB + MB // 2)
+        assert (error.codigo, str(error)) == ('archivo_grande',
+                                              'El archivo pesa más de 1,5 MB: deja solo la hoja de la tabla o divídelo.')
+        assert error.errores == {'archivo': [str(error)]}
+
+    def test_el_texto_que_se_guarda_sigue_al_peso(self):
+        """El tope del texto de la tabla es lo que cabe en el archivo más grande que se acepta: con otro peso, otro tope."""
+        pasada, justa = tabla_con_demasiado_texto(), tabla_con_demasiado_texto(0)
+        assert negativa(lectura_tabular.leer, pasada).codigo == 'archivo_grande'
+        assert len(lectura_tabular.leer(pasada, max_bytes=5 * MB)[2]) == len(lectura_tabular.leer(justa)[2]) + 1
+        error = negativa(lectura_tabular.leer, justa, max_bytes=MB)
+        assert (error.codigo, str(error)) == ('archivo_grande', lectura_tabular.TEXTOS['demasiado_texto'])
+
+    def test_quien_pide_otros_topes_da_sus_textos(self):
+        textos = {'archivo_grande': 'El archivo de auxiliares pesa más de 5 MB.',
+                  'demasiadas_filas': 'El archivo trae más de 20 000 auxiliares.', 'no_es_un_caso': 'x'}
+        datos = csv_de(*TABLA)
+        assert str(negativa(lectura_tabular.leer, datos, textos, max_filas=1)) == textos['demasiadas_filas']
+        assert str(negativa(lectura_tabular.leer, datos, textos, max_bytes=10)) == textos['archivo_grande']
+        # y los de siempre no cambian por pedir topes en otra lectura
+        assert '2 MB' in lectura_tabular.TEXTOS['archivo_grande'] and '5 000' in lectura_tabular.TEXTOS['demasiadas_filas']
+        assert lectura_tabular.leer(datos) == lectura_tabular.leer(datos, max_bytes=5 * MB, max_filas=20_000)

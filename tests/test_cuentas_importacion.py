@@ -254,6 +254,12 @@ def rechazo(respuesta, estado, codigo):
     return respuesta.status_code == estado and respuesta.json()['codigo'] == codigo
 
 
+def del_archivo(texto, codigo='formato'):
+    """El cuerpo del 400 de un archivo que no se acepta: el texto en `error` con su código y, además, en `errores.archivo`,
+    donde la pantalla pinta el error de cada campo (tests/test_archivos_invalidos.py lo prueba clase por clase)."""
+    return {'error': texto, 'codigo': codigo, 'errores': {'archivo': [texto]}}
+
+
 @pytest.fixture
 def entrar(client, empresa, admin):
     helpers.iniciar_sesion(client, admin, empresa=empresa)
@@ -314,7 +320,7 @@ class TestLectura:
         """No se adivina dónde terminaba el texto: se rechaza el archivo diciendo la fila, en vez de importar otra cosa."""
         respuesta = subir(entrar, empresa, contenido.encode())
         assert respuesta.status_code == 400, respuesta.content
-        assert respuesta.json() == {'error': T['comillas'].format(fila=fila), 'codigo': 'formato'}
+        assert respuesta.json() == del_archivo(T['comillas'].format(fila=fila))
         assert f'fila {fila}:' in respuesta.json()['error'] and lotes(empresa) == []
 
     def test_el_separador_no_se_decide_contando_comas(self, entrar, empresa):
@@ -400,7 +406,7 @@ class TestLectura:
         (b'<?xml version="1.0"?><Workbook></Workbook>', 'formato'),
         (b'\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1' + b'\x00' * 64, 'xls'),
         ('Código;Nombre\r\n1;Años anteriores\r\n'.encode('cp1252'), 'codificacion'),
-        ('Código;Nombre\r\n1;Activo\r\n'.encode('utf-16'), 'formato'),
+        ('Código;Nombre\r\n1;Activo\r\n'.encode('utf-16'), 'codificacion'),   # «Texto Unicode» de la hoja de cálculo
         (b'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR' + bytes(range(256)), 'formato'),
         (b'PK\x03\x04 esto no es un zip', 'formato'),
         (b'', 'vacio'), (b'\r\n \r\n;;\r\n', 'vacio'),
@@ -409,7 +415,7 @@ class TestLectura:
     ])
     def test_archivos_que_no_se_pueden_leer(self, entrar, empresa, contenido, texto):
         respuesta = subir(entrar, empresa, contenido)
-        assert respuesta.status_code == 400 and respuesta.json() == {'error': T[texto], 'codigo': 'formato'}
+        assert respuesta.status_code == 400 and respuesta.json() == del_archivo(T[texto])
         assert lotes(empresa) == []   # ni lote ni archivo guardado
 
     def test_xlsx_que_no_es_un_libro(self, entrar, empresa):
@@ -426,7 +432,7 @@ class TestLectura:
         justo += b'\r\n' * ((importar_cuentas.MAX_BYTES - len(justo)) // 2)
         assert len(justo) == importar_cuentas.MAX_BYTES and subir(entrar, empresa, justo).status_code == 200
         grande = subir(entrar, empresa, justo + b'\r\n')
-        assert grande.status_code == 400 and grande.json() == {'error': T['archivo_grande'], 'codigo': 'archivo_grande'}
+        assert grande.status_code == 400 and grande.json() == del_archivo(T['archivo_grande'], 'archivo_grande')
         assert '2 MB' in T['archivo_grande'] and len(lotes(empresa)) == 1
 
     def test_xlsx_que_ocupa_demasiado_al_descomprimirlo(self, entrar, empresa):
@@ -438,7 +444,7 @@ class TestLectura:
             salida.writestr('xl/media/relleno.bin', b'\x00' * (importar_cuentas.MAX_DESCOMPRIMIDO + 1))
         assert len(bomba.getvalue()) < 100_000
         respuesta = subir(entrar, empresa, bomba.getvalue(), 'plan.xlsx')
-        assert respuesta.status_code == 400 and respuesta.json() == {'error': T['descomprimido'], 'codigo': 'archivo_grande'}
+        assert respuesta.status_code == 400 and respuesta.json() == del_archivo(T['descomprimido'], 'archivo_grande')
         assert lotes(empresa) == []
 
     @pytest.mark.parametrize('donde', ['hoja', 'cadenas'])
@@ -449,7 +455,7 @@ class TestLectura:
         hoja de cálculo las escribe, así que se rechaza antes de dárselo al lector, esté en la codificación que esté."""
         respuesta = subir(entrar, empresa, xlsx_con_entidad(donde, codificacion), 'plan.xlsx')
         assert respuesta.status_code == 400, respuesta.content
-        assert respuesta.json() == {'error': T['xlsx_declaraciones'], 'codigo': 'formato'}
+        assert respuesta.json() == del_archivo(T['xlsx_declaraciones'])
         assert lotes(empresa) == []
 
     @pytest.mark.parametrize('falla', ['crc', 'cifrada'])
@@ -524,7 +530,7 @@ class TestLectura:
         assert (negativa.value.codigo, str(negativa.value)) == ('formato', T['formato'])
         assert pico < 16 * importar_cuentas.MB, f'{pico / importar_cuentas.MB:.0f} MB'
         respuesta = subir(entrar, empresa, datos, 'plan.xlsx')
-        assert respuesta.status_code == 400 and respuesta.json() == {'error': T['formato'], 'codigo': 'formato'}
+        assert respuesta.status_code == 400 and respuesta.json() == del_archivo(T['formato'])
         assert lotes(empresa) == []
 
     def test_xlsx_con_un_logo_svg(self, entrar, empresa):
@@ -573,7 +579,7 @@ class TestLectura:
         with zipfile.ZipFile(lectura_tabular._xlsx_revisado(datos)) as copia:
             assert copia.read('xl/media/hoja.png') == b''   # está, sin su contenido
         respuesta = subir(entrar, empresa, datos, 'plan.xlsx')
-        assert respuesta.status_code == 400 and respuesta.json() == {'error': T['formato'], 'codigo': 'formato'}
+        assert respuesta.status_code == 400 and respuesta.json() == del_archivo(T['formato'])
         assert lotes(empresa) == []
 
     def test_hoja_con_una_celda_perdida_muy_lejos(self, entrar, empresa):
@@ -606,7 +612,7 @@ class TestLectura:
         assert len(pasado) < importar_cuentas.MAX_BYTES // 10 and len(filas) < importar_cuentas.MAX_FILAS // 10
         respuesta = subir(entrar, empresa, pasado, 'plan.xlsx')
         assert respuesta.status_code == 400, respuesta.content[:300]
-        assert respuesta.json() == {'error': T['demasiado_texto'], 'codigo': 'archivo_grande'}
+        assert respuesta.json() == del_archivo(T['demasiado_texto'], 'archivo_grande')
         assert lotes(empresa) == []
         justo = subir(entrar, empresa, xlsx_de(encabezados, *filas[:caben]), 'plan.xlsx')
         assert justo.status_code == 200 and len(justo.json()['lote']['filas']) == caben
@@ -1367,7 +1373,7 @@ class TestCincoMilFilas:
 
     def test_una_fila_mas_no_entra(self, entrar, empresa):
         respuesta = subir(entrar, empresa, csv_de(*plan_grande(5001)))
-        assert respuesta.status_code == 400 and respuesta.json() == {'error': T['demasiadas_filas'], 'codigo': 'demasiadas_filas'}
+        assert respuesta.status_code == 400 and respuesta.json() == del_archivo(T['demasiadas_filas'], 'demasiadas_filas')
         assert '5 000' in T['demasiadas_filas'] and lotes(empresa) == []
         hoja = subir(entrar, empresa, xlsx_de(*plan_grande(5001)), 'plan.xlsx')
         assert rechazo(hoja, 400, 'demasiadas_filas') and lotes(empresa) == []

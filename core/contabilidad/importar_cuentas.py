@@ -74,9 +74,10 @@ TEXTOS = {
     'demasiadas_columnas': f'El archivo tiene más de {MAX_COLUMNAS} columnas: deja solo las del plan de cuentas.',
     'demasiado_texto': 'El archivo trae demasiado texto para un plan de cuentas: deja solo las columnas del plan (código, '
                        'nombre, padre y tipo) y súbelo de nuevo.',
-    # Los de la forma del archivo son los del lector común (formato, codificación, comillas, XLS, DOCTYPE y vacío).
+    # Los de la forma del archivo son los del lector común (formato, codificación, comillas, celda larga, separador, XLS,
+    # DOCTYPE y vacío).
     **{caso: lectura_tabular.TEXTOS[caso]
-       for caso in ('formato', 'codificacion', 'comillas', 'xls', 'xlsx_declaraciones', 'vacio')},
+       for caso in ('formato', 'codificacion', 'comillas', 'celda_larga', 'separador', 'xls', 'xlsx_declaraciones', 'vacio')},
     'sin_filas': 'El archivo solo tiene la fila de encabezados: no trae ninguna cuenta.',
     'clave_usada': 'Esta clave ya se usó para subir otro archivo: vuelve a cargar la página e inténtalo de nuevo.',
     'lote': 'La importación no existe o es de otra empresa.',
@@ -110,7 +111,7 @@ def leer(datos):
     """`(extensión, encabezados, filas)` de un CSV o un XLSX, con el lector común (lectura_tabular.py: sus defensas y sus
     límites) y los textos del plan de cuentas. Lanza el 400 que corresponda: `formato` (ilegible, vacío, otro tipo de
     archivo), `demasiadas_filas` o `archivo_grande` (por su peso, por lo que ocupa al abrirlo, por sus celdas o por el texto
-    de su tabla)."""
+    de su tabla), con el texto también en `errores.archivo`."""
     return lectura_tabular.leer(datos, TEXTOS)
 
 
@@ -342,7 +343,7 @@ def subir(request, archivo, datos):
     if archivo is None:
         raise api.ErrorApi('validacion', errores={'archivo': [TEXTOS['archivo']]})
     if archivo.size > MAX_BYTES:   # antes de leerlo: no se carga en memoria un archivo que no se va a aceptar
-        raise api.ErrorApi('archivo_grande', TEXTOS['archivo_grande'])
+        raise lectura_tabular.error_de_archivo('archivo_grande', TEXTOS['archivo_grande'], 'archivo_grande')
     contenido = archivo.read()
     sha256 = hashlib.sha256(contenido).hexdigest()
     existente = ImportacionCuentas.objects.filter(clave=clave).first()

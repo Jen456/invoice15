@@ -12,11 +12,22 @@ cada corrección vale para todas. Las defensas:
   partes (imágenes, objetos incrustados) vacías en la copia;
 - topes de celdas, filas, columnas y texto.
 
-Lo único que cambia entre las importaciones son los textos: los de cada caso (`TEXTOS`) son generales y el llamador da los
-suyos (`leer(datos, textos)`): C3 habla del plan de cuentas («deja solo la hoja del plan de cuentas»), la apertura de los
-saldos. Los que no da, como el de la codificación o las comillas, salen de aquí."""
+Lo que cambia entre las importaciones:
+
+- los textos: los de cada caso (`TEXTOS`) son generales y el llamador da los suyos (`leer(datos, textos)`): C3 habla del
+  plan de cuentas («deja solo la hoja del plan de cuentas»), la apertura de los saldos. Los que no da, como el de la
+  codificación o las comillas, salen de aquí;
+- el peso y las filas que admite: `leer(datos, textos, max_bytes=…, max_filas=…)`. Sin ellos valen MAX_BYTES y MAX_FILAS,
+  los de C3 y los saldos. Las demás defensas no dependen de quién llame.
+
+Un archivo que no se acepta dice por qué, y lo dice siempre en el mismo sitio (`error_de_archivo`): el texto va en `error`
+con su `codigo` (`formato`, `archivo_grande` o `demasiadas_filas`) y, además, en `errores.archivo`, que es donde la
+pantalla pinta el error de cada campo sin perder lo que el usuario ya había escrito. Nada se guarda de un archivo
+rechazado. Los textos nombran la causa cuando se puede saber: otra codificación (también UTF-16, lo que una hoja de cálculo
+guarda como «Texto Unicode»), columnas separadas por tabuladores o por barras, una celda con demasiado texto, un XLS."""
 import csv
 import io
+import json
 import math
 import zipfile
 from datetime import date, time, timedelta
@@ -56,21 +67,48 @@ CELDA_MAX = 300                  # se guarda un carácter más: un nombre o un c
 # que se acepta; a un CSV no lo rechaza nunca, porque no puede traer más caracteres que bytes.
 MAX_CARACTERES = MAX_BYTES
 ENCABEZADO_MAX = 80
+FIRMA_ZIP = b'PK\x03\x04'           # un XLSX es un ZIP
+FIRMA_OLE = b'\xd0\xcf\x11\xe0'     # XLS (y DOC, PPT) de antes de 2007, o un libro cifrado con contraseña
+BOMS_UTF16 = (b'\xff\xfe', b'\xfe\xff')
+MUESTRA = 4096                   # bytes que se miran para reconocer una codificación
 
+
+def _megas(peso):
+    """«2», «5» o «1,5»: los megas de un tope, como se le dicen al usuario."""
+    return f'{peso / MB:g}'.replace('.', ',')
+
+
+def _miles(cantidad):
+    return f'{cantidad:,}'.replace(',', ' ')
+
+
+# Los dos textos generales que nombran un tope se escriben con el que rige en cada lectura (`_textos`): quien pide otros
+# topes y no da sus textos no recibe uno que hable de 2 MB o de 5 000 filas.
+CON_TOPE = {
+    'archivo_grande': 'El archivo pesa más de {megas} MB: deja solo la hoja de la tabla o divídelo.',
+    'demasiadas_filas': 'El archivo tiene más de {filas} filas: divídelo e impórtalo por partes.',
+}
 # Los textos de cada caso en que el lector rechaza un archivo. Los que hablan de lo que trae la tabla los cambia cada
-# importación; los de la forma del archivo (formato, codificación, comillas, XLS, DOCTYPE, vacío) valen para todas.
+# importación; los de la forma del archivo (formato, codificación, comillas, celda larga, separador, XLS, DOCTYPE, vacío)
+# valen para todas.
 TEXTOS = {
-    'archivo_grande': f'El archivo pesa más de {MAX_BYTES // MB} MB: deja solo la hoja de la tabla o divídelo.',
+    'archivo_grande': CON_TOPE['archivo_grande'].format(megas=_megas(MAX_BYTES)),
     'descomprimido': 'El XLSX ocupa demasiado al abrirlo: copia la tabla a un libro nuevo y sube ese.',
     'demasiadas_celdas': 'El archivo tiene demasiadas celdas fuera de la tabla: copia solo la tabla a un archivo nuevo y '
                          'sube ese.',
-    'demasiadas_filas': f'El archivo tiene más de {MAX_FILAS:,} filas: divídelo e impórtalo por partes.'.replace(',', ' '),
+    'demasiadas_filas': CON_TOPE['demasiadas_filas'].format(filas=_miles(MAX_FILAS)),
     'demasiadas_columnas': f'El archivo tiene más de {MAX_COLUMNAS} columnas: deja solo las de la tabla.',
     'demasiado_texto': 'El archivo trae demasiado texto: deja solo las columnas de la tabla y súbelo de nuevo.',
     'formato': 'No se pudo leer el archivo: debe ser un CSV (UTF-8, separado por punto y coma o por coma) o un XLSX.',
     'codificacion': 'El CSV no está en UTF-8: en la hoja de cálculo, guárdalo como «CSV UTF-8» o sube el XLSX.',
     'comillas': 'El CSV no se pudo leer a partir de la fila {fila}: revisa sus comillas (unas que no se cierran o texto pegado '
                 'después de cerrarlas) o guarda el archivo de nuevo desde la hoja de cálculo.',
+    # El lector de CSV no lee celdas de más de 131 072 caracteres. Lo que llega ahí es un texto enorme en una celda o, más
+    # a menudo, unas comillas sin cerrar que se tragan el resto del archivo: el texto nombra las dos causas.
+    'celda_larga': 'El CSV trae una celda con demasiado texto en la fila {fila}: acórtala o, si no es un texto tan largo, '
+                   'revisa que sus comillas se cierren (o guarda el archivo de nuevo desde la hoja de cálculo).',
+    'separador': 'El archivo separa sus columnas con {separador}: sepáralas con punto y coma o con coma (en la hoja de '
+                 'cálculo, guárdalo como «CSV UTF-8») o sube el XLSX.',
     'xls': 'Es un XLS antiguo o un libro protegido con contraseña: guárdalo como XLSX sin contraseña o como CSV UTF-8.',
     'xlsx_declaraciones': 'El XLSX trae declaraciones que una hoja de cálculo no escribe (DOCTYPE): ábrelo y guárdalo de nuevo '
                           'como XLSX, o súbelo como CSV UTF-8.',
@@ -79,14 +117,36 @@ TEXTOS = {
 }
 # Las claves de los textos del lector, para que el llamador sepa cuáles puede cambiar.
 CASOS = tuple(TEXTOS)
+# El `codigo` con que responde cada caso; los que no están aquí son `formato`.
+CODIGOS = {'archivo_grande': 'archivo_grande', 'descomprimido': 'archivo_grande', 'demasiadas_celdas': 'archivo_grande',
+           'demasiado_texto': 'archivo_grande', 'demasiadas_filas': 'demasiadas_filas'}
+SEPARADORES = {'\t': 'tabuladores', '|': 'barras verticales (|)'}
 
 
-def _textos(textos):
-    return {**TEXTOS, **{caso: texto for caso, texto in (textos or {}).items() if caso in TEXTOS}}
+def _textos(textos, max_bytes=None, max_filas=None):
+    """Los textos de una lectura: los generales, con los dos que nombran un tope escritos con el de esta lectura, y encima
+    los que dé el llamador."""
+    generales = dict(TEXTOS)
+    if max_bytes is not None:
+        generales['archivo_grande'] = CON_TOPE['archivo_grande'].format(megas=_megas(max_bytes))
+    if max_filas is not None:
+        generales['demasiadas_filas'] = CON_TOPE['demasiadas_filas'].format(filas=_miles(max_filas))
+    return {**generales, **{caso: texto for caso, texto in (textos or {}).items() if caso in TEXTOS}}
 
 
-def _ilegible(textos, caso='formato'):
-    return api.ErrorApi('formato', textos[caso])
+def error_de_archivo(codigo, texto, caso=None):
+    """La negativa de un archivo que no se acepta, con la forma común de las subidas de la contabilidad: el texto en `error`
+    con su `codigo` y, además, en `errores.archivo`, como cualquier otro error de campo (así llegaba ya el de los respaldos
+    de la apertura). La usan el lector y las importaciones para el peso que comprueban antes de leer. `caso`: la clave de
+    TEXTOS que lo explica, para quien necesite distinguirlo; no viaja en la respuesta."""
+    error = api.ErrorApi(codigo, texto, errores={'archivo': [texto]})
+    error.caso = caso
+    return error
+
+
+def _rechazo(textos, caso='formato', **datos):
+    """El 400 de un caso de TEXTOS, con su código (CODIGOS) y su texto (con `datos`, si el texto los lleva)."""
+    return error_de_archivo(CODIGOS.get(caso, 'formato'), textos[caso].format(**datos) if datos else textos[caso], caso)
 
 
 # ---------------------------------------------------------------- lectura del archivo
@@ -127,28 +187,75 @@ def _separador(texto):
     return mejor
 
 
+def es_utf16(datos):
+    """True si `datos` parece un texto en UTF-16, que es lo que una hoja de cálculo guarda como «Texto Unicode»: con su
+    marca de orden (BOM) o sin ella, uno de cada dos bytes es un NUL (el byte alto de las letras latinas) y los demás no.
+    No se decodifica ni se lee: sirve para decirle al usuario en qué está su archivo en vez de «no se pudo leer»."""
+    muestra = (datos[2:] if datos[:2] in BOMS_UTF16 else datos)[:MUESTRA]
+    muestra = muestra[:len(muestra) - len(muestra) % 2]
+    pares, impares = muestra[0::2], muestra[1::2]
+    return bool(muestra) and any(altos.count(0) * 10 >= len(altos) * 9 and bajos.count(0) * 10 <= len(bajos)
+                                 for altos, bajos in ((impares, pares), (pares, impares)))
+
+
+def _es_json(texto):
+    """True si el texto empieza por un objeto o una lista JSON (también el primero de un archivo con un JSON por línea).
+    Se comprueba leyéndolo: un encabezado como `[Código];[Nombre]` no lo es y sigue siendo un CSV."""
+    if texto[:1] not in ('{', '['):
+        return False
+    try:
+        json.JSONDecoder().raw_decode(texto)
+    except RecursionError:   # miles de listas anidadas: tampoco es una tabla
+        return True
+    except ValueError:
+        return False
+    return True
+
+
+def _exigir_separador(encabezado, textos):
+    """Un CSV separado por tabuladores o por barras se leía como una tabla de una sola columna («Codigo Nombre Debe
+    Haber») y la subida terminaba bien, con un lote que no servía para nada. Se reconoce en la fila de encabezados: un
+    tabulador dentro de una celda, o una sola celda con barras. No se admite otro separador: se dice cuál trae."""
+    celdas = [celda.strip() for celda in encabezado if celda.strip()]
+    if any('\t' in celda for celda in celdas):
+        raise _rechazo(textos, 'separador', separador=SEPARADORES['\t'])
+    if len(celdas) == 1 and '|' in celdas[0]:
+        raise _rechazo(textos, 'separador', separador=SEPARADORES['|'])
+
+
 def _filas_csv(datos, textos):
     """Filas `(número, celdas)` de un CSV en UTF-8 (con o sin BOM), con comillas. No se adivina otra codificación: un
     nombre con tildes mal leídas quedaría guardado mal sin que nadie lo note. Tampoco dónde terminaba un texto con las
-    comillas mal puestas: el archivo se rechaza diciendo la fila."""
+    comillas mal puestas: el archivo se rechaza diciendo la fila. Ni otro separador que `;` o `,` (`_exigir_separador`)."""
     try:
         texto = datos.decode('utf-8-sig')
     except UnicodeDecodeError:
-        binario = any(b < 9 or 13 < b < 32 for b in datos[:4096])   # un texto en otra codificación no trae bytes de control
-        raise _ilegible(textos, 'formato' if binario else 'codificacion') from None
-    if '\x00' in texto or texto.lstrip()[:5] == '%PDF-' or texto.lstrip()[:1] == '<':   # PDF, XML o una página web
-        raise _ilegible(textos)
+        # Un texto en otra codificación de un byte (Windows-1252…) no trae bytes de control; uno en UTF-16 trae un NUL
+        # por letra y se reconoce aparte, para no llamarlo «ilegible».
+        binario = not es_utf16(datos) and any(b < 9 or 13 < b < 32 for b in datos[:MUESTRA])
+        raise _rechazo(textos, 'formato' if binario else 'codificacion') from None
+    if '\x00' in texto:   # un UTF-16 sin tildes ni BOM se deja decodificar como UTF-8: lo delatan sus NUL
+        raise _rechazo(textos, 'codificacion' if es_utf16(datos) else 'formato')
+    inicio = texto.lstrip()
+    if inicio[:5] == '%PDF-' or inicio[:1] == '<' or _es_json(inicio):   # PDF, XML, una página web o un JSON
+        raise _rechazo(textos)
     # `strict`: sin él, una comilla que se abre y no se cierra se traga las filas siguientes dentro de esa celda (y `_celda`
     # borra el rastro al cambiar los saltos de línea por espacios): la fila salía válida y las demás desaparecían sin un
     # solo error. También rechaza el texto pegado tras cerrar unas comillas, que se leía perdiéndolas. Un salto de línea
     # dentro de unas comillas bien cerradas sigue valiendo.
     lector, leidas = csv.reader(io.StringIO(texto, newline=''), delimiter=_separador(texto), strict=True), 0
+    con_encabezado = False
     try:
         for leidas, celdas in enumerate(lector, 1):
+            if not con_encabezado and any(celda.strip() for celda in celdas):   # la primera fila con contenido
+                con_encabezado = True
+                _exigir_separador(celdas, textos)
             yield leidas, celdas
-    except csv.Error:
-        # La fila que no se pudo leer es la siguiente a la última que sí: donde se abrieron las comillas.
-        raise api.ErrorApi('formato', textos['comillas'].format(fila=leidas + 1)) from None
+    except csv.Error as error:
+        # La fila que no se pudo leer es la siguiente a la última que sí: donde se abrieron las comillas o donde está la
+        # celda que no cabe (`field larger than field limit`, el otro error que da el lector de CSV).
+        caso = 'celda_larga' if 'field larger than field limit' in str(error) else 'comillas'
+        raise _rechazo(textos, caso, fila=leidas + 1) from None
 
 
 def _xlsx_revisado(datos, textos=None):
@@ -174,11 +281,11 @@ def _xlsx_revisado(datos, textos=None):
         with zipfile.ZipFile(io.BytesIO(datos)) as original, zipfile.ZipFile(revisado, 'w', zipfile.ZIP_STORED) as copia:
             partes = original.infolist()
             if sum(parte.file_size for parte in partes) > MAX_DESCOMPRIMIDO:
-                raise api.ErrorApi('archivo_grande', textos['descomprimido'])
+                raise _rechazo(textos, 'descomprimido')
             # Con nombres repetidos vale la última entrada, que es la que el lector encontraría por su nombre.
             for parte in {parte.filename: parte for parte in partes}.values():
                 if parte.compress_type not in COMPRESIONES_XLSX:
-                    raise _ilegible(textos)
+                    raise _rechazo(textos)
                 with original.open(parte) as abierta:
                     trozos = iter(lambda: abierta.read(TROZO), b'')
                     if not parte.filename.lower().endswith(PARTES_XML):
@@ -188,12 +295,12 @@ def _xlsx_revisado(datos, textos=None):
                         continue
                     contenido = b''.join(trozos)
                 if any(marca in contenido for marca in DOCTYPE):
-                    raise _ilegible(textos, 'xlsx_declaraciones')
+                    raise _rechazo(textos, 'xlsx_declaraciones')
                 copia.writestr(parte.filename, contenido)
     except api.ErrorApi:
         raise
     except Exception:   # noqa: BLE001 - no es un ZIP, o una parte está dañada, cifrada o comprimida de otra forma
-        raise _ilegible(textos) from None
+        raise _rechazo(textos) from None
     revisado.seek(0)
     return revisado
 
@@ -209,17 +316,17 @@ def _filas_xlsx(datos, textos):
         hoja.reset_dimensions()   # sin fiarse del tamaño que declara la hoja: algunos programas lo escriben mal
         filas = iter(hoja.iter_rows(values_only=True))
     except Exception:   # noqa: BLE001 - dañado, cifrado o sin hojas: openpyxl lanza errores distintos
-        raise _ilegible(textos) from None
+        raise _rechazo(textos) from None
     try:
         for numero in count(1):
             try:
                 valores = next(filas, None)
             except Exception:   # noqa: BLE001 - la hoja está dañada a medias
-                raise _ilegible(textos) from None
+                raise _rechazo(textos) from None
             if valores is None:
                 return
             if numero > MAX_FILAS_HOJA:
-                raise _ilegible(textos)
+                raise _rechazo(textos)
             yield numero, valores
     finally:
         libro.close()
@@ -239,16 +346,16 @@ def _encabezados(textos):
     return nombres
 
 
-def _tabla(origen, textos):
+def _tabla(origen, textos, max_filas, max_caracteres):
     """`(encabezados, filas)` de las filas crudas. La primera fila con contenido es la de encabezados; las que están en
     blanco se saltan sin perder la cuenta: cada fila guarda su número en el archivo. Forma de cada fila:
     `{"n": número, "c": [texto de cada columna], "f": [columnas alteradas por la hoja], "s": true si sobran celdas}`
-    (`f` y `s` solo si aplican)."""
+    (`f` y `s` solo si aplican). `max_filas` y `max_caracteres`: los topes de esta lectura (ver `leer`)."""
     encabezados, filas, vistas, guardados = None, [], 0, 0
     for numero, valores in origen:
         vistas += len(valores)
         if vistas > MAX_CELDAS:
-            raise api.ErrorApi('archivo_grande', textos['demasiadas_celdas'])
+            raise _rechazo(textos, 'demasiadas_celdas')
         valores = list(valores)
         while valores and valores[-1] in (None, ''):   # antes de convertir nada: una fila ancha y vacía no cuesta
             valores.pop()
@@ -259,16 +366,16 @@ def _tabla(origen, textos):
             continue
         if encabezados is None:
             if len(celdas) > MAX_COLUMNAS:
-                raise _ilegible(textos, 'demasiadas_columnas')
+                raise _rechazo(textos, 'demasiadas_columnas')
             encabezados = _encabezados([texto for texto, _ in celdas])
             continue
-        if len(filas) == MAX_FILAS:
-            raise api.ErrorApi('demasiadas_filas', textos['demasiadas_filas'])
+        if len(filas) == max_filas:
+            raise _rechazo(textos, 'demasiadas_filas')
         ancho = len(encabezados)
         fila = {'n': numero, 'c': [texto for texto, _ in celdas[:ancho]] + [''] * (ancho - len(celdas))}
         guardados += sum(map(len, fila['c']))
-        if guardados > MAX_CARACTERES:   # se corta aquí, sin terminar de leer ni llegar a guardar nada
-            raise api.ErrorApi('archivo_grande', textos['demasiado_texto'])
+        if guardados > max_caracteres:   # se corta aquí, sin terminar de leer ni llegar a guardar nada
+            raise _rechazo(textos, 'demasiado_texto')
         alteradas = [columna for columna, (_, alterada) in enumerate(celdas[:ancho]) if alterada]
         if alteradas:
             fila['f'] = alteradas
@@ -276,41 +383,59 @@ def _tabla(origen, textos):
             fila['s'] = True
         filas.append(fila)
     if encabezados is None:
-        raise _ilegible(textos, 'vacio')
+        raise _rechazo(textos, 'vacio')
     if not filas:
-        raise _ilegible(textos, 'sin_filas')
+        raise _rechazo(textos, 'sin_filas')
     return encabezados, filas
 
 
-def leer(datos, textos=None):
+def leer(datos, textos=None, *, max_bytes=None, max_filas=None):
     """`(extensión, encabezados, filas)` de un CSV o un XLSX, reconocidos por su contenido y no por su nombre. Forma de cada
     fila: `{"n": número de fila en el archivo, "c": [texto de cada columna], "f": [columnas que la hoja alteró], "s": true
     si sobran celdas}` (`f` y `s` solo si aplican). Lanza el 400 que corresponda: `formato` (ilegible, vacío, otro tipo de
     archivo), `demasiadas_filas` o `archivo_grande` (por su peso, por lo que ocupa al abrirlo, por sus celdas o por el
-    texto de su tabla), con el texto de `textos[caso]` si el llamador lo da (ver CASOS) y, si no, el de TEXTOS."""
-    textos = _textos(textos)
-    if len(datos) > MAX_BYTES:
-        raise api.ErrorApi('archivo_grande', textos['archivo_grande'])
-    if datos.startswith(b'PK\x03\x04'):
-        return ('xlsx', *_tabla(_filas_xlsx(datos, textos), textos))
-    if datos.startswith(b'\xd0\xcf\x11\xe0'):   # XLS de antes de 2007 o libro cifrado
-        raise _ilegible(textos, 'xls')
-    return ('csv', *_tabla(_filas_csv(datos, textos), textos))
+    texto de su tabla), con el texto de `textos[caso]` si el llamador lo da (ver CASOS) y, si no, el de TEXTOS; siempre
+    también en `errores.archivo` (`error_de_archivo`).
+
+    `max_bytes` y `max_filas`: el peso y las filas de datos que admite esta lectura; sin ellos, MAX_BYTES y MAX_FILAS (C3
+    y los saldos de la apertura). Los pide la importación que necesita otros (los auxiliares de la apertura). Con
+    `max_bytes` cambia también el tope del texto que se guarda de la tabla, que es siempre lo que cabe en el archivo más
+    grande que se acepta (ver MAX_CARACTERES). Las demás defensas son del lector y no cambian: 40 columnas, 20 MB al abrir
+    un XLSX, las celdas que se llegan a mirar y los 300 caracteres por celda. Quien cambia un tope da también su texto
+    (`archivo_grande`, `demasiadas_filas`); si no, el general se escribe con el tope pedido."""
+    textos = _textos(textos, max_bytes, max_filas)
+    max_caracteres = MAX_CARACTERES if max_bytes is None else max_bytes
+    max_bytes = MAX_BYTES if max_bytes is None else max_bytes
+    max_filas = MAX_FILAS if max_filas is None else max_filas
+    if len(datos) > max_bytes:
+        raise _rechazo(textos, 'archivo_grande')
+    if datos.startswith(FIRMA_ZIP):
+        return ('xlsx', *_tabla(_filas_xlsx(datos, textos), textos, max_filas, max_caracteres))
+    if datos.startswith(FIRMA_OLE):   # XLS de antes de 2007 o libro cifrado
+        raise _rechazo(textos, 'xls')
+    return ('csv', *_tabla(_filas_csv(datos, textos), textos, max_filas, max_caracteres))
+
+
+def falla_de_xlsx(datos):
+    """Por qué `datos` no es un libro XLSX que se abre, como caso de TEXTOS, o None si lo es: `descomprimido` (ocupa
+    demasiado al abrirlo), `xlsx_declaraciones` (DOCTYPE en una parte XML) o `formato` (no es un ZIP, no es un libro, no
+    tiene hojas, o trae una parte dañada, cifrada o en bzip2 o lzma). Las partes se revisan como al importar
+    (`_xlsx_revisado`) y el libro se abre con openpyxl en solo lectura; no se leen sus celdas."""
+    import openpyxl
+    if not datos.startswith(FIRMA_ZIP):
+        return 'formato'
+    try:
+        libro = openpyxl.load_workbook(_xlsx_revisado(datos), read_only=True, data_only=True)
+    except api.ErrorApi as error:   # lo rechazó la revisión de sus partes, que dice el caso
+        return getattr(error, 'caso', None) or 'formato'
+    except Exception:   # noqa: BLE001 - no es un libro: openpyxl lanza errores distintos
+        return 'formato'
+    try:
+        return None if libro.sheetnames else 'formato'
+    finally:
+        libro.close()
 
 
 def es_xlsx(datos):
-    """True si `datos` es un libro XLSX que se abre: firma ZIP, partes revisadas como al importar (`_xlsx_revisado`: ninguna
-    bomba de descompresión, ninguna parte en bzip2 o lzma, ninguna suma rota ni cifrado, ninguna entidad XML en sus partes
-    XML) y apertura con openpyxl en solo lectura con al menos una hoja. No lee sus celdas."""
-    import openpyxl
-    if not datos.startswith(b'PK\x03\x04'):
-        return False
-    try:
-        revisado = _xlsx_revisado(datos)
-        libro = openpyxl.load_workbook(revisado, read_only=True, data_only=True)
-    except Exception:   # noqa: BLE001 - no es un ZIP, trae DOCTYPE, ocupa demasiado o no es un libro
-        return False
-    try:
-        return bool(libro.sheetnames)
-    finally:
-        libro.close()
+    """True si `datos` es un libro XLSX que se abre (ver `falla_de_xlsx`, que además dice por qué no)."""
+    return falla_de_xlsx(datos) is None
