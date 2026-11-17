@@ -105,7 +105,8 @@ class TestCerrado:
 
         def cerrada(respuesta, url):
             assert bloqueada(respuesta) and respuesta.json()['causa'] == 'licencia', url
-        caminos = ['/contabilidad/' + str(ruta.pattern).replace('<int:pk>', '1')
+        import re
+        caminos = ['/contabilidad/' + re.sub(r'<(?:\w+:)?\w+>', '1', str(ruta.pattern))   # cada parámetro, con un 1
                    for modulo in rutas.MODULOS_DE_RUTAS for ruta in modulo.RUTAS]
         assert len(caminos) == len(set(caminos))
         for url in caminos:

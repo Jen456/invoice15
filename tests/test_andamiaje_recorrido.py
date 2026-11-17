@@ -17,6 +17,7 @@ archivos. Guardianes con listas exactas; un paquete que necesite cambiar una de 
 Las páginas van en tests/test_paginas_contables.py; la migración 0017 (PostgreSQL), en tests/test_zz_libro_search_path_pg.py."""
 import importlib
 import json
+import re
 import shutil
 import subprocess
 from datetime import date
@@ -50,19 +51,20 @@ RAIZ = Path(settings.BASE_DIR)
 API = '/contabilidad/api/'
 CAPACIDADES = f'{API}capacidades/'
 
-# Módulo de vistas → prefijos bajo los que publica (camino desde /contabilidad/). Lista exacta: es el reparto de rutas
-# entre paquetes.
+# Módulo de vistas → prefijos bajo los que publica (camino desde /contabilidad/; `<n>` es un parámetro de la ruta, se
+# llame como se llame). Lista exacta: es el reparto de rutas entre paquetes.
 PREFIJOS = {
-    'vistas_auxiliares': ('api/apertura/<int:pk>/auxiliares/', 'api/apertura/auxiliares/', 'api/apertura/partidas/'),
+    'vistas_auxiliares': ('api/apertura/<n>/auxiliares/', 'api/apertura/auxiliares/', 'api/apertura/partidas/'),
     'vistas_cobertura': ('api/apertura/cobertura/',),
     'vistas_cartera_inicial': ('api/apertura/cartera/',),
-    'vistas_apertura_cambios': ('api/apertura/<int:pk>/impacto/', 'api/apertura/<int:pk>/ajustes/', 'api/apertura/ajustes/',
-                                'api/apertura/<int:pk>/sustituir/', 'api/apertura/<int:pk>/reversar/'),
+    'vistas_apertura_cambios': ('api/apertura/<n>/impacto/', 'api/apertura/<n>/ajustes/', 'api/apertura/ajustes/',
+                                'api/apertura/<n>/sustituir/', 'api/apertura/<n>/reversar/'),
     'vistas_guarda': ('api/apertura/guarda-importacion/',),
     'vistas_historico': ('api/apertura/historico/',),
     'vistas_mayor': ('api/mayor/', 'api/balance/'),
-    'vistas_asientos': ('api/asientos/', 'api/diario/<int:pk>/reversar/'),
+    'vistas_asientos': ('api/asientos/', 'api/diario/<n>/reversar/'),
 }
+PARAMETRO = re.compile(r'<(?:\w+:)?\w+>')   # `<int:pk>`, `<int:documento_id>`, `<str:libro>`…
 RECORRIDO = ['/contabilidad/inicio/', '/contabilidad/cuentas/', '/contabilidad/apertura/', '/contabilidad/diario/',
              '/contabilidad/mayor/', '/contabilidad/balance/']
 DEL_ASIENTO = {'add_asiento', 'change_asiento', 'change_reverso_asiento'}
@@ -108,15 +110,40 @@ class TestRutas:
         esperadas = list(paginas.RUTAS) + [r for m in rutas.MODULOS_DE_RUTAS for r in m.RUTAS]
         assert rutas.urlpatterns[-len(esperadas):] == esperadas
 
+    @staticmethod
+    def fuera_de_sitio(modulo):
+        """Lo que un módulo de vistas publica mal: fuera de sus prefijos, sin nombre `contabilidad_…` o sin ApiContable."""
+        nombre, malas = modulo.__name__.rsplit('.', 1)[1], []
+        for ruta in modulo.RUTAS:
+            camino = PARAMETRO.sub('<n>', str(ruta.pattern)) if isinstance(ruta, URLPattern) else None
+            if (camino is None or not camino.startswith(PREFIJOS[nombre]) or not (ruta.name or '').startswith('contabilidad_')
+                    or not issubclass(getattr(ruta.callback, 'view_class', object), api.ApiContable)):
+                malas.append(str(getattr(ruta, 'pattern', ruta)))
+        return malas
+
     def test_cada_modulo_publica_solo_bajo_sus_prefijos(self):
         for modulo in rutas.MODULOS_DE_RUTAS:
-            nombre = modulo.__name__.rsplit('.', 1)[1]
-            for ruta in modulo.RUTAS:
-                assert isinstance(ruta, URLPattern), (nombre, ruta)
-                camino = str(ruta.pattern)
-                assert camino.startswith(PREFIJOS[nombre]), f'{nombre} publica {camino}, fuera de sus prefijos'
-                assert ruta.name and ruta.name.startswith('contabilidad_'), (nombre, camino)
-                assert issubclass(ruta.callback.view_class, api.ApiContable), (nombre, camino)
+            assert self.fuera_de_sitio(modulo) == [], modulo.__name__
+
+    def test_el_guardian_de_prefijos_ve_lo_que_publicara_un_paquete(self, monkeypatch):
+        """Con rutas como las que publicará un paquete (el nombre del parámetro es suyo): las que caen bajo sus prefijos
+        pasan; una bajo el prefijo de otro módulo, una sin nombre de contabilidad y una vista que no es ApiContable, no."""
+        from django.views import View
+
+        from core.contabilidad import vistas_asientos
+        vista = Historico.as_view()
+        buenas = [path('api/asientos/', vista, name='contabilidad_asientos'),
+                  path('api/asientos/<int:expediente_id>/confirmar/', vista, name='contabilidad_asientos_confirmar'),
+                  path('api/diario/<int:asiento_id>/reversar/', vista, name='contabilidad_diario_reversar')]
+        monkeypatch.setattr(vistas_asientos, 'RUTAS', buenas)
+        assert self.fuera_de_sitio(vistas_asientos) == []
+        malas = [path('api/mayor/', vista, name='contabilidad_mayor'),                       # prefijo de vistas_mayor
+                 path('api/asientos/manuales/', vista, name='asientos_manuales'),             # nombre sin `contabilidad_`
+                 path('api/asientos/<int:pk>/', View.as_view(), name='contabilidad_asiento_x'),   # no es ApiContable
+                 path('api/diario/<int:pk>/', vista, name='contabilidad_diario_x')]           # solo …/reversar/ es suyo
+        monkeypatch.setattr(vistas_asientos, 'RUTAS', buenas + malas)
+        assert self.fuera_de_sitio(vistas_asientos) == ['api/mayor/', 'api/asientos/manuales/', 'api/asientos/<int:pk>/',
+                                                        'api/diario/<int:pk>/']
 
     def test_prefijos_sin_solaparse(self):
         """Dos módulos no pueden publicar el mismo camino: ningún prefijo de uno empieza por el de otro."""
@@ -128,9 +155,9 @@ class TestRutas:
     def test_nombres_unicos_y_ninguna_ruta_tapada(self):
         nombres = [r.name for r in rutas.urlpatterns]
         assert len(nombres) == len(set(nombres)), sorted(n for n in set(nombres) if nombres.count(n) > 1)
-        # Cada ruta se resuelve a sí misma: ninguna anterior responde en su lugar (parámetros enteros con un 1).
+        # Cada ruta se resuelve a sí misma: ninguna anterior responde en su lugar (cada parámetro, con un 1).
         for ruta in rutas.urlpatterns:
-            camino = '/contabilidad/' + str(ruta.pattern).replace('<int:pk>', '1').replace('<int:producto_id>', '1')
+            camino = '/contabilidad/' + PARAMETRO.sub('1', str(ruta.pattern))
             assert resolve(camino).url_name == ruta.name, camino
 
     def test_esperados_de_las_rutas_que_vienen(self):
@@ -370,7 +397,7 @@ class TestLicenciaAdicional:
         for ruta in rutas.urlpatterns:
             vista = getattr(ruta.callback, 'view_class', None)
             if vista is not None and issubclass(vista, api.ApiContable) and vista.funcion:
-                assert capacidades.funcion_de(vista.funcion) is not None and str(ruta.pattern).startswith(
+                assert capacidades.funcion_de(vista.funcion) is not None and PARAMETRO.sub('<n>', str(ruta.pattern)).startswith(
                     PREFIJOS['vistas_historico']), ruta.pattern
 
 
