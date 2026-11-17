@@ -199,17 +199,18 @@ def es_utf16(datos):
 
 
 def _es_json(texto):
-    """True si el texto empieza por un objeto o una lista JSON (también el primero de un archivo con un JSON por línea).
-    Se comprueba leyéndolo: un encabezado como `[Código];[Nombre]` no lo es y sigue siendo un CSV."""
+    """True si el texto empieza por un objeto o una lista JSON que ocupa su línea o el archivo entero (también el primero
+    de un archivo con un JSON por línea). Se comprueba leyéndolo: un encabezado como `[Código];[Nombre]` no lo es y sigue
+    siendo un CSV, y tampoco `[1];Nombre` o `{};Nombre`, donde el JSON es solo la primera celda de la fila."""
     if texto[:1] not in ('{', '['):
         return False
     try:
-        json.JSONDecoder().raw_decode(texto)
+        _, fin = json.JSONDecoder().raw_decode(texto)
     except RecursionError:   # miles de listas anidadas: tampoco es una tabla
         return True
     except ValueError:
         return False
-    return True
+    return texto[fin:fin + MUESTRA].lstrip(' \t')[:1] in ('', '\r', '\n')   # detrás, el fin de la línea y no un separador
 
 
 def _exigir_separador(encabezado, textos):

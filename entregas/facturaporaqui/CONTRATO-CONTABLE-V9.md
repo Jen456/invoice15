@@ -674,7 +674,9 @@ otra forma que la de un XLSX (bzip2, lzma…), aunque no sea la hoja: 400 `forma
   codificación, «El CSV no está en UTF-8: en la hoja de cálculo, guárdalo como «CSV UTF-8» o sube el XLSX.», y no el
   general.
 - Un JSON (un objeto o una lista, también uno por línea) es 400 `formato` con el texto general; el de una sola línea
-  respondía «El archivo solo tiene la fila de encabezados…» y el de varias se aceptaba como tabla.
+  respondía «El archivo solo tiene la fila de encabezados…» y el de varias se aceptaba como tabla. Lo es el que ocupa
+  su línea o el archivo entero: un CSV cuya primera celda es un JSON bien formado (`[1];Nombre;Debe;Haber`,
+  `{};Nombre`) se sigue leyendo como CSV.
 - Un CSV con una celda de más de 131 072 caracteres, que es el límite del lector (casi siempre, unas comillas sin cerrar
   con mucho archivo detrás), responde con su fila: «El CSV trae una celda con demasiado texto en la fila 3: acórtala o,
   si no es un texto tan largo, revisa que sus comillas se cierren (o guarda el archivo de nuevo desde la hoja de

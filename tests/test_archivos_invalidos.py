@@ -18,7 +18,8 @@ auxiliares). Las defensas del lector las prueba enteras tests/test_cuentas_impor
 Y lo que encontró la revisión de este paquete (P9-R1 a P9-R7), cada caso con su prueba: el importe de 27 cifras o más, que
 respondía 500 en vez de un error de su fila; el JPG cortado a medias, que se aceptaba como respaldo; la imagen de cientos
 de megapíxeles, que respondía «no se puede leer» en vez de «demasiado grande»; y las tablas que el lector rechazaba de más
-(VALIDAS: un tabulador dentro de un encabezado) o de menos (las barras con una coma en el encabezado). Datos ficticios."""
+(VALIDAS: un tabulador dentro de un encabezado, un encabezado que es un JSON) o de menos (las barras con una coma en el
+encabezado). Datos ficticios."""
 import functools
 import io
 import os
@@ -198,6 +199,9 @@ VALIDAS = {
     # un tabulador dentro de una celda del encabezado de una tabla bien separada por `;` es parte de su texto
     'tabulador_dentro_de_un_encabezado': lambda: ('Código;Nombre\tcompleto;Debe;Haber\r\n1.1.01;Caja;100,00;\r\n'.encode(),
                                                   ['Código', 'Nombre completo', 'Debe', 'Haber']),
+    # la primera celda es un JSON bien formado, pero el archivo es un CSV: detrás viene el separador, no el fin de la línea
+    'primer_encabezado_que_es_un_json': lambda: ('[1];Nombre;Debe;Haber\r\n1.1.01;Caja;100,00;\r\n'.encode(),
+                                                 ['[1]', 'Nombre', 'Debe', 'Haber']),
 }
 
 
@@ -314,12 +318,20 @@ class TestSeparadorYJson:
 
     def test_un_json_no_es_una_tabla(self):
         for contenido in (b'{"codigo": "1"}', b'[{"codigo": "1"}, {"codigo": "2"}]', b'\xef\xbb\xbf  [1, 2, 3]\n',
-                          b'[' * 100_000):
+                          b'[' * 100_000, b'[1, 2, 3]  \t \r\n', b'{"codigo": "1"}\n{"codigo": "2"}\n',
+                          b'{\n  "cuentas": [\n    {"codigo": "1.1.01"}\n  ]\n}\n', b'[1]\r\n1\r\n'):
             error = negativa(lectura_tabular.leer, contenido)
             assert (error.codigo, str(error)) == ('formato', lectura_tabular.TEXTOS['formato']), contenido[:20]
         # lo que empieza por un corchete o una llave y no es JSON sigue siendo un CSV
         assert lectura_tabular.leer('[Código];[Nombre]\r\n1;Activo\r\n'.encode())[1] == ['[Código]', '[Nombre]']
         assert lectura_tabular.leer('{Código};Nombre\r\n1;Activo\r\n'.encode())[1] == ['{Código}', 'Nombre']
+        # y lo que empieza por un JSON que no ocupa su línea, también: es la primera celda de la fila de encabezados
+        for contenido, encabezados in (('[1];Nombre\r\n1;Activo\r\n', ['[1]', 'Nombre']),
+                                       ('{};Nombre\r\n1;Activo\r\n', ['{}', 'Nombre']),
+                                       ('["Código"];Nombre\r\n1;Activo\r\n', ['["Código"]', 'Nombre']),
+                                       ('[2025],Nombre\r\n1,Activo\r\n', ['[2025]', 'Nombre']),
+                                       ('[1] \t;Nombre\r\n1;Activo\r\n', ['[1]', 'Nombre'])):
+            assert lectura_tabular.leer(contenido.encode())[1] == encabezados, contenido
 
     def test_utf16_solo_si_lo_parece(self):
         assert lectura_tabular.es_utf16(EN_TEXTO.encode('utf-16')) and lectura_tabular.es_utf16(EN_TEXTO.encode('utf-16-be'))
