@@ -10,9 +10,14 @@ usuario. El tipo se decide por lo que el archivo trae, nunca por su nombre ni po
 - WEBP se reconoce para rechazarlo con su propio texto: `archivos.validar` lo admite para los comprobantes, pero un
   respaldo contable se guarda en un formato que cualquier programa de contabilidad abre;
 - XLSX por la firma ZIP y abriéndolo en solo lectura, con las mismas defensas que la importación del plan de cuentas
-  (lectura_tabular.es_xlsx): un ZIP que no es un libro, o que trae una bomba de descompresión, no pasa;
+  (lectura_tabular.falla_de_xlsx): un ZIP que no es un libro, o que trae una bomba de descompresión, no pasa;
 - CSV por decodificación: texto UTF-8 (con o sin BOM) o Windows-1252 sin caracteres de control, que no sea un PDF ni
   una página web o un XML.
+
+El rechazo dice la causa cuando se conoce (TEXTOS), no «no es ninguno de ellos o está dañado»: un XLSX que es un libro
+pero ocupa demasiado al abrirlo o declara entidades XML, un XLS de antes de 2007 (o un libro con contraseña) y un texto en
+UTF-16, que es lo que una hoja de cálculo guarda como «Texto Unicode». Cada uno solo si su formato está entre los
+admitidos: a quien solo admite PDF e imágenes no se le aconseja «guárdalo como XLSX».
 
 Tope de 8 MB por archivo: nginx admite 10 MB por petición y cada archivo viaja en la suya."""
 import hashlib
@@ -33,6 +38,18 @@ _CONTROL = re.compile(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]')
 NOMBRE_MAX = 150
 # El mismo texto que da core.adjuntos.archivos a una imagen que Pillow no puede leer.
 IMAGEN_ILEGIBLE = 'La imagen no se puede leer: vuelve a tomarla o expórtala como JPG, PNG o PDF.'
+# Por qué no vale un archivo cuyo formato sí se reconoce.
+TEXTOS = {
+    'xlsx_grande': 'El XLSX ocupa demasiado al abrirlo: súbelo como PDF o reparte la hoja en varios libros.',
+    'xlsx_declaraciones': 'El XLSX trae declaraciones que una hoja de cálculo no escribe (DOCTYPE): ábrelo y guárdalo de '
+                          'nuevo como XLSX, o súbelo como PDF.',
+    'xls': 'Es un archivo de Office anterior a 2007 (XLS, DOC) o un libro protegido con contraseña: guárdalo como XLSX sin '
+           'contraseña o como PDF.',
+    'utf16': 'El archivo de texto está en UTF-16 («Texto Unicode»): en la hoja de cálculo, guárdalo como «CSV UTF-8» o '
+             'como XLSX, o súbelo como PDF.',
+}
+# Los casos del lector (lectura_tabular.falla_de_xlsx) que tienen aquí su texto; los demás son «no es un libro».
+_FALLAS_XLSX = {'descomprimido': 'xlsx_grande', 'xlsx_declaraciones': 'xlsx_declaraciones'}
 
 
 class ArchivoInvalido(ValueError):
@@ -66,15 +83,23 @@ def _es_csv(contenido):
 
 
 def _tipo(contenido):
-    """El tipo por el contenido (una de las claves de TIPOS, 'webp') o None."""
+    """`(tipo, falla)` por el contenido. `tipo`: una de las claves de TIPOS, 'webp' o None si no se reconoce. `falla`: None
+    si el archivo vale; si es de ese tipo pero no se puede aceptar, la clave de TEXTOS que dice por qué."""
     real = archivos.tipo_real(contenido)
     if real == 'image/webp':
-        return 'webp'
+        return 'webp', None
     if real is not None:
-        return _POR_TIPO_REAL[real]
-    if contenido.startswith(b'PK\x03\x04'):
-        return XLSX if lectura_tabular.es_xlsx(contenido) else None
-    return CSV if _es_csv(contenido) else None
+        return _POR_TIPO_REAL[real], None
+    if contenido.startswith(lectura_tabular.FIRMA_ZIP):
+        falla = lectura_tabular.falla_de_xlsx(contenido)
+        if falla is None or falla in _FALLAS_XLSX:   # es un libro: vale, o se sabe por qué no
+            return XLSX, _FALLAS_XLSX.get(falla)
+        return None, None                            # un ZIP que no es un libro, o un libro dañado
+    if contenido.startswith(lectura_tabular.FIRMA_OLE):
+        return XLSX, 'xls'
+    if lectura_tabular.es_utf16(contenido):
+        return CSV, 'utf16'
+    return (CSV if _es_csv(contenido) else None), None
 
 
 def validar(nombre, contenido, admitidos=(PDF, JPG, PNG, XLSX, CSV)):
@@ -83,13 +108,15 @@ def validar(nombre, contenido, admitidos=(PDF, JPG, PNG, XLSX, CSV)):
         raise ArchivoInvalido('El archivo está vacío.')
     if len(contenido) > MAX_BYTES:
         raise ArchivoInvalido(f'El archivo pesa más de {MAX_BYTES // MB} MB: comprime el PDF, reduce la imagen o divide la hoja.')
-    tipo = _tipo(contenido)
+    tipo, falla = _tipo(contenido)
     if tipo == 'webp':
         raise ArchivoInvalido(f'Las imágenes WEBP no se admiten como respaldo contable: guárdala como JPG o PNG. Formatos '
                               f'admitidos: {formatos(admitidos)}.')
     if tipo not in admitidos:
         raise ArchivoInvalido(f'Solo se admiten respaldos en {formatos(admitidos)}: este archivo no es ninguno de ellos o '
                               'está dañado.')
+    if falla is not None:
+        raise ArchivoInvalido(TEXTOS[falla])
     if tipo in (PDF, JPG, PNG):
         try:
             archivos.validar(nombre, contenido)   # abre la imagen y limita su resolución

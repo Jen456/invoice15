@@ -24,12 +24,12 @@ import openpyxl
 import pytest
 from django.conf import settings as configuracion
 
-from core.contabilidad import api, apertura_importar, importar_cuentas, lectura_tabular
-from core.contabilidad.models import ImportacionApertura, ImportacionCuentas
+from core.contabilidad import api, apertura_importar, importar_cuentas, lectura_tabular, respaldos
+from core.contabilidad.models import ImportacionApertura, ImportacionCuentas, RespaldoApertura
 from core.tenancy.models import AuditLog
 from tests import ayudas_contables as ayudas
 from tests import helpers
-from tests.test_apertura_importar import PDF, imagen, saldos_con_entidad, subir as subir_saldos
+from tests.test_apertura_importar import PDF, imagen, saldos_con_entidad, subir as subir_saldos, subir_respaldo
 from tests.test_apertura_preparar import creada, en, eventos, leer, API as API_APERTURA
 from tests.test_cuentas_importacion import csv_de, subir as subir_plan, xlsx_con, xlsx_de
 
@@ -289,3 +289,64 @@ class TestTopesPorLlamada:
         # y los de siempre no cambian por pedir topes en otra lectura
         assert '2 MB' in lectura_tabular.TEXTOS['archivo_grande'] and '5 000' in lectura_tabular.TEXTOS['demasiadas_filas']
         assert lectura_tabular.leer(datos) == lectura_tabular.leer(datos, max_bytes=5 * MB, max_filas=20_000)
+
+
+# ---------------------------------------------------------------- respaldos de la apertura
+
+# Las clases de archivo cuyo texto no decía la causa (respondían «no es ninguno de ellos o está dañado»):
+# clase → (contenido, clave de respaldos.TEXTOS). Las demás las prueba tests/test_apertura_importar.py::TestRespaldos.
+RESPALDOS = {
+    'xlsx_que_crece_al_abrirse': lambda: (libro_que_crece(), 'xlsx_grande'),
+    'xlsx_con_entidades_xml': lambda: (saldos_con_entidad(), 'xlsx_declaraciones'),
+    'xls_antiguo': lambda: (XLS, 'xls'),
+    'texto_en_utf16_con_bom': lambda: (EN_TEXTO.encode('utf-16'), 'utf16'),
+    'texto_en_utf16_sin_bom': lambda: (EN_TEXTO.encode('utf-16-le'), 'utf16'),
+}
+
+
+@pytest.fixture
+def apertura(web, empresa):
+    return creada(web, empresa)
+
+
+class TestRespaldoInvalido:
+
+    @pytest.mark.parametrize('clase', list(RESPALDOS))
+    def test_dice_la_causa_en_el_campo_del_archivo_y_no_guarda_nada(self, web, empresa, apertura, clase):
+        contenido, caso = RESPALDOS[clase]()
+        antes = (archivos_de(empresa), auditadas(empresa), eventos(empresa, apertura['id']))
+        respuesta = subir_respaldo(web, empresa, apertura['id'], contenido, 'balance.xlsx', clave='respaldo-invalido-01')
+        assert respuesta.status_code == 400, respuesta.content[:300]
+        assert respuesta['Content-Type'] == 'application/json'
+        assert respuesta.json() == {'error': api.TEXTOS['validacion'], 'codigo': 'validacion',
+                                    'errores': {'archivo': [respaldos.TEXTOS[caso]]}}
+        assert 'ninguno de ellos' not in respaldos.TEXTOS[caso]   # dice la causa, no «no es ninguno o está dañado»
+        assert en(empresa, RespaldoApertura.objects.count) == 0
+        assert (archivos_de(empresa), auditadas(empresa), eventos(empresa, apertura['id'])) == antes
+        # la misma clave vale para reintentar con un archivo bueno
+        bueno = subir_respaldo(web, empresa, apertura['id'], PDF, 'balance.pdf', clave='respaldo-invalido-01')
+        assert bueno.status_code == 201, bueno.content[:300]
+        assert en(empresa, RespaldoApertura.objects.count) == 1 and len(archivos_de(empresa)) == len(antes[0]) + 1
+
+    def test_la_causa_solo_si_su_formato_se_admite(self):
+        """A quien solo admite PDF e imágenes (el respaldo de un cobro) no se le aconseja «guárdalo como XLSX»."""
+        for contenido, caso in ((XLS, 'xls'), (saldos_con_entidad(), 'xlsx_declaraciones'),
+                                (EN_TEXTO.encode('utf-16'), 'utf16')):
+            with pytest.raises(respaldos.ArchivoInvalido) as error:
+                respaldos.validar('respaldo.bin', contenido)
+            assert str(error.value) == respaldos.TEXTOS[caso]
+            with pytest.raises(respaldos.ArchivoInvalido) as error:
+                respaldos.validar('respaldo.bin', contenido, admitidos=(respaldos.PDF, respaldos.JPG, respaldos.PNG))
+            assert str(error.value).startswith('Solo se admiten respaldos en PDF, JPG o PNG')
+
+    def test_el_lector_dice_por_que_un_xlsx_no_vale(self):
+        assert lectura_tabular.falla_de_xlsx(xlsx_de(*TABLA)) is None and lectura_tabular.es_xlsx(xlsx_de(*TABLA))
+        for contenido, falla in ((libro_que_crece(), 'descomprimido'), (saldos_con_entidad(), 'xlsx_declaraciones'),
+                                 (xlsx_de(*TABLA)[:900], 'formato'), (xlsx_con(NO_ES_UN_LIBRO), 'formato'),
+                                 (PDF, 'formato')):
+            assert lectura_tabular.falla_de_xlsx(contenido) == falla
+            assert not lectura_tabular.es_xlsx(contenido)
+        # un ZIP que no es un libro sigue siendo «no es ninguno de ellos»: no hay otra causa que decir
+        with pytest.raises(respaldos.ArchivoInvalido) as error:
+            respaldos.validar('saldos.zip', xlsx_con(NO_ES_UN_LIBRO))
+        assert 'ninguno de ellos' in str(error.value)
