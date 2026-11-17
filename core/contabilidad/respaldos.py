@@ -6,7 +6,8 @@ usuario. El tipo se decide por lo que el archivo trae, nunca por su nombre ni po
 
 - PDF, JPG y PNG por su firma (`core.adjuntos.archivos.tipo_real`), con las imágenes abiertas por Pillow (las de los
   comprobantes de pago: `archivos.validar`, que además limita su resolución). Cualquier error de Pillow con una imagen
-  dañada es también «La imagen no se puede leer» (`archivos.validar` traduce solo algunos);
+  dañada es también «La imagen no se puede leer» (`archivos.validar` traduce solo algunos). El PDF no se abre, pero debe
+  traer su final (`%%EOF` en el último KB): el que se cortó al descargarlo o al subirlo no respalda nada;
 - WEBP se reconoce para rechazarlo con su propio texto: `archivos.validar` lo admite para los comprobantes, pero un
   respaldo contable se guarda en un formato que cualquier programa de contabilidad abre;
 - XLSX por la firma ZIP y abriéndolo en solo lectura, con las mismas defensas que la importación del plan de cuentas
@@ -15,9 +16,9 @@ usuario. El tipo se decide por lo que el archivo trae, nunca por su nombre ni po
   una página web o un XML.
 
 El rechazo dice la causa cuando se conoce (TEXTOS), no «no es ninguno de ellos o está dañado»: un XLSX que es un libro
-pero ocupa demasiado al abrirlo o declara entidades XML, un XLS de antes de 2007 (o un libro con contraseña) y un texto en
-UTF-16, que es lo que una hoja de cálculo guarda como «Texto Unicode». Cada uno solo si su formato está entre los
-admitidos: a quien solo admite PDF e imágenes no se le aconseja «guárdalo como XLSX».
+pero ocupa demasiado al abrirlo o declara entidades XML, un XLS de antes de 2007 (o un libro con contraseña), un texto en
+UTF-16, que es lo que una hoja de cálculo guarda como «Texto Unicode», y un PDF sin su final. Cada uno solo si su formato
+está entre los admitidos: a quien solo admite PDF e imágenes no se le aconseja «guárdalo como XLSX».
 
 Tope de 8 MB por archivo: nginx admite 10 MB por petición y cada archivo viaja en la suya."""
 import hashlib
@@ -47,7 +48,12 @@ TEXTOS = {
            'contraseña o como PDF.',
     'utf16': 'El archivo de texto está en UTF-16 («Texto Unicode»): en la hoja de cálculo, guárdalo como «CSV UTF-8» o '
              'como XLSX, o súbelo como PDF.',
+    'pdf_incompleto': 'El PDF está incompleto o dañado (no trae su final): vuelve a descargarlo o a generarlo y súbelo de '
+                      'nuevo.',
 }
+# Un PDF termina con la marca %%EOF. Los lectores la buscan en el último KB del archivo (es lo que tolera detrás de ella
+# el más estricto); el relleno de espacios o de NUL que algunos programas dejan al final no cuenta.
+PDF_FINAL, PDF_COLA, PDF_RELLENO = b'%%EOF', 1024, b'\x00\t\n\x0c\r '
 # Los casos del lector (lectura_tabular.falla_de_xlsx) que tienen aquí su texto; los demás son «no es un libro».
 _FALLAS_XLSX = {'descomprimido': 'xlsx_grande', 'xlsx_declaraciones': 'xlsx_declaraciones'}
 
@@ -82,12 +88,20 @@ def _es_csv(contenido):
     return False
 
 
+def _pdf_completo(contenido):
+    """True si el PDF trae su final (PDF_FINAL en su último KB). No lo abre ni dice que se pueda leer: descarta el que se
+    cortó al descargarlo o al subirlo y el que solo tiene de PDF la firma, que antes se aceptaban como respaldo."""
+    return PDF_FINAL in contenido.rstrip(PDF_RELLENO)[-PDF_COLA:]
+
+
 def _tipo(contenido):
     """`(tipo, falla)` por el contenido. `tipo`: una de las claves de TIPOS, 'webp' o None si no se reconoce. `falla`: None
     si el archivo vale; si es de ese tipo pero no se puede aceptar, la clave de TEXTOS que dice por qué."""
     real = archivos.tipo_real(contenido)
     if real == 'image/webp':
         return 'webp', None
+    if real == 'application/pdf':
+        return PDF, None if _pdf_completo(contenido) else 'pdf_incompleto'
     if real is not None:
         return _POR_TIPO_REAL[real], None
     if contenido.startswith(lectura_tabular.FIRMA_ZIP):

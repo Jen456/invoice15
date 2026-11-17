@@ -301,6 +301,10 @@ RESPALDOS = {
     'xls_antiguo': lambda: (XLS, 'xls'),
     'texto_en_utf16_con_bom': lambda: (EN_TEXTO.encode('utf-16'), 'utf16'),
     'texto_en_utf16_sin_bom': lambda: (EN_TEXTO.encode('utf-16-le'), 'utf16'),
+    # un PDF sin su final (antes se aceptaba como respaldo): cortado a medias, o solo la firma y basura
+    'pdf_cortado': lambda: (PDF[:PDF.index(b'trailer')], 'pdf_incompleto'),
+    'pdf_solo_la_firma': lambda: (b'%PDF-1.7\n' + bytes(range(256)), 'pdf_incompleto'),
+    'pdf_con_el_final_muy_lejos': lambda: (PDF + b'<html>' + b'x' * 2000, 'pdf_incompleto'),
 }
 
 
@@ -338,6 +342,20 @@ class TestRespaldoInvalido:
             with pytest.raises(respaldos.ArchivoInvalido) as error:
                 respaldos.validar('respaldo.bin', contenido, admitidos=(respaldos.PDF, respaldos.JPG, respaldos.PNG))
             assert str(error.value).startswith('Solo se admiten respaldos en PDF, JPG o PNG')
+
+    def test_un_pdf_completo_sigue_valiendo(self):
+        """Solo se mira que el PDF traiga su final en el último KB: el relleno que algunos programas dejan detrás (saltos
+        de línea, espacios, NUL) no cuenta, ni unos pocos bytes de más."""
+        with pytest.raises(respaldos.ArchivoInvalido) as error:
+            respaldos.validar('balance.pdf', PDF[:PDF.index(b'%%EOF')])
+        assert str(error.value) == respaldos.TEXTOS['pdf_incompleto']
+        for contenido in (PDF, PDF.rstrip(b'\n'), PDF + b'\r\n' * 3, PDF + b'\x00' * 4096, PDF + b'x' * 900,
+                          b'%PDF-1.7\n' + b'0' * (2 * MB) + b'\n%%EOF'):
+            assert respaldos.validar('balance.pdf', contenido)[:2] == ('balance.pdf', 'application/pdf')
+        # si el PDF no está entre los admitidos, se dice eso y no que está incompleto
+        with pytest.raises(respaldos.ArchivoInvalido) as error:
+            respaldos.validar('balance.pdf', PDF[:20], admitidos=(respaldos.XLSX, respaldos.CSV))
+        assert str(error.value).startswith('Solo se admiten respaldos en XLSX o CSV')
 
     def test_el_lector_dice_por_que_un_xlsx_no_vale(self):
         assert lectura_tabular.falla_de_xlsx(xlsx_de(*TABLA)) is None and lectura_tabular.es_xlsx(xlsx_de(*TABLA))

@@ -1356,15 +1356,16 @@ Otros: 400 con `codigo` `archivo_grande` o `demasiadas_filas` (códigos propios 
 tres códigos del lector traen su texto en `error` y, además, en `errores.archivo`, como el 400 `validacion` de «falta el
 archivo»: la pantalla lo pinta junto al campo y conserva lo demás. Es aditivo: `error` y `codigo` no cambian. Con un
 archivo rechazado no queda lote, ni archivo guardado, ni evento, ni auditoría, la versión de la apertura no sube y la
-misma `clave` sirve para reintentar con otro archivo. El 409 `estado` (fuera del borrador) sigue yendo antes que el
-archivo. Qué responde cada clase de archivo (`tests/test_archivos_invalidos.py` las sube una por una a esta ruta, a la
-del plan de cuentas y a la de los respaldos):
+misma `clave` sirve para reintentar con otro archivo. El orden de las negativas no cambia: `clave`, el peso (400
+`archivo_grande`, sin leer el archivo), la clave repetida, 409 `estado` (fuera del borrador), 400 `validacion` (`tipo`, o
+falta el archivo) y, al final, la lectura del archivo. Qué responde cada clase de archivo
+(`tests/test_archivos_invalidos.py` las sube una por una a esta ruta y a la del plan de cuentas):
 
 | Archivo | `codigo` | `error` y `errores.archivo` |
 |---|---|---|
 | Vacío, o solo saltos de línea | `formato` | «El archivo está vacío.» |
 | Solo la fila de encabezados | `formato` | «El archivo solo tiene la fila de encabezados: no trae ningún saldo.» |
-| Otro tipo de archivo: PDF, imagen, página web, XML, JSON (también uno por línea), DOCX, un ZIP que no es un libro | `formato` | «No se pudo leer el archivo: debe ser un CSV (UTF-8, separado por punto y coma o por coma) o un XLSX.» |
+| Otro tipo de archivo: PDF, imagen, página web, XML, JSON (también uno por línea), DOCX, un ZIP que no es un libro, un texto con un NUL | `formato` | «No se pudo leer el archivo: debe ser un CSV (UTF-8, separado por punto y coma o por coma) o un XLSX.» |
 | XLS de antes de 2007 o libro con contraseña | `formato` | «Es un XLS antiguo o un libro protegido con contraseña: guárdalo como XLSX sin contraseña o como CSV UTF-8.» |
 | XLSX dañado (cortado, sin hojas, una parte con la suma rota, cifrada o en bzip2 o lzma) | `formato` | el texto general de «otro tipo de archivo» |
 | XLSX con entidades XML (DOCTYPE) | `formato` | «El XLSX trae declaraciones que una hoja de cálculo no escribe (DOCTYPE): ábrelo y guárdalo de nuevo como XLSX, o súbelo como CSV UTF-8.» |
@@ -1715,8 +1716,9 @@ comprobantes de pago; antes era un 500 en HTML. (`72a68ee`, PNG con la suma de I
 ```
 
 **Qué dice `errores.archivo` con cada archivo que no se acepta** (entrega «recorrido», 17/11/2026: las cuatro primeras
-filas respondían el texto de «no es ninguno de ellos»). Siempre 400 `validacion`, junto con el error de `descripcion` si
-lo hay; no queda respaldo, ni archivo guardado, ni evento, ni auditoría, y la misma `clave` sirve para reintentar:
+filas respondían el texto de «no es ninguno de ellos» y el PDF sin su final se aceptaba). Siempre 400 `validacion`, junto
+con el error de `descripcion` si lo hay; no queda respaldo, ni archivo guardado, ni evento, ni auditoría, y la misma
+`clave` sirve para reintentar:
 
 | Archivo | `errores.archivo` |
 |---|---|
@@ -1724,6 +1726,7 @@ lo hay; no queda respaldo, ni archivo guardado, ni evento, ni auditoría, y la m
 | XLSX con entidades XML (DOCTYPE) | «El XLSX trae declaraciones que una hoja de cálculo no escribe (DOCTYPE): ábrelo y guárdalo de nuevo como XLSX, o súbelo como PDF.» |
 | XLS o DOC de antes de 2007, o libro con contraseña | «Es un archivo de Office anterior a 2007 (XLS, DOC) o un libro protegido con contraseña: guárdalo como XLSX sin contraseña o como PDF.» |
 | Texto en UTF-16, con o sin BOM («Texto Unicode» de la hoja de cálculo) | «El archivo de texto está en UTF-16 («Texto Unicode»): en la hoja de cálculo, guárdalo como «CSV UTF-8» o como XLSX, o súbelo como PDF.» |
+| PDF sin su final (la marca `%%EOF` en el último KB, sin contar espacios ni NUL de relleno): cortado al descargarlo o al subirlo, o solo la firma. El PDF no se abre: uno con contraseña o con páginas dañadas se sigue aceptando | «El PDF está incompleto o dañado (no trae su final): vuelve a descargarlo o a generarlo y súbelo de nuevo.» |
 | WEBP | «Las imágenes WEBP no se admiten como respaldo contable: guárdala como JPG o PNG. Formatos admitidos: PDF, JPG, PNG, XLSX o CSV.» |
 | JPG o PNG que no se puede leer | «La imagen no se puede leer: vuelve a tomarla o expórtala como JPG, PNG o PDF.» |
 | Imagen de más de 50 megapíxeles | «La imagen es demasiado grande: reduce su resolución antes de subirla.» |
