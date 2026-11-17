@@ -189,13 +189,18 @@ def _separador(texto):
 
 def es_utf16(datos):
     """True si `datos` parece un texto en UTF-16, que es lo que una hoja de cálculo guarda como «Texto Unicode»: con su
-    marca de orden (BOM) o sin ella, uno de cada dos bytes es un NUL (el byte alto de las letras latinas) y los demás no.
+    marca de orden (BOM) o sin ella, uno de cada dos bytes es un NUL (el byte alto de las letras latinas), los demás no,
+    y ninguno de sus caracteres es de control. Esto último lo distingue de un binario de valores de 16 bits (un sonido,
+    una tabla de números), que también trae un NUL cada dos bytes y cuyos valores pequeños serían controles. Se mira el
+    carácter y no su byte bajo: el de una raya («–», U+2013) es 13 hexadecimal y está en un texto de verdad.
     No se decodifica ni se lee: sirve para decirle al usuario en qué está su archivo en vez de «no se pudo leer»."""
     muestra = (datos[2:] if datos[:2] in BOMS_UTF16 else datos)[:MUESTRA]
     muestra = muestra[:len(muestra) - len(muestra) % 2]
     pares, impares = muestra[0::2], muestra[1::2]
-    return bool(muestra) and any(altos.count(0) * 10 >= len(altos) * 9 and bajos.count(0) * 10 <= len(bajos)
-                                 for altos, bajos in ((impares, pares), (pares, impares)))
+    return bool(muestra) and any(
+        altos.count(0) * 10 >= len(altos) * 9 and bajos.count(0) * 10 <= len(bajos)
+        and not any(alto == 0 and (0 < bajo < 9 or 13 < bajo < 32) for alto, bajo in zip(altos, bajos))
+        for altos, bajos in ((impares, pares), (pares, impares)))
 
 
 def _es_json(texto):

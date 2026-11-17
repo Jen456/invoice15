@@ -19,7 +19,7 @@ Y lo que encontró la revisión de este paquete (P9-R1 a P9-R7), cada caso con s
 respondía 500 en vez de un error de su fila; el JPG cortado a medias, que se aceptaba como respaldo; la imagen de cientos
 de megapíxeles, que respondía «no se puede leer» en vez de «demasiado grande»; y las tablas que el lector rechazaba de más
 (VALIDAS: un tabulador dentro de un encabezado, un encabezado que es un JSON) o de menos (las barras con una coma en el
-encabezado). Datos ficticios."""
+encabezado); y el binario de valores de 16 bits, que se tomaba por un texto en UTF-16. Datos ficticios."""
 import functools
 import io
 import os
@@ -342,6 +342,23 @@ class TestSeparadorYJson:
         # un binario con ceros sigue siendo «no se pudo leer», no «otra codificación»
         error = negativa(lectura_tabular.leer, b'\x01\x02\x00\x00\xff\xfe\x00\x03' * 8)
         assert str(error) == lectura_tabular.TEXTOS['formato']
+        # también el de valores de 16 bits, que trae un NUL cada dos bytes como el texto: sus valores pequeños serían
+        # caracteres de control, que un texto no lleva. Como respaldo, tampoco es «un texto en UTF-16»
+        valores = b''.join(struct.pack('<H', n % 200 + 1) for n in range(3000))
+        sonido = (b'RIFF' + struct.pack('<I', 4036) + b'WAVEfmt ' + struct.pack('<IHHIIHH', 16, 1, 1, 8000, 16000, 2, 16)
+                  + b'data' + struct.pack('<I', 4000) + b''.join(struct.pack('<h', n * 7 % 90) for n in range(2000)))
+        for contenido in (valores, sonido):
+            assert not lectura_tabular.es_utf16(contenido), contenido[:20]
+            assert str(negativa(lectura_tabular.leer, contenido)) == lectura_tabular.TEXTOS['formato']
+            with pytest.raises(respaldos.ArchivoInvalido) as error:
+                respaldos.validar('balance.csv', contenido)
+            assert 'ninguno de ellos' in str(error.value)
+        # y sigue siéndolo el texto con rayas, comillas tipográficas o el euro: su byte bajo cae entre los de control
+        # (U+2013 es 13 20), pero el carácter no lo es
+        tipografico = EN_TEXTO + '1.1.02;Caja – “chica” ’25 — €;50,00;\r\n'
+        for codificacion in ('utf-16', 'utf-16-le', 'utf-16-be'):
+            assert lectura_tabular.es_utf16(tipografico.encode(codificacion)), codificacion
+            assert str(negativa(lectura_tabular.leer, tipografico.encode(codificacion))) == lectura_tabular.TEXTOS['codificacion']
 
 
 # ---------------------------------------------------------------- topes por llamada
