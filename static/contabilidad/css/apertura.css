@@ -1,0 +1,3 @@
+/* Asistente de «Apertura contable» (recorrido contable, paquete U2): el diseño aprobado de
+   entregas/facturaporaqui/propuestas/apertura-contable/ portado a la aplicación. Todo selector va bajo `.fp-apertura`
+   (nunca un selector global: se carga antes que static/css/facturaporaqui.css y convive con Bootstrap y AdminLTE). */

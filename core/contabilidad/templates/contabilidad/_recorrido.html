@@ -1,0 +1,32 @@
+{% extends 'fp_contable_base.html' %}{% load static %}
+{# Base de las páginas del recorrido contable (core/contabilidad/paginas.py). Cada página extiende esta plantilla y rellena #}
+{# solo sus bloques: fp_css, fp_js, fp_intro y fp_contenido (y, si lo necesita, fp_acceso). Lo compartido vive aquí: el #}
+{# cliente común (contabilidad/js/api.js), la raíz con la empresa de la pestaña, el encabezado que exige fp-contable.js, #}
+{# el CSRF, los datos para el JavaScript (con json_script, nunca marcados como seguros a mano), la caja de mensajes y los #}
+{# avisos de licencia y de acceso. Pantallas funcionales: el diseño lo hace Codex después, sin cambiar campos, rutas, #}
+{# capacidades ni mensajes. #}
+{% block assets_body %}{{ block.super }}
+{% block fp_css %}{% endblock %}
+<script src="{% static 'contabilidad/js/api.js' %}" defer></script>
+{% block fp_js %}{% endblock %}
+{% endblock %}
+{% block breadcrumb_li %}{% if modulo.url == request.path %}<li class="breadcrumb-item active" aria-current="page">{{ modulo.nombre }}</li>{% else %}<li class="breadcrumb-item"><a href="{{ modulo.url }}">{{ modulo.nombre }}</a></li><li class="breadcrumb-item active" aria-current="page">{{ title }}</li>{% endif %}{% endblock %}
+{% block content %}
+<div id="fpContable" class="fp-contable {{ clase }} fp-workspace" data-empresa="{{ request.company.pk }}" data-pagina="{{ pagina.codigo }}">
+  {{ pagina|json_script:"fp-contable-pagina" }}
+  <header class="fp-work-header"><div><span class="fp-eyebrow">{% block fp_eyebrow %}Contabilidad · {{ modulo.nombre }}{% endblock %}</span>
+    <h1 class="h3">{{ title }}</h1>
+    {% block fp_intro %}{% endblock %}
+  </div></header>
+  <div hidden>{% csrf_token %}</div>
+  {% if hermanas|length > 1 %}<nav class="fp-work-tabs" aria-label="Páginas de {{ modulo.nombre }}">{% for h in hermanas %}<a class="btn btn-outline-secondary btn-sm" href="{{ h.url }}"{% if h.actual %} aria-current="page"{% endif %} data-pagina="{{ h.codigo }}">{{ h.titulo }}</a>{% endfor %}</nav>{% endif %}
+  {% if empresa_cambiada %}<div class="alert alert-warning" role="alert">La empresa activa cambió en otra pestaña: esta página muestra la empresa activa ahora.</div>{% endif %}
+  {% if licencia.solo_consulta %}<p class="alert alert-warning" role="status" data-fp-solo-consulta>{{ licencia.texto }}</p>{% endif %}
+  {% block fp_acceso %}{% if acceso.estado != 'disponible' %}<div class="alert alert-info" role="status" data-fp-acceso="{{ acceso.estado }}">
+    <p class="mb-0">{{ acceso.texto }}</p>
+    {% if acceso.faltan %}<ul class="mb-0 mt-2">{% for f in acceso.faltan %}<li data-falta="{{ f.codigo }}">{% if f.url %}<a href="{{ f.url }}">{{ f.texto }}</a>{% else %}{{ f.texto }}{% endif %}</li>{% endfor %}</ul>{% endif %}
+  </div>{% endif %}{% endblock %}
+  <div id="fpContableMensaje" role="status" aria-live="polite" tabindex="-1" hidden></div>
+  {% block fp_contenido %}{% endblock %}
+</div>
+{% endblock %}

@@ -1,7 +1,19 @@
+"""Rutas de /contabilidad/.
+
+Las del kardex, el inventario y los bloques 1 y 2 (corte 1) están escritas aquí, cada bloque en su tramo. Las del recorrido
+contable no: las páginas salen de paginas.RUTAS y las API nuevas, de la lista `RUTAS` de cada módulo de vistas de
+MODULOS_DE_RUTAS, que nace vacía y rellena el paquete dueño del módulo. Así ningún paquete edita este archivo y dos que
+trabajan a la vez no se pisan. tests/test_andamiaje_recorrido.py comprueba que cada módulo publica solo bajo sus prefijos,
+que los nombres de ruta no se repiten y que ninguna ruta nueva tapa a una anterior."""
 from django.urls import path
 
-from core.contabilidad import views, vistas_capacidades, vistas_cuentas, vistas_diario, vistas_importar_cuentas, vistas_inicio
-from core.contabilidad import vistas_apertura   # bloque 2 · Parte B
+from core.contabilidad import (paginas, views, vistas_apertura, vistas_apertura_cambios, vistas_asientos, vistas_auxiliares,
+                               vistas_capacidades, vistas_cartera_inicial, vistas_cobertura, vistas_cuentas, vistas_diario,
+                               vistas_guarda, vistas_historico, vistas_importar_cuentas, vistas_inicio, vistas_mayor)
+
+# Módulos de vistas del recorrido contable, en el orden en que se suman sus rutas (detrás de las de abajo).
+MODULOS_DE_RUTAS = (vistas_auxiliares, vistas_cobertura, vistas_cartera_inicial, vistas_apertura_cambios, vistas_guarda,
+                    vistas_historico, vistas_mayor, vistas_asientos)
 
 urlpatterns = [
     path('kardex/', views.KardexPagina.as_view(), name='contabilidad_kardex'),
@@ -51,6 +63,9 @@ urlpatterns = [
     path('api/apertura/<int:pk>/enviar/', vistas_apertura.EnviarApi.as_view(), name='contabilidad_apertura_enviar'),
     path('api/apertura/<int:pk>/devolver/', vistas_apertura.DevolverApi.as_view(), name='contabilidad_apertura_devolver'),
     path('api/apertura/<int:pk>/confirmar/', vistas_apertura.ConfirmarApi.as_view(), name='contabilidad_apertura_confirmar'),
-
-    # Bloque 2 · corte 2 (Partes C a F: vistas_apertura.py, vistas_cartera_inicial.py, vistas_historico.py).
 ]
+
+# Páginas del recorrido contable (paginas.PAGINAS) y API del corte 2 del bloque 2 y de lo mínimo del bloque 3.
+urlpatterns += paginas.RUTAS
+for _modulo in MODULOS_DE_RUTAS:
+    urlpatterns += _modulo.RUTAS

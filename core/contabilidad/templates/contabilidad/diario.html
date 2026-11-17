@@ -1,0 +1,11 @@
+{% extends 'contabilidad/_recorrido.html' %}{% load static %}
+{# Pantalla funcional «Libro diario» del recorrido contable (paquete U3). El diseño lo hace Codex después: campos, rutas, #}
+{# capacidades y mensajes no cambian. Lo compartido (cliente común, CSRF, datos de la página, mensajes) viene de la base. #}
+{% block fp_js %}<script src="{% static 'contabilidad/js/diario.js' %}" defer></script>
+{% endblock %}
+{% block fp_intro %}<p class="text-muted">Los asientos contabilizados en un rango de fechas, con sus líneas y sus totales.</p>{% endblock %}
+{% block fp_contenido %}
+  <div id="fpDiario" data-fp-pantalla="diario">
+    <p class="fp-work-empty" data-fp-esqueleto>Esta pantalla está en construcción.</p>
+  </div>
+{% endblock %}

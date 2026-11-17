@@ -1,0 +1,11 @@
+{% extends 'contabilidad/_recorrido.html' %}{% load static %}
+{# Pantalla funcional «Importar el plan de cuentas» del recorrido contable (paquete U1). El diseño lo hace Codex después: campos, rutas, #}
+{# capacidades y mensajes no cambian. Lo compartido (cliente común, CSRF, datos de la página, mensajes) viene de la base. #}
+{% block fp_js %}<script src="{% static 'contabilidad/js/cuentas_importar.js' %}" defer></script>
+{% endblock %}
+{% block fp_intro %}<p class="text-muted">Sube el plan de cuentas en CSV o XLSX, revisa la vista previa fila por fila y confírmalo.</p>{% endblock %}
+{% block fp_contenido %}
+  <div id="fpCuentasImportar" data-fp-pantalla="cuentas_importar">
+    <p class="fp-work-empty" data-fp-esqueleto>Esta pantalla está en construcción.</p>
+  </div>
+{% endblock %}

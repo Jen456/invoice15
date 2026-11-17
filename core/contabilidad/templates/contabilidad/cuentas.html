@@ -1,0 +1,11 @@
+{% extends 'contabilidad/_recorrido.html' %}{% load static %}
+{# Pantalla funcional «Plan de cuentas» del recorrido contable (paquete U1). El diseño lo hace Codex después: campos, rutas, #}
+{# capacidades y mensajes no cambian. Lo compartido (cliente común, CSRF, datos de la página, mensajes) viene de la base. #}
+{% block fp_js %}<script src="{% static 'contabilidad/js/cuentas.js' %}" defer></script>
+{% endblock %}
+{% block fp_intro %}<p class="text-muted">Las cuentas de la empresa: crearlas, editarlas, clasificarlas y declarar su detalle.</p>{% endblock %}
+{% block fp_contenido %}
+  <div id="fpCuentas" data-fp-pantalla="cuentas">
+    <p class="fp-work-empty" data-fp-esqueleto>Esta pantalla está en construcción.</p>
+  </div>
+{% endblock %}

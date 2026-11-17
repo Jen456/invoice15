@@ -1,0 +1,11 @@
+{% extends 'contabilidad/_recorrido.html' %}{% load static %}
+{# Pantalla funcional «Asientos manuales» del recorrido contable (paquete U5). El diseño lo hace Codex después: campos, rutas, #}
+{# capacidades y mensajes no cambian. Lo compartido (cliente común, CSRF, datos de la página, mensajes) viene de la base. #}
+{% block fp_js %}<script src="{% static 'contabilidad/js/asientos.js' %}" defer></script>
+{% endblock %}
+{% block fp_intro %}<p class="text-muted">Los asientos manuales del mes: borradores por confirmar y asientos ya registrados.</p>{% endblock %}
+{% block fp_contenido %}
+  <div id="fpAsientos" data-fp-pantalla="asientos">
+    <p class="fp-work-empty" data-fp-esqueleto>Esta pantalla está en construcción.</p>
+  </div>
+{% endblock %}
