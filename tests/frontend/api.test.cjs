@@ -327,6 +327,19 @@ test('fechas, instantes y meses sin pasar por la zona horaria del navegador', ()
     assert.equal(formato.tamano(12), '12 bytes');
 });
 
+test('instantes del servidor (UTC): la hora y el día de Ecuador, UTC−5, sin la zona del navegador', () => {
+    // isoformat() de un datetime de Django (USE_TZ: UTC), como `confirmado_en` en C6-A
+    assert.equal(formato.fechaHora('2026-11-14T14:30:03.654056+00:00'), '14/11/2026 09:30');
+    assert.equal(formato.fechaHora('2026-11-17T02:15:00+00:00'), '16/11/2026 21:15'); // en Ecuador, aún el día 16
+    assert.equal(formato.fechaHora('2026-01-01T03:00:00+00:00'), '31/12/2025 22:00'); // también el mes y el año
+    assert.equal(formato.fechaHora('2026-11-14T14:30:03.079Z'), '14/11/2026 09:30'); // un datetime en JsonResponse
+    assert.equal(formato.fechaHora('2026-11-14T16:00:00+0130'), '14/11/2026 09:30'); // otra zona: se convierte igual
+    assert.equal(formato.fechaHora('2026-11-16 10:02'), '16/11/2026 10:02'); // sin zona: como llega
+    assert.equal(formato.fechaHora('ayer'), 'ayer');
+    assert.equal(formato.fecha('2026-11-17T02:15:00+00:00'), '16/11/2026'); // el día de un instante, también en Ecuador
+    assert.equal(formato.fecha('2026-11-17'), '17/11/2026'); // una fecha no es un instante: no se mueve
+});
+
 // ---------------------------------------------------------------- errores por campo (con un DOM mínimo)
 
 test('los errores se separan en campos del formulario y de una fila', () => {

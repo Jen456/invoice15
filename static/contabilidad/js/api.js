@@ -132,19 +132,42 @@
         return m[1].replace(/^0+(?=\d)/, '') + '.' + ((m[2] || '') + '00').slice(0, 2);
     }
 
-    /* «AAAA-MM-DD» → «DD/MM/AAAA». Lo que no tiene esa forma se devuelve como llegó; vacío → `vacio` ('' por defecto). */
+    /* Un instante ISO 8601 → [año, mes, día, hora, minuto] en la hora de Ecuador (UTC−5, sin horario de verano), sin
+       pasar por la zona del navegador. El servidor escribe los instantes en UTC («…+00:00» con isoformat, «…Z» si un
+       datetime va tal cual en JsonResponse); con otra zona se convierte igual y, sin zona, se deja la hora como llegó.
+       null si no es un instante. */
+    const INSTANTE = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::\d{2}(?:\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?$/;
+    const ECUADOR = -300;   // minutos respecto de UTC
+    function enEcuador(valor) {
+        const m = INSTANTE.exec(String(valor));
+        if (!m) return null;
+        const p = m.slice(1, 6).map(Number);
+        if (!m[6]) return p;
+        const zona = m[6] === 'Z' ? 0 : (m[6][0] === '-' ? -1 : 1) * (Number(m[6].slice(1, 3)) * 60 + Number(m[6].slice(-2)));
+        const t = new Date(Date.UTC(p[0], p[1] - 1, p[2], p[3], p[4]) + (ECUADOR - zona) * 60000);
+        return [t.getUTCFullYear(), t.getUTCMonth() + 1, t.getUTCDate(), t.getUTCHours(), t.getUTCMinutes()];
+    }
+
+    function dos(n) {
+        return String(n).padStart(2, '0');
+    }
+
+    /* «AAAA-MM-DD» → «DD/MM/AAAA»; de un instante, su día en Ecuador. Lo que no tiene esa forma se devuelve como llegó;
+       vacío → `vacio` ('' por defecto). */
     function fecha(valor, vacio) {
         if (!valor) return vacio === undefined ? '' : vacio;
+        const p = enEcuador(valor);
+        if (p) return dos(p[2]) + '/' + dos(p[1]) + '/' + p[0];
         const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(valor));
         return m ? m[3] + '/' + m[2] + '/' + m[1] : String(valor);
     }
 
-    /* Un instante ISO 8601 con zona («2026-11-16T10:02:11-05:00») → «16/11/2026 10:02», con la hora que escribió el
-       servidor (la de Ecuador), no la del navegador. */
+    /* Un instante del servidor, en UTC («2026-11-14T14:30:03.654056+00:00») → «14/11/2026 09:30», la hora de Ecuador
+       (no la del navegador). */
     function fechaHora(valor, vacio) {
         if (!valor) return vacio === undefined ? '' : vacio;
-        const m = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})/.exec(String(valor));
-        return m ? m[3] + '/' + m[2] + '/' + m[1] + ' ' + m[4] + ':' + m[5] : String(valor);
+        const p = enEcuador(valor);
+        return p ? dos(p[2]) + '/' + dos(p[1]) + '/' + p[0] + ' ' + dos(p[3]) + ':' + dos(p[4]) : String(valor);
     }
 
     /* «AAAA-MM» (o una fecha) → «enero de 2026». */
