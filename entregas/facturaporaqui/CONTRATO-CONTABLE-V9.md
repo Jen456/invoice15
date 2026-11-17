@@ -663,8 +663,13 @@ otra forma que la de un XLSX (bzip2, lzma…), aunque no sea la hoja: 400 `forma
 - Un CSV separado por tabuladores o por barras (`|`) ya **no se acepta** como una tabla de una sola columna (respondía
   200 con un lote que no servía): 400 `formato`, «El archivo separa sus columnas con tabuladores: sepáralas con punto y
   coma o con coma (en la hoja de cálculo, guárdalo como «CSV UTF-8») o sube el XLSX.» (o «…con barras verticales
-  (|)…»). Se reconoce en la fila de encabezados: un tabulador dentro de una celda, o una sola celda con barras. No se
-  admite otro separador que `;` o `,`.
+  (|)…»). Se reconoce en la fila de encabezados, ya partida por `;` o por `,`: el tabulador (o la barra) es el
+  separador del archivo si aparece en ella tantas veces como celdas tiene, o más, porque partirla por él daría más
+  columnas. Así se rechaza también el archivo de barras o de tabuladores con una coma en un encabezado
+  («Código|Nombre, detalle|Debe|Haber»), y se sigue leyendo la tabla bien separada que trae un tabulador o una barra
+  dentro de un encabezado («Código;Nombre⇥completo;Debe;Haber», «Código;Debe|Haber»). No se admite otro separador que
+  `;` o `,`. Queda sin reconocer el archivo de tabuladores cuyo primer encabezado va entre comillas: responde el texto
+  de las comillas, con la fila 1.
 - Un texto en UTF-16, con o sin BOM (lo que la hoja de cálculo guarda como «Texto Unicode»), responde el texto de la
   codificación, «El CSV no está en UTF-8: en la hoja de cálculo, guárdalo como «CSV UTF-8» o sube el XLSX.», y no el
   general.

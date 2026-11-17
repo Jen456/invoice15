@@ -16,8 +16,9 @@ subido como tabla. Además, los topes de peso y de filas del lector se piden por
 auxiliares). Las defensas del lector las prueba enteras tests/test_cuentas_importacion.py.
 
 Y lo que encontró la revisión de este paquete (P9-R1 a P9-R7), cada caso con su prueba: el importe de 27 cifras o más, que
-respondía 500 en vez de un error de su fila; el JPG cortado a medias, que se aceptaba como respaldo; y la imagen de cientos
-de megapíxeles, que respondía «no se puede leer» en vez de «demasiado grande». Datos ficticios."""
+respondía 500 en vez de un error de su fila; el JPG cortado a medias, que se aceptaba como respaldo; la imagen de cientos
+de megapíxeles, que respondía «no se puede leer» en vez de «demasiado grande»; y las tablas que el lector rechazaba de más
+(VALIDAS: un tabulador dentro de un encabezado) o de menos (las barras con una coma en el encabezado). Datos ficticios."""
 import functools
 import io
 import os
@@ -178,6 +179,9 @@ TABLAS = {
         {'separador': 'tabuladores'}),
     'csv_con_barras': lambda: (EN_TEXTO.replace(';', '|').encode(), 'separador', 'formato',
                                {'separador': 'barras verticales (|)'}),
+    'csv_con_barras_y_comas_en_el_encabezado': lambda: (
+        'Código|Nombre, detalle|Debe|Haber\r\n1.1.01|Caja|100.00|\r\n'.encode(), 'separador', 'formato',
+        {'separador': 'barras verticales (|)'}),
     # demasiado grande
     'pesa_mas_de_2_mb': lambda: (csv_de(*TABLA) + b'\r\n' * MB, 'archivo_grande', 'archivo_grande', {}),
     'xlsx_que_crece_al_abrirse': lambda: (libro_que_crece(), 'descomprimido', 'archivo_grande', {}),
@@ -185,6 +189,15 @@ TABLAS = {
     'mas_de_5000_filas': lambda: (csv_de(ENCABEZADOS, *((f'9.{n:05d}', f'Cuenta {n}', '1.00', '') for n in range(5001))),
                                   'demasiadas_filas', 'demasiadas_filas', {}),
     'mas_de_40_columnas': lambda: (csv_de([f'c{n}' for n in range(41)], ['1'] * 41), 'demasiadas_columnas', 'formato', {}),
+}
+
+
+# Tablas que sí son un CSV o un XLSX y se parecen a las de arriba: clase → (contenido, encabezados que se leen). Las
+# detecciones del lector no las alcanzan: se aceptan, como antes de que existieran.
+VALIDAS = {
+    # un tabulador dentro de una celda del encabezado de una tabla bien separada por `;` es parte de su texto
+    'tabulador_dentro_de_un_encabezado': lambda: ('Código;Nombre\tcompleto;Debe;Haber\r\n1.1.01;Caja;100,00;\r\n'.encode(),
+                                                  ['Código', 'Nombre completo', 'Debe', 'Haber']),
 }
 
 
@@ -254,6 +267,14 @@ class TestTablaInvalida:
         lotes, archivos = importacion.rastro()[:2]
         assert (lotes, len(archivos)) == (antes[0] + 1, len(antes[1]) + 1)
 
+    @pytest.mark.parametrize('clase', list(VALIDAS))
+    def test_la_tabla_que_se_les_parece_se_acepta(self, importacion, clase):
+        contenido, encabezados = VALIDAS[clase]()
+        respuesta = importacion.subir(contenido, 'tabla-que-vale-0001')
+        assert respuesta.status_code == 200, respuesta.content[:300]
+        lote = respuesta.json()['lote']
+        assert (lote['estado'], lote['encabezados']) == ('vista_previa', encabezados)
+
     def test_los_textos_dicen_la_causa(self):
         """Lo que cada texto nuevo le dice al usuario, con los del lector común (las dos importaciones no los cambian)."""
         for textos in (lectura_tabular.TEXTOS, importar_cuentas.TEXTOS,
@@ -270,7 +291,11 @@ class TestSeparadorYJson:
     def test_tabuladores_y_barras(self):
         for contenido, separador in (('Código\tNombre\r\n1\tActivo\r\n', 'tabuladores'),
                                      ('\r\n\r\nCódigo\tNombre\r\n1\tActivo\r\n', 'tabuladores'),   # tras filas en blanco
-                                     ('Código|Nombre\r\n1|Activo\r\n', 'barras verticales (|)')):
+                                     ('Código|Nombre\r\n1|Activo\r\n', 'barras verticales (|)'),
+                                     # con una coma o un punto y coma en el encabezado, que lo parten en dos celdas
+                                     ('Código|Nombre, detalle|Debe|Haber\r\n1|Caja|1.00|\r\n', 'barras verticales (|)'),
+                                     ('Código|Nombre; detalle|Debe\r\n1|Caja|1.00\r\n', 'barras verticales (|)'),
+                                     ('Código\tNombre; detalle\tDebe\r\n1\tCaja\t1.00\r\n', 'tabuladores')):
             error = negativa(lectura_tabular.leer, contenido.encode())
             assert (error.codigo, str(error)) == ('formato', lectura_tabular.TEXTOS['separador'].format(separador=separador))
             assert error.errores == {'archivo': [str(error)]}
@@ -278,6 +303,11 @@ class TestSeparadorYJson:
         # y una tabla de una sola columna sin tabuladores ni barras se lee (le faltarán columnas al elegirlas)
         assert lectura_tabular.leer('Código\t;Nombre\r\n1;Activo\r\n'.encode())[1] == ['Código', 'Nombre']
         assert lectura_tabular.leer('Código;Debe|Haber\r\n1;2\r\n'.encode())[1] == ['Código', 'Debe|Haber']
+        # el tabulador o la barra solo son el separador si parten el encabezado en más columnas que el `;` o la `,`
+        assert lectura_tabular.leer('Código;Nombre\tcompleto;Debe;Haber\r\n1;Caja;1,00;\r\n'.encode())[1] == [
+            'Código', 'Nombre completo', 'Debe', 'Haber']
+        assert lectura_tabular.leer('Código,Nombre\tcompleto\tde la cuenta,Debe,Haber\r\n1,Caja,1.00,\r\n'.encode())[1] == [
+            'Código', 'Nombre completo de la cuenta', 'Debe', 'Haber']
         assert lectura_tabular.leer('Código Nombre\r\n1 Activo\r\n'.encode())[1] == ['Código Nombre']
         # en los datos no se mira: un nombre con un tabulador dentro se lee con un espacio
         assert lectura_tabular.leer('Código;Nombre\r\n1;Caja\tchica\r\n'.encode())[2][0]['c'] == ['1', 'Caja chica']

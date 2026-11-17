@@ -214,13 +214,16 @@ def _es_json(texto):
 
 def _exigir_separador(encabezado, textos):
     """Un CSV separado por tabuladores o por barras se leía como una tabla de una sola columna («Codigo Nombre Debe
-    Haber») y la subida terminaba bien, con un lote que no servía para nada. Se reconoce en la fila de encabezados: un
-    tabulador dentro de una celda, o una sola celda con barras. No se admite otro separador: se dice cuál trae."""
+    Haber») y la subida terminaba bien, con un lote que no servía para nada. Se reconoce en la fila de encabezados, ya
+    partida por `;` o por `,`: el tabulador o la barra es el separador del archivo si partiría esa fila en más columnas,
+    es decir, si aparece tantas veces como celdas tiene, o más. Así se rechaza también el archivo de barras con una coma
+    en un encabezado («Código|Nombre, detalle|Debe»: dos celdas y dos barras), y no el que trae un tabulador o una barra
+    dentro de un encabezado de una tabla bien separada («Código;Nombre⇥completo;Debe;Haber»). No se admite otro separador:
+    se dice cuál trae."""
     celdas = [celda.strip() for celda in encabezado if celda.strip()]
-    if any('\t' in celda for celda in celdas):
-        raise _rechazo(textos, 'separador', separador=SEPARADORES['\t'])
-    if len(celdas) == 1 and '|' in celdas[0]:
-        raise _rechazo(textos, 'separador', separador=SEPARADORES['|'])
+    for separador, nombre in SEPARADORES.items():
+        if sum(celda.count(separador) for celda in celdas) >= len(celdas):
+            raise _rechazo(textos, 'separador', separador=nombre)
 
 
 def _filas_csv(datos, textos):
