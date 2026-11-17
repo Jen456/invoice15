@@ -560,3 +560,19 @@ def clasificar(request, datos):
             audit(request, 'cuentas_clasificadas', company=request.company, cuenta=cuenta.pk, codigo=cuenta.codigo,
                   clase=[antes, clase], incluir_descendientes=incluir, descendientes=descendientes, clasificadas=clasificadas)
     return cuenta, clasificadas
+
+
+# ---------------------------------------------------------------- ganchos de la apertura (core/contabilidad/ganchos.py)
+# Nacen sin hacer nada. Los rellena aquí el paquete que da trazabilidad al cambio de `Cuenta.auxiliar` después de
+# confirmar (P8), sin editar apertura.py ni capacidades.py.
+
+def completar_linea_de_apertura(datos, linea, en_preparacion):
+    """Gancho de apertura.dict_linea (ganchos.LINEA): añade claves al dict de una línea de la apertura (`datos`, que se
+    modifica aquí; `linea` trae su cuenta leída). Para una apertura confirmada, la divergencia entre el detalle fijado y
+    el auxiliar que la cuenta declara hoy. Solo añade claves: no quita ni cambia las que ya hay. Sin consultas por línea
+    (se llama una vez por cada una, hasta 5 000)."""
+
+
+def avisos_de_la_apertura(request):
+    """Avisos de la función `apertura` del contrato de capacidades (ganchos.AVISOS): una lista de `capacidades.aviso(...)`."""
+    return []

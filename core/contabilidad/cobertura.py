@@ -227,3 +227,9 @@ def de_la_empresa(inicio, vigente, en_preparacion, hoy, base=None):
         'tributario': tributario_ambito,
         'periodos': _periodos(inicio, hoy),
     }
+
+
+def evaluar_apertura(ev):
+    """Gancho de apertura.evaluar (core/contabilidad/ganchos.py, EVALUAR; `ev` es un ganchos.Evaluando): lo que la
+    cobertura deba añadir a la validación de la apertura con `ev.advertencia(...)` o `ev.bloqueo(...)`. Nace sin hacer
+    nada; lo rellena el paquete de la cobertura (P3) aquí, sin editar apertura.py. Solo lee."""

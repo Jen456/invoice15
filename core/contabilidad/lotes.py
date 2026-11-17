@@ -23,4 +23,8 @@ MODULOS_CON_LOTES = (
     'core.contabilidad.apertura',
     'core.contabilidad.auxiliares',
     'core.contabilidad.apertura_importar',
+    # Corte 2 del bloque 2: los saldos iniciales del kardex al confirmar (un movimiento por producto) y la copia de líneas
+    # y auxiliares de la apertura que sustituye a otra.
+    'core.contabilidad.inventario_inicial',
+    'core.contabilidad.apertura_cambios',
 )

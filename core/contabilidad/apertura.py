@@ -39,7 +39,7 @@ from django.db.models import Count, Q, Sum
 from django.http import JsonResponse
 from django.utils import timezone
 
-from core.contabilidad import api, cobertura, inicio_contable, lotes, reportes, respaldos
+from core.contabilidad import api, cobertura, construccion, ganchos, inicio_contable, lotes, reportes, respaldos
 from core.contabilidad import capacidades as cap
 from core.contabilidad.modelos_apertura import (ANULADO, BORRADOR, CON_CONFIRMACION, CONFIRMADA, DESCARTADA, EN_PREPARACION,
                                                 EN_REVISION, FUENTES, MODOS_INVENTARIO, RESULTADOS_EJERCICIO, VIGENTE)
@@ -432,15 +432,18 @@ def dict_linea(linea, detallado, en_preparacion):
     total, filas = detallado.get(linea.pk, (CERO, 0))
     cuenta = linea.cuenta
     detalle_ = detalle_de(linea, en_preparacion)
-    return {'id': linea.pk, 'orden': linea.orden,
-            'cuenta': {'id': cuenta.pk, 'codigo': cuenta.codigo, 'nombre': cuenta.nombre, 'clase': cuenta.clase}
-            if cuenta is not None else None,
-            'rubro': linea.rubro_origen, 'codigo_origen': linea.codigo_origen, 'debe': importe_texto(linea.debe),
-            'haber': importe_texto(linea.haber), 'detalle': detalle_, 'es_resultado_ejercicio': linea.es_resultado_ejercicio,
-            'retirada': linea.retirada,
-            'auxiliares': {'estado': estado_auxiliares(linea, total, filas, detalle_), 'detallado': importe_texto(total),
-                           'filas': filas},
-            'filas_origen': linea.filas_origen}
+    datos = {'id': linea.pk, 'orden': linea.orden,
+             'cuenta': {'id': cuenta.pk, 'codigo': cuenta.codigo, 'nombre': cuenta.nombre, 'clase': cuenta.clase}
+             if cuenta is not None else None,
+             'rubro': linea.rubro_origen, 'codigo_origen': linea.codigo_origen, 'debe': importe_texto(linea.debe),
+             'haber': importe_texto(linea.haber), 'detalle': detalle_, 'es_resultado_ejercicio': linea.es_resultado_ejercicio,
+             'retirada': linea.retirada,
+             'auxiliares': {'estado': estado_auxiliares(linea, total, filas, detalle_), 'detallado': importe_texto(total),
+                            'filas': filas},
+             'filas_origen': linea.filas_origen}
+    # Lo que otros módulos añaden a la línea (la divergencia entre el detalle fijado y el auxiliar que la cuenta declara
+    # hoy): ganchos.LINEA. Solo añaden claves.
+    return ganchos.completar_linea(datos, linea, en_preparacion)
 
 
 def lineas(apertura, desde=0, hasta=None):
@@ -500,19 +503,24 @@ REGLAS_CAPACIDAD = {
     'reversar': (CONFIRMAR, (CONFIRMADA,), 'vigente'),
     'cobrar': (COBRAR, (CONFIRMADA,), 'vigente'),
 }
-# Acciones cuya ruta todavía no existe: responden falso aunque el rol, el estado y la licencia las permitan (nada se anuncia
-# sin su ruta, como capacidades.Funcion). Quien publique la ruta quita aquí su acción: sustituir, ajustar, reversar y
-# cobrar son del corte 2. tests/test_apertura_preparar.py::test_capacidades_solo_con_su_ruta lo vigila.
-SIN_CONSTRUIR = frozenset({'sustituir', 'ajustar', 'reversar', 'cobrar'})
+
+
+def sin_construir():
+    """Acciones cuya ruta todavía no existe: responden falso aunque el rol, el estado y la licencia las permitan (nada se
+    anuncia sin su ruta, como capacidades.Funcion). Sustituir, ajustar, reversar y cobrar son del corte 2: quien publica
+    la ruta enciende su acción en el `CONSTRUIDO` de su módulo de vistas (construccion.DE_ACCIONES), no aquí.
+    tests/test_apertura_preparar.py::test_capacidades_solo_con_su_ruta lo vigila."""
+    return construccion.acciones_sin_construir()
 
 
 def capacidades_de(request, apertura, vigente=None):
     """`{accion: bool}` = permiso ∧ estado ∧ licencia (con el plan vencido, todo falso: solo consulta)."""
     solo_consulta = cap.licencia(request)['solo_consulta']
+    pendientes = sin_construir()
     resultado = {}
     for accion, (permiso, estados, sobre) in REGLAS_CAPACIDAD.items():
         objeto = apertura if sobre == 'apertura' else vigente
-        resultado[accion] = (accion not in SIN_CONSTRUIR and not solo_consulta and objeto is not None
+        resultado[accion] = (accion not in pendientes and not solo_consulta and objeto is not None
                              and objeto.estado in estados and cap.tiene(request, permiso))
     return resultado
 
@@ -1142,8 +1150,9 @@ def anular_respaldo(request, pk, datos):
 # Reglas 5 a 8 de la Parte B. `evaluar` es la única que decide si una apertura se puede enviar o confirmar: validar la
 # muestra, enviar la exige sin bloqueos y confirmar la repite con el candado del libro tomado. Solo lee, con consultas
 # agregadas: una de líneas (con la clase, el tipo y el auxiliar de su cuenta), una de auxiliares por línea, dos de
-# solapamiento, una de períodos cerrados, una por tipo de vínculo (solo si hay auxiliares) y dos de la cartera operativa
-# anterior al corte.
+# solapamiento, una de períodos cerrados, una por tipo de vínculo (solo si hay auxiliares), dos de la cartera operativa
+# anterior al corte y, si la apertura lleva saldos, hasta dos de sus respaldos. Lo que añaden los paquetes del corte 2
+# (auxiliares, inventario inicial, cobertura, cambios de la apertura) entra por ganchos.py, sin editar este módulo.
 
 NOMINALES = ('ingreso', 'costo', 'gasto')   # las cuentas cuyo saldo es el resultado del ejercicio en curso al corte
 EN_CUENTAS_NOMINALES, EN_PATRIMONIO, NO_APLICA = 'en_cuentas_nominales', 'en_patrimonio', 'no_aplica'
@@ -1208,6 +1217,8 @@ TEXTOS_VALIDACION = {
                             'después con su asiento de cierre.',
     'cartera_operativa_anterior_al_corte': 'La aplicación ya tiene {n} cuenta(s) por cobrar o por pagar abiertas de documentos '
                                            'anteriores al corte: su saldo no debe sumarse otra vez en la apertura.',
+    'sin_respaldo': 'La apertura no tiene ningún respaldo: sube el balance, el estado financiero o el documento del que salen '
+                    'los saldos antes de confirmarla.',
     # envíos
     'revisado': 'Confirma que revisaste la apertura.',
     'nota_larga': f'La nota de la revisión admite hasta {NOTA_REVISION_MAX} caracteres.',
@@ -1283,10 +1294,26 @@ def _periodos_cerrados(desde):
         Q(anio__gt=desde.year) | Q(anio=desde.year, mes__gte=desde.month)).order_by('anio', 'mes').values_list('anio', 'mes')]
 
 
-def evaluar(apertura, inicio, *, al_confirmar=False, aceptadas=(), nota=''):
+def _sin_respaldo(apertura):
+    """La apertura lleva saldos y nada los respalda: ni un respaldo vigente ni un archivo importado y aplicado (que se
+    guarda con su huella). Una apertura sin saldos no tiene qué respaldar. Como mucho dos consultas."""
+    if apertura.sin_saldos:
+        return False
+    return not (RespaldoApertura.objects.filter(apertura=apertura, anulado_en__isnull=True).exists()
+                or ImportacionApertura.objects.filter(apertura=apertura, estado='aplicado').exists())
+
+
+def _orden_del_bloqueo(bloqueo):
+    """Posición de la regla 5; un código que no está en ORDEN_BLOQUEOS (lo añadió un gancho) va detrás, en su orden."""
+    codigo = bloqueo['codigo']
+    return ORDEN_BLOQUEOS.index(codigo) if codigo in ORDEN_BLOQUEOS else len(ORDEN_BLOQUEOS)
+
+
+def evaluar(apertura, inicio, *, al_confirmar=False, aceptadas=(), nota='', request=None):
     """Bloqueos y advertencias de la apertura (reglas 5 y 6). `al_confirmar`: el detalle incompleto deja de ser una
     advertencia y debe venir aceptado línea por línea (`aceptadas` = exactamente esas líneas), y el «no aplica» del
-    resultado exige la nota de la revisión (`nota`). No escribe nada."""
+    resultado exige la nota de la revisión (`nota`). No escribe nada. `request`: la petición de quien valida, envía o
+    confirma, para los ganchos que la necesiten (ganchos.EVALUAR)."""
     hoy = inicio_contable.hoy()
     corte = apertura.fecha_corte
     filas = _lineas_a_validar(apertura)
@@ -1336,11 +1363,15 @@ def evaluar(apertura, inicio, *, al_confirmar=False, aceptadas=(), nota=''):
             textos = {'debe': importe_texto(debe), 'haber': importe_texto(haber), 'maximo': importe_texto(TOTAL_MAX - CENTAVO)}
             bloqueo('importe_total_excedido', TEXTOS_VALIDACION['importe_total_excedido'].format(**textos), **textos)
 
-    # Auxiliar ≤ cuenta (Parte C, regla 2; sin ajustes en este corte: J = 0).
+    # Auxiliar ≤ cuenta (Parte C, regla 2): A ≤ I + J. J son los ajustes vigentes de la apertura por cuenta (Parte E); sin
+    # ajustes, nada que sumar.
+    ajustes = ganchos.ajustes_por_cuenta(apertura) if filas else {}
     no_concilian, incompletas = [], []
     for f in filas:
         total, n, naturalezas = auxiliares.get(f['id'], (CERO, 0, frozenset()))
         importe = cobertura.importe_de(f['debe'], f['haber'])
+        if importe is not None and ajustes:
+            importe += ajustes.get(f['cuenta_id'], CERO)
         if n and (not f['detalle'] or naturalezas != {f['detalle']} or (importe is not None and total > importe)):
             no_concilian.append(f['id'])
         elif f['detalle'] and importe is not None and total < importe and not f['incompleto_aceptado']:
@@ -1376,7 +1407,13 @@ def evaluar(apertura, inicio, *, al_confirmar=False, aceptadas=(), nota=''):
         bloqueo('fecha_corte_futura', TEXTOS_VALIDACION['fecha_corte_futura'].format(fecha=corte), fecha_corte=corte.isoformat())
 
     _advertencias_de_cobertura(apertura, filas, auxiliares, advertencia)
-    bloqueos.sort(key=lambda b: ORDEN_BLOQUEOS.index(b['codigo']))
+    if _sin_respaldo(apertura):   # advertencia, no bloqueo: que el respaldo sea obligatorio lo decide la propietaria
+        advertencia('sin_respaldo', TEXTOS_VALIDACION['sin_respaldo'])
+    # Lo que añaden los auxiliares, el inventario inicial, la cobertura y los cambios de la apertura: ganchos.EVALUAR.
+    ganchos.evaluar(ganchos.Evaluando(apertura=apertura, inicio=inicio, request=request, al_confirmar=al_confirmar, corte=corte,
+                                      hoy=hoy, filas=filas, auxiliares=auxiliares, ajustes=ajustes, bloqueos=bloqueos,
+                                      advertencias=advertencias))
+    bloqueos.sort(key=_orden_del_bloqueo)
     return Evaluacion(bloqueos, advertencias, filas, debe, haber, [f['id'] for f in incompletas], resultado)
 
 
@@ -1499,7 +1536,7 @@ def validar(request, pk, datos):
         _version_y_estado(apertura, datos, errores, EN_PREPARACION, TEXTOS_VALIDACION['estado_validar'])
         errores.comprobar()
         inicio = InicioContable.objects.first()
-        return cuerpo_de_validacion(request, apertura, inicio, evaluar(apertura, inicio))
+        return cuerpo_de_validacion(request, apertura, inicio, evaluar(apertura, inicio, request=request))
 
 
 def enviar(request, pk, datos):
@@ -1512,7 +1549,7 @@ def enviar(request, pk, datos):
         _version_y_estado(apertura, datos, errores, (BORRADOR,))
         errores.comprobar()
         inicio = InicioContable.objects.first()
-        evaluacion = evaluar(apertura, inicio)
+        evaluacion = evaluar(apertura, inicio, request=request)
         if not evaluacion.valida:
             raise _rechazo_por_bloqueos(cuerpo_de_validacion(request, apertura, inicio, evaluacion))
         apertura.estado = EN_REVISION
@@ -1641,11 +1678,11 @@ def confirmar(request, pk, datos):
     3. ya confirmada con la misma `clave_confirmacion` → la misma respuesta con `repetido`; con otra → 409
        `apertura_confirmada`; `version`; estado distinto de `en_revision` → 409 `estado`;
     4. revalida todo con el candado (409 con el primer código y la lista completa);
-    5. la sustitución (Parte E) es del corte 2: aquí ninguna apertura sustituye a otra;
+    5. la sustitución (Parte E) y lo que deba ir antes del asiento: ganchos.ANTES_DEL_ASIENTO (sin sustituta, nada);
     6. el asiento inicial con diario.contabilizar (ninguno si la empresa empieza sin saldos);
     7. el `detalle` de cada línea, fijado con el auxiliar de su cuenta con que se validó (en preparación vale el de la
-       cuenta: `_lineas_a_validar`), y los incompletos aceptados, línea por línea (sin auxiliares, en este corte, toda línea
-       cuya cuenta declara auxiliar);
+       cuenta: `_lineas_a_validar`), y los incompletos aceptados, línea por línea; después, lo que acompaña a la
+       confirmación en su transacción (ganchos.DESPUES_DEL_ASIENTO: kardex, auxiliares);
     8. la apertura confirmada (asiento, totales, revisión, confirmación, clave, ámbitos congelados, versión) y el inicio
        contable con su corte;
     9. su evento y la auditoría `apertura_confirmada` con el asiento.
@@ -1678,19 +1715,30 @@ def confirmar(request, pk, datos):
         if apertura.sustituye_id is None and Apertura.objects.filter(estado=CONFIRMADA).exclude(pk=apertura.pk).exists():
             raise _error('apertura_confirmada', 409, texto=TEXTOS_VALIDACION['otra_confirmada'])
 
-        evaluacion = evaluar(apertura, inicio, al_confirmar=True, aceptadas=aceptadas, nota=nota)
+        evaluacion = evaluar(apertura, inicio, al_confirmar=True, aceptadas=aceptadas, nota=nota, request=request)
         if not evaluacion.valida:
             primero = evaluacion.bloqueos[0]
             raise api.ErrorApi(primero['codigo'], primero['texto'], 409,
                                **{k: v for k, v in primero.items() if k not in ('codigo', 'texto')},
                                bloqueos=evaluacion.bloqueos, advertencias=evaluacion.advertencias)
 
+        # Paso 5 (la sustitución, Parte E) y lo que deba ir antes de mover el corte y de contabilizar el asiento inicial:
+        # ganchos.ANTES_DEL_ASIENTO. El reverso de la apertura sustituida va aquí: después de `_sincronizar_inicio` se
+        # juzgaría como un asiento ordinario, y el diario no admite dos aperturas vigentes.
+        paso = ganchos.Confirmando(request=request, inicio=inicio, apertura=apertura,
+                                   sustituida=bloqueadas.get(apertura.sustituye_id), evaluacion=evaluacion)
+        ganchos.antes_del_asiento(paso)
         _sincronizar_inicio(request, inicio, apertura)
         asiento = None if apertura.sin_saldos else _asiento_de_apertura(request, apertura, evaluacion)
         detalle_fijado = _fijar_detalle(evaluacion.lineas)
         for desde in range(0, len(evaluacion.incompletas), lotes.TAMANO_LOTE):
             LineaApertura.objects.filter(pk__in=evaluacion.incompletas[desde:desde + lotes.TAMANO_LOTE]).update(
                 incompleto_aceptado=True)
+        # Lo que acompaña a la confirmación en esta misma transacción (los saldos iniciales del kardex con
+        # `reiniciar_kardex`, lo que los auxiliares fijan al confirmar…): ganchos.DESPUES_DEL_ASIENTO.
+        paso.asiento = asiento
+        ganchos.despues_del_asiento(paso)
+        respaldos_vigentes = RespaldoApertura.objects.filter(apertura=apertura, anulado_en__isnull=True).count()
 
         ahora = timezone.now()
         por_id, por_nombre = inicio_contable.autor(request)
@@ -1710,9 +1758,12 @@ def confirmar(request, pk, datos):
         del_asiento = ({'id': asiento.pk, 'numero': asiento.numero_completo, 'debe': importe_texto(asiento.total_debe),
                         'haber': importe_texto(asiento.total_haber)} if asiento is not None else None)
         evento(request, apertura, 'confirmada', de_estado=EN_REVISION, a_estado=CONFIRMADA, detalle={
+            **paso.detalle,   # lo que dejaron los ganchos de la confirmación, con sus propias claves (las de abajo mandan)
             'version': apertura.version, 'asiento': del_asiento, 'sin_saldos': apertura.sin_saldos,
             'incompletos_aceptados': evaluacion.incompletas, 'detalle_fijado': detalle_fijado, 'nota': nota,
-            'advertencias': [a['codigo'] for a in evaluacion.advertencias]})
+            'advertencias': [a['codigo'] for a in evaluacion.advertencias],
+            # Con cuántos respaldos vigentes se confirmó (cero: quedó advertido con `sin_respaldo`).
+            'respaldos': respaldos_vigentes})
         audit(request, 'apertura_confirmada', company=request.company, apertura=apertura.pk, version=apertura.version,
               asiento=del_asiento, sin_saldos=apertura.sin_saldos, fecha_corte=apertura.fecha_corte.isoformat(),
               incompletos_aceptados=len(evaluacion.incompletas))
