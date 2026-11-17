@@ -6,11 +6,15 @@ Con ellos se reparten por primera vez los tres permisos de escritura del asiento
 (ACCOUNTANT_WRITE); Consulta ve los seis módulos sin escribir; Vendedor y Cliente, nada. Los demás codenames de esos
 módulos ya estaban repartidos por el módulo del kardex (contabilidad 0006 y 0015), cuya tupla no cambia.
 
-Es la última migración de la entrega a propósito y la única que pide a organizar_menu los módulos del recorrido
+Es la última migración de contabilidad a propósito y la única que pide a organizar_menu los módulos del recorrido
 (`recorrido=True`): las anteriores que lo llaman (contabilidad 0003, 0006 y 0015) no los crean, así que un `migrate` que se
-detenga a medias no deja entradas nuevas en el menú con la versión publicada todavía atendiendo. No cambia el esquema ni
-reescribe datos de las empresas: solo filas del menú (`security_module`, sus permisos, `security_groupmodule`) y de los
-roles (`auth_group_permissions`). Quien no tiene el Complemento Contable no ve los módulos nuevos (urls_ocultas).
+detenga antes de ella no deja entradas nuevas en el menú. En el plan de `migrate` desde lo publicado van detrás las de
+tenancy (0013 a 0015: `AlterField` de `choices`, sin SQL). No cambia el esquema ni reescribe datos de las empresas: solo
+filas del menú (`security_module`, sus permisos, `security_groupmodule`) y de los roles (`auth_group_permissions`). Quien
+no tiene el Complemento Contable no ve los módulos nuevos (urls_ocultas), pero solo con el código de esta entrega: la
+versión publicada (e0f2902) no los oculta, así que con 0018 aplicada y ese código atendiendo (entre migrate y el
+reinicio, o tras una vuelta de solo código) todas las empresas los ven en el menú. Por eso una vuelta de solo código la
+deshace antes (abajo).
 
 La vuelta borra esos seis módulos por URL (sus filas de rol y de permisos caen en cascada) y quita de los roles los tres
 permisos que solo colgaban de ellos, por ids en la tabla intermedia (como 0006 y 0015); el módulo del kardex queda con los
