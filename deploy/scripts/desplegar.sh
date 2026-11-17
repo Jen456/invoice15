@@ -7,12 +7,19 @@
 #
 # Pasos: git archive de <ref> → venv con hashes → volcado previo de la base →
 # migraciones (con lock_timeout; si no consiguen un bloqueo, hasta 3 intentos) → caché
-# → estáticos → check --deploy → cambio atómico de `current`
-# → reinicio del servicio → comprobación de salud (si falla, vuelve a la anterior).
+# → privilegios del rol de la aplicación (solo con dos roles) → estáticos → check --deploy
+# → cambio atómico de `current` → reinicio del servicio → comprobación de salud (si falla,
+# vuelve a la anterior).
 # Las órdenes de Django corren como el usuario facturaporaqui (los archivos que
 # crean quedan con su dueño). Conserva las 5 últimas versiones; la de un despliegue que
 # no queda activo (falla antes de activarse o no pasa la salud) se borra al salir. La salida
 # de migrate queda en $BASE/registros/migrate-<versión>.log (se conservan 30), también si falla.
+# Roles de la base: si junto al .env del entorno existe <entorno>.migraciones.env (solo de root, con
+# FPA_DATABASE_URL_MIGRACIONES=<URL del rol dueño de la base>; lo crea roles-bd.sh), migrate y
+# createcachetable van con ese rol y todo lo demás, con el DATABASE_URL del .env (el rol de la
+# aplicación, que no es dueño de nada); después se aplican y se comprueban los privilegios
+# (../sql/privilegios.sql y comprobar-privilegios.sql) y, con alguna falta, la versión no se activa.
+# Sin ese archivo todo va con un solo rol, como siempre.
 # Variables opcionales: FPA_REPO (por defecto /root/invoice15/src) y
 # FPA_STATIC_LIB (librerías de static/lib que aún no están en el repositorio).
 # =============================================================================
@@ -26,6 +33,8 @@ case "$ENTORNO" in pruebas|produccion) ;; *) echo "Entorno no válido"; exit 2;;
 USUARIO=facturaporaqui
 BASE=/opt/facturaporaqui/$ENTORNO
 ENVF=/etc/facturaporaqui/$ENTORNO.env
+ENVF_MIGRACIONES="${ENVF%.env}.migraciones.env"   # URL del rol dueño de la base; sin este archivo, un solo rol
+SQL_DIR="${FPA_SQL_DIR:-$(dirname "$0")/../sql}"
 REPO="${FPA_REPO:-/root/invoice15/src}"
 STATIC_LIB="${FPA_STATIC_LIB:-/root/invoice15/static-lib}"
 RESPALDOS=/home/$USUARIO/datos/$ENTORNO/respaldos
@@ -43,6 +52,56 @@ DOMINIO=$(sed -n 's/^ALLOWED_HOSTS=\([^,]*\).*/\1/p' "$ENVF")
 django() {  # orden de manage.py como facturaporaqui, con las variables del entorno
   local dir="$1"; shift
   runuser -u "$USUARIO" -- env -C "$dir" PGOPTIONS="${PGOPTIONS:-}" bash -c 'set -a; . "$0"; set +a; exec .venv/bin/python manage.py "$@"' "$ENVF" "$@"
+}
+
+# Roles de la base (roles-bd.sh). ROL_DUENO queda vacío con un solo rol: sin el archivo de migraciones, o si su URL
+# nombra al mismo rol que DATABASE_URL (preparado y sin cambiar). Los nombres salen de las URL sin pasar por la línea de
+# órdenes; si el archivo existe y no sirve, el despliegue no empieza (--revertir no lo mira: no toca la base).
+ROL_APP=""; ROL_DUENO=""; BD=""; PUERTO_BD=""; FPA_URL_DUENO=""
+leer_roles() {
+  [ -f "$ENVF_MIGRACIONES" ] || return 0
+  local bd_dueno=""
+  FPA_URL_DUENO=$(sed -n 's/^FPA_DATABASE_URL_MIGRACIONES=//p' "$ENVF_MIGRACIONES" | tail -1 | sed -e "s/^['\"]//" -e "s/['\"]$//")
+  [ -n "$FPA_URL_DUENO" ] || { echo "FALLO: $ENVF_MIGRACIONES existe y no trae FPA_DATABASE_URL_MIGRACIONES. No se despliega."; exit 1; }
+  IFS='|' read -r ROL_APP ROL_DUENO BD bd_dueno PUERTO_BD < <(
+    set -a; . "$ENVF"; set +a; FPA_URL_DUENO="$FPA_URL_DUENO" python3 -c '
+import os
+from urllib.parse import unquote, urlsplit
+app, dueno = urlsplit(os.environ["DATABASE_URL"]), urlsplit(os.environ["FPA_URL_DUENO"])
+print("|".join((unquote(app.username or ""), unquote(dueno.username or ""), app.path.lstrip("/"), dueno.path.lstrip("/"), str(app.port or 5432))))') || true
+  [ -n "$ROL_APP" ] && [ -n "$ROL_DUENO" ] && [ -n "$BD" ] && [ "$BD" = "$bd_dueno" ] || {
+    echo "FALLO: $ENVF_MIGRACIONES y $ENVF no nombran un rol cada uno y la misma base. No se despliega."; exit 1; }
+  if [ "$ROL_APP" = "$ROL_DUENO" ]; then ROL_DUENO=""; return 0; fi
+  [ -r "$SQL_DIR/privilegios.sql" ] && [ -r "$SQL_DIR/comprobar-privilegios.sql" ] || {
+    echo "FALLO: faltan privilegios.sql o comprobar-privilegios.sql en $SQL_DIR. No se despliega."; exit 1; }
+}
+
+django_dueno() {  # como django(), con el rol dueño de la base: solo para migrate y createcachetable
+  [ -n "$ROL_DUENO" ] || { django "$@"; return; }
+  local dir="$1"; shift
+  # La URL viaja como variable heredada (no en la línea de órdenes) y se quita antes de arrancar Python.
+  FPA_URL_DUENO="$FPA_URL_DUENO" runuser -u "$USUARIO" -- env -C "$dir" PGOPTIONS="${PGOPTIONS:-}" bash -c 'set -a; . "$0"; DATABASE_URL=$FPA_URL_DUENO; set +a; unset FPA_URL_DUENO; exec .venv/bin/python manage.py "$@"' "$ENVF" "$@"
+}
+
+# Con dos roles: lo que migrate y createcachetable acaban de crear es del dueño y nace con los privilegios por defecto;
+# aquí se repiten (idempotente) y se comprueban como postgres antes de activar. Los .sql van por la entrada estándar:
+# postgres no lee la carpeta del repositorio. Con una falta, la versión nueva no se activa.
+privilegios() {
+  if [ -z "$ROL_DUENO" ]; then
+    echo "  un solo rol de base de datos$([ -f "$ENVF_MIGRACIONES" ] && echo " (preparado, sin cambiar)"): sin paso de privilegios"; return 0
+  fi
+  local faltas
+  runuser -u postgres -- psql -X -q -v ON_ERROR_STOP=1 -p "$PUERTO_BD" -v dueno="$ROL_DUENO" -v app="$ROL_APP" -d "$BD" \
+      < "$SQL_DIR/privilegios.sql" || { echo "FALLO de privilegios: no se pudo aplicar privilegios.sql; la versión nueva no se activa"; exit 1; }
+  faltas=$(runuser -u postgres -- psql -X -At -q -v ON_ERROR_STOP=1 -p "$PUERTO_BD" -v dueno="$ROL_DUENO" -v app="$ROL_APP" -d "$BD" \
+      < "$SQL_DIR/comprobar-privilegios.sql") || { echo "FALLO de privilegios: no se pudo comprobar; la versión nueva no se activa"; exit 1; }
+  if [ -n "$faltas" ]; then
+    echo "FALLO de privilegios: $(printf '%s\n' "$faltas" | wc -l) falta(s) en la separación entre $ROL_DUENO (dueño) y $ROL_APP"
+    echo "  (aplicación); la versión nueva no se activa:"
+    printf '%s\n' "$faltas" | sed 's/^/    /'
+    exit 1
+  fi
+  echo "  privilegios: migrate con $ROL_DUENO (dueño); la aplicación, como $ROL_APP: aplicados y comprobados, 0 faltas"
 }
 
 salud() {
@@ -122,7 +181,7 @@ migrar() {
     # app.platform=on: migraciones de datos sobre todas las empresas. Al archivo, no por una tubería con tee: así el
     # guion espera solo a migrate, también cuando llega una señal (ver los trap), y no a quien herede su salida. En una
     # subshell: si llega una señal, su trap corre después, fuera de la redirección, y lo que dice al salir se ve.
-    ( PGOPTIONS="-c app.platform=on -c lock_timeout=$LOCK_TIMEOUT_MIGRATE" django "$REL" migrate --noinput ) \
+    ( PGOPTIONS="-c app.platform=on -c lock_timeout=$LOCK_TIMEOUT_MIGRATE" django_dueno "$REL" migrate --noinput ) \
       >> "$REGISTRO" 2>&1 || estado=$?
     tail -c +"$desde" "$REGISTRO"
     if [ "$estado" -eq 0 ]; then
@@ -155,6 +214,7 @@ fi
 
 PRIMERA=""; CORREO_ADMIN=""
 if [ "${3:-}" = "--primera-instalacion" ]; then PRIMERA=1; CORREO_ADMIN="${4:?Falta el correo del administrador}"; fi
+leer_roles
 
 COMMIT=$(git -C "$REPO" rev-parse --verify "$REF^{commit}")
 CORTO=${COMMIT:0:8}
@@ -195,7 +255,8 @@ install -d -m 700 "$REGISTROS"
 REGISTRO="$REGISTROS/migrate-$TS-$CORTO.log"; : > "$REGISTRO"
 ls -1t "$REGISTROS"/migrate-*.log | tail -n +31 | xargs -r rm -f   # conserva 30
 migrar
-django "$REL" createcachetable
+django_dueno "$REL" createcachetable
+privilegios
 django "$REL" collectstatic --noinput --clear -v 0
 chmod -R a+rX "$STATIC_ROOT"   # nginx (www-data) lee los estáticos
 django "$REL" check --deploy --fail-level ERROR
