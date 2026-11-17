@@ -658,6 +658,23 @@ comprimidos de otra forma, y lo que traen no se interpreta: un logo SVG, que sí
 en una hoja de gráfico no impiden subir el libro. Tampoco se abre un XLSX con una parte dañada o cifrada, o comprimida de
 otra forma que la de un XLSX (bzip2, lzma…), aunque no sea la hoja: 400 `formato` con el texto general.
 
+**Textos que dicen la causa (entrega «recorrido», 17/11/2026).** Cuatro archivos que antes respondían otra cosa:
+
+- Un CSV separado por tabuladores o por barras (`|`) ya **no se acepta** como una tabla de una sola columna (respondía
+  200 con un lote que no servía): 400 `formato`, «El archivo separa sus columnas con tabuladores: sepáralas con punto y
+  coma o con coma (en la hoja de cálculo, guárdalo como «CSV UTF-8») o sube el XLSX.» (o «…con barras verticales
+  (|)…»). Se reconoce en la fila de encabezados: un tabulador dentro de una celda, o una sola celda con barras. No se
+  admite otro separador que `;` o `,`.
+- Un texto en UTF-16, con o sin BOM (lo que la hoja de cálculo guarda como «Texto Unicode»), responde el texto de la
+  codificación, «El CSV no está en UTF-8: en la hoja de cálculo, guárdalo como «CSV UTF-8» o sube el XLSX.», y no el
+  general.
+- Un JSON (un objeto o una lista, también uno por línea) es 400 `formato` con el texto general; el de una sola línea
+  respondía «El archivo solo tiene la fila de encabezados…» y el de varias se aceptaba como tabla.
+- Un CSV con una celda de más de 131 072 caracteres, que es el límite del lector (casi siempre, unas comillas sin cerrar
+  con mucho archivo detrás), responde con su fila: «El CSV trae una celda con demasiado texto en la fila 3: acórtala o,
+  si no es un texto tan largo, revisa que sus comillas se cierren (o guarda el archivo de nuevo desde la hoja de
+  cálculo).» Antes respondía el texto de las comillas aunque la celda no las tuviera.
+
 **Columnas.** Se reconocen por su encabezado, sin distinguir mayúsculas ni tildes:
 
 | Dato | Encabezados |
@@ -781,9 +798,9 @@ Envío JSON: `{"empresa", "clave", "duplicadas": "omitir" | "actualizar_nombre"}
 |---|---|---|
 | 400 | `clave` | falta la clave o está mal formada |
 | 400 | `validacion` | falta `archivo`; `duplicadas` falta o no es válido; en el mapeo, una columna que no está o que se repite |
-| 400 | `archivo_grande` | más de 2 MB, XLSX de más de 20 MB al abrirlo, demasiadas celdas fuera de la tabla o demasiado texto en la tabla («El archivo trae demasiado texto para un plan de cuentas: deja solo las columnas del plan (código, nombre, padre y tipo) y súbelo de nuevo.») |
-| 400 | `demasiadas_filas` | más de 5 000 filas de cuentas |
-| 400 | `formato` | no es CSV ni XLSX, está dañado, vacío o solo trae encabezados, tiene más de 40 columnas, es un `.xls` o un libro con contraseña, el CSV no está en UTF-8 o tiene las comillas mal cerradas, o el XLSX declara entidades XML (`DOCTYPE`) en una de sus partes XML o trae una parte dañada, cifrada o comprimida de otra forma que la de un XLSX. `error` dice cuál |
+| 400 | `archivo_grande` | más de 2 MB, XLSX de más de 20 MB al abrirlo, demasiadas celdas fuera de la tabla o demasiado texto en la tabla («El archivo trae demasiado texto para un plan de cuentas: deja solo las columnas del plan (código, nombre, padre y tipo) y súbelo de nuevo.»). El texto va en `error` y en `errores.archivo` |
+| 400 | `demasiadas_filas` | más de 5 000 filas de cuentas. El texto va en `error` y en `errores.archivo` |
+| 400 | `formato` | no es CSV ni XLSX (un PDF, una imagen, una página web, un JSON…), está dañado, vacío o solo trae encabezados, tiene más de 40 columnas, es un `.xls` o un libro con contraseña, el CSV no está en UTF-8 (también UTF-16), separa sus columnas con tabuladores o con barras, tiene las comillas mal cerradas o una celda con demasiado texto, o el XLSX declara entidades XML (`DOCTYPE`) en una de sus partes XML o trae una parte dañada, cifrada o comprimida de otra forma que la de un XLSX. `error` dice cuál, y el mismo texto va en `errores.archivo` |
 | 400 | `faltan_columnas` | al confirmar sin columna de código o de nombre; trae `resumen` |
 | 400 | `filas_con_error` | al confirmar con alguna fila en error; trae `resumen` |
 | 404 | `lote` | el lote no existe o es de otra empresa |
@@ -793,6 +810,26 @@ Envío JSON: `{"empresa", "clave", "duplicadas": "omitir" | "actualizar_nombre"}
 
 Más los comunes: 409 `empresa_cambiada` y `sin_empresa`, 403 de licencia y `sin_permiso`, 405 y, fuera del orden,
 409 `reintentar` («Orden de las negativas»; desde el cierre del corte 1 del bloque 2).
+
+**El error del archivo, siempre en `errores.archivo` (entrega «recorrido», 17/11/2026).** Los tres códigos del archivo
+(`archivo_grande`, `demasiadas_filas` y `formato`) traen su texto en `error`, como antes, y además en `errores.archivo`,
+igual que el 400 `validacion` cuando falta el archivo: la pantalla pinta el error del archivo con la misma regla que el
+de cualquier otro campo y no toca lo demás. Es aditivo: `error` y `codigo` no cambian. Lo mismo hace la importación de
+los saldos de la apertura; sus respaldos ya lo traían ahí, con 400 `validacion` (`CONTRATO-APERTURA-CONTABLE.md`, §6.6).
+Con un archivo rechazado no se guarda nada (ni lote ni archivo) y la misma `clave` sirve para reintentar con otro
+archivo. Un CSV en Windows-1252:
+
+```
+POST /contabilidad/api/cuentas/importar/
+Content-Type: multipart/form-data
+empresa=1 · clave=subida-plan-00001 · archivo=<plan.csv>
+
+400 {"error": "El CSV no está en UTF-8: en la hoja de cálculo, guárdalo como «CSV UTF-8» o sube el XLSX.",
+     "codigo": "formato",
+     "errores": {"archivo": ["El CSV no está en UTF-8: en la hoja de cálculo, guárdalo como «CSV UTF-8» o sube el XLSX."]}}
+```
+
+Lo prueba, clase de archivo por clase y en las tres subidas, `tests/test_archivos_invalidos.py`.
 
 Cambios respecto de la propuesta del 04/11:
 
