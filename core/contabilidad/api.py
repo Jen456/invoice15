@@ -10,7 +10,8 @@ Toda negativa de estas rutas es JSON, también en GET, y siempre en el mismo ord
    → 409 `sin_empresa`. Se lee de `?empresa=` o del envío (`"empresa"` del JSON o, en un POST, campo del formulario);
 3. licencia → 403 de PlanMiddleware (corre antes que la vista; ante un envío para otra empresa responde primero el 409).
    El del plan vencido lo repite aquí la vista en cada envío (`rechazo_de_licencia`): al middleware se le escapa un
-   formulario que lleve un campo `action` de consulta;
+   formulario que lleve un campo `action` de consulta. Después, la licencia adicional de la función que la vista declara
+   en `funcion` (plan Ilimitado en los documentos anteriores al corte): 403 `plan: ilimitado`, también en GET;
 4. permiso del rol → 403 `sin_permiso`;
 5. datos por completar → 409 `datos_por_completar` (capacidades.rechazo_datos);
 6. validación → 400 `{"error", "codigo", "errores": {campo: [textos]}}`, con todos los errores de campo a la vez.
@@ -195,8 +196,13 @@ class ApiContable(LoginRequiredMixin, View):
     ruta (405). Antes de llamar a `get`, `post`… ya se comprobaron, en este orden, la sesión, la empresa de la pestaña,
     que el plan deje guardar (solo en los envíos) y el permiso; un ErrorApi lanzado dentro sale como su respuesta JSON. No
     toca el módulo activo de la sesión (lo fija la página, no sus consultas en segundo plano). Un interbloqueo o una espera
-    de bloqueo agotada sale como 409 `reintentar` (y queda en el registro); otro error de la base, como siempre."""
+    de bloqueo agotada sale como 409 `reintentar` (y queda en el registro); otro error de la base, como siempre.
+
+    `funcion`: código de la función del contrato de capacidades a la que pertenece la ruta, solo si esa función pide una
+    licencia adicional (capacidades.Funcion.licencia): sin ella la ruta responde 403 `plan: ilimitado` después de la
+    licencia del complemento y antes que el permiso (decisión común 6 del bloque 2)."""
     permisos = {}
+    funcion = None
 
     def dispatch(self, request, *args, **kwargs):
         if not request.user.is_authenticated:
@@ -206,6 +212,8 @@ class ApiContable(LoginRequiredMixin, View):
         rechazo = rechazo_de_empresa(request)
         if rechazo is None:
             rechazo = rechazo_de_licencia(request)
+        if rechazo is None and self.funcion:
+            rechazo = cap.rechazo_de_licencia_adicional(request, self.funcion)
         if rechazo is None:
             rechazo = self.rechazo_de_permiso(request)
         if rechazo is not None:

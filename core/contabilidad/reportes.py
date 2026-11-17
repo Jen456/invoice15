@@ -139,6 +139,19 @@ def _aplicaciones_sin_contabilizar(contexto):
     return aplicaciones.filter(~Exists(contabilizada)).count()
 
 
+@registrar('pendientes_de_confirmar', 'Hay asientos en borrador sin confirmar en el rango: todavía no están en el libro.')
+def _pendientes_de_confirmar(contexto):
+    """Los expedientes en `borrador` con fecha contable en el rango (asientos manuales guardados y sin confirmar): una
+    consulta agregada por el índice `expediente_estado_fecha`. Va antes de `motor_pendiente`: las causas se evalúan y se
+    muestran en el orden en que se registran."""
+    borradores = Contabilizacion.objects.filter(estado='borrador')
+    if contexto.desde is not None:
+        borradores = borradores.filter(fecha_contable__gte=contexto.desde)
+    if contexto.hasta is not None:
+        borradores = borradores.filter(fecha_contable__lte=contexto.hasta)
+    return borradores.count()
+
+
 @registrar('motor_pendiente', 'Los documentos de la operación todavía no se contabilizan.')
 def _motor_pendiente(contexto):
     """Obligatoria en todo reporte cuyo rango pase de la fecha de corte; el bloque 3 la sustituye por las suyas."""

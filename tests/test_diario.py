@@ -562,7 +562,9 @@ class TestProvisionalidad:
 
     def test_registro_de_causas(self):
         assert list(reportes.CAUSAS) == ['inicio_sin_configurar', 'apertura_sin_confirmar', 'saldo_anterior_sin_confirmar',
-                                         'resultados_acumulados_sin_detalle', 'aplicaciones_sin_contabilizar', 'motor_pendiente']
+                                         'resultados_acumulados_sin_detalle', 'aplicaciones_sin_contabilizar',
+                                         'pendientes_de_confirmar',   # borradores sin confirmar: antes que el motor
+                                         'motor_pendiente']
         assert reportes.CAUSAS['motor_pendiente'].texto == 'Los documentos de la operación todavía no se contabilizan.'
         with pytest.raises(ValueError):
             reportes.registrar('motor_pendiente', 'otra')(lambda contexto: True)

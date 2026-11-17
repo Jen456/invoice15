@@ -20,7 +20,7 @@ from django.urls import Resolver404, URLResolver, get_resolver, path, resolve
 from django.utils import timezone
 
 from config.urls import urlpatterns as rutas_del_proyecto
-from core.contabilidad import api, capacidades
+from core.contabilidad import api, capacidades, construccion
 from core.contabilidad.capacidades import CONTABILIDAD, PENDIENTE, TRIBUTARIO, Funcion, dato
 from core.suscripciones import reglas
 from core.suscripciones.middleware import mensaje_de_bloqueo
@@ -37,12 +37,21 @@ DATOS = '/contabilidad/api/pruebas/datos/'
 INVENTARIO = '/contabilidad/api/inventario/'       # GET de API que ya existía
 MOVIMIENTOS = '/contabilidad/api/kardex/movimientos/'   # envío que ya existía
 CODIGOS = ['libros', 'revision', 'ats', 'formularios', 'kardex', 'inventario', 'plan_cuentas', 'importar_cuentas', 'inicio',
-           'evidencias', 'apertura', 'cartera_inicial', 'historico', 'asientos', 'diario_mayor', 'bancos', 'cierre',
-           'estados_financieros', 'formulario_101']
+           'evidencias', 'apertura', 'cartera_inicial', 'historico', 'asientos', 'diario_mayor', 'asientos_manuales', 'bancos',
+           'cierre', 'estados_financieros', 'formulario_101']
 # Siguen pendientes al terminar el bloque 1 (las tres del bloque pasan a disponibles al publicar su ruta). Bloque 2: el
-# diario (Parte A) y la apertura (Parte B) pasan a disponibles; la cartera inicial y los históricos (corte 2) quedan pendientes.
-PENDIENTES = ['evidencias', 'cartera_inicial', 'historico', 'asientos', 'bancos', 'cierre', 'estados_financieros',
-              'formulario_101']
+# diario (Parte A) y la apertura (Parte B) pasan a disponibles. Estas seis esperan a sus bloques: no tienen interruptor.
+SIEMPRE_PENDIENTES = ['evidencias', 'asientos', 'bancos', 'cierre', 'estados_financieros', 'formulario_101']
+# Las del recorrido contable (corte 2 del bloque 2 y asientos manuales): pendientes hasta que su paquete las enciende en el
+# `CONSTRUIDO` de su módulo de vistas (construccion.DE_FUNCIONES), sin tocar esta lista.
+DEL_RECORRIDO = ['cartera_inicial', 'historico', 'asientos_manuales']
+
+
+def pendientes():
+    """Las funciones que hoy responden `modulo_pendiente`, en el orden del registro."""
+    return [c for c in CODIGOS if c in SIEMPRE_PENDIENTES or (c in DEL_RECORRIDO and not construccion.construido(c))]
+
+
 TODO_FALSO = {'ver': False, 'registrar': False, 'anular': False}
 
 
@@ -368,8 +377,11 @@ class TestFunciones:
             assert f.construccion == capacidades.DISPONIBLE and not f.que_falta and not f.decision, f.codigo
             pedidos = {c for p in f.permisos.values() for c in ([p] if isinstance(p, str) else p)}
             assert pedidos and pedidos <= existentes, f.codigo   # un codename mal escrito dejaría la función sin nadie
-        assert [f.codigo for f in capacidades.FUNCIONES if f.construccion == PENDIENTE and not f.ruta] == PENDIENTES
+        assert [f.codigo for f in capacidades.FUNCIONES if f.construccion == PENDIENTE and not f.ruta] == pendientes()
         assert capacidades.funcion_de('importar_cuentas').requisitos == ()   # importar el plan no exige datos previos
+        # Las del recorrido son exactamente las que tienen interruptor, y ninguna otra función lo tiene.
+        assert [f.codigo for f in capacidades.FUNCIONES if isinstance(f, capacidades.DelRecorrido)] == DEL_RECORRIDO
+        assert list(construccion.DE_FUNCIONES) == DEL_RECORRIDO and not set(DEL_RECORRIDO) & set(SIEMPRE_PENDIENTES)
 
     def test_disponible_solo_con_su_ruta_publicada(self):
         """Quien publique la ruta de una función pendiente la pasa a disponible en el registro (y al revés: nada se
@@ -384,12 +396,19 @@ class TestFunciones:
         assert len(con_ruta) >= 9
         for f in con_ruta:
             assert publicada(f.ruta) is (f.construccion == capacidades.DISPONIBLE), f.codigo
+        # Las del recorrido: encendida en el módulo de su paquete si y solo si la ruta de su cara disponible existe.
+        for f in capacidades.FUNCIONES:
+            if isinstance(f, capacidades.DelRecorrido):
+                codigo = f.pendiente.codigo
+                assert publicada(f.disponible.ruta) is construccion.construido(codigo), codigo
+                assert (f.construccion == capacidades.DISPONIBLE) is construccion.construido(codigo), codigo
 
     def test_modulo_pendiente(self, client, empresa, lista):
         lista(empresa)
         entrar(client, empresa)
         funciones = client.get(URL).json()['funciones']
-        for codigo in PENDIENTES:
+        assert set(SIEMPRE_PENDIENTES) <= set(pendientes())
+        for codigo in pendientes():
             f = funciones[codigo]
             assert (f['estado'], f['causa'], f['acciones'], f['faltan']) == ('modulo_pendiente', 'modulo_pendiente', {'ver': False}, [])
             assert 'en construcción' in f['texto'], codigo
@@ -397,13 +416,16 @@ class TestFunciones:
         assert funciones['asientos']['texto'] == ('Los asientos por comprobante están en construcción. La matriz de asientos está '
                                                   'por validar con un contador: una regla sin aprobar quedará como excepción, sin '
                                                   'contabilizar.')
-        assert funciones['cartera_inicial']['texto'] == capacidades.funcion_de('cartera_inicial').que_falta
+        assert funciones['evidencias']['texto'] == capacidades.funcion_de('evidencias').que_falta
+        for codigo in DEL_RECORRIDO:   # mientras su paquete no la enciende, el texto de su cara pendiente
+            if not construccion.construido(codigo):
+                assert funciones[codigo]['texto'] == capacidades.funcion_de(codigo).pendiente.que_falta
 
     def test_modulo_pendiente_va_antes_que_la_licencia_y_el_permiso(self, client, empresa):
         """Lo que no está construido no se anuncia como «te falta la licencia» ni «te falta el permiso»."""
         entrar(client, empresa, ROLE_SELLER)   # complemento cerrado y rol sin permisos contables
         funciones = client.get(URL).json()['funciones']
-        assert {funciones[c]['estado'] for c in PENDIENTES} == {'modulo_pendiente'}
+        assert {funciones[c]['estado'] for c in pendientes()} == {'modulo_pendiente'}
         assert funciones['kardex']['estado'] == 'sin_licencia'   # licencia antes que permiso
 
     def test_desde_un_servicio(self, empresa, lista):

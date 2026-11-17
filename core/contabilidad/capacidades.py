@@ -13,9 +13,10 @@ from dataclasses import dataclass
 
 from django.http import JsonResponse
 
+from core.contabilidad import construccion, ganchos
 from core.security.session import get_group
 from core.suscripciones.middleware import mensaje_de_bloqueo, puede_gestionar_plan
-from core.suscripciones.reglas import MENSAJE_COMPLEMENTO, URL_SUSCRIPCION
+from core.suscripciones.reglas import MENSAJE_COMPLEMENTO, MENSAJE_SOLO_ILIMITADO, URL_SUSCRIPCION
 from core.suscripciones.servicios import estado_de_peticion
 
 # Estados de la licencia. Con PLAN_VENCIDO se consulta pero no se guarda nada: el middleware corta los envíos y, como se
@@ -23,7 +24,8 @@ from core.suscripciones.servicios import estado_de_peticion
 ACTIVA, PLAN_REQUERIDO, PLAN_VENCIDO, COMPLEMENTO_PENDIENTE = 'activa', 'plan_requerido', 'plan_vencido', 'complemento_pendiente'
 SIN_ACCESO = (PLAN_REQUERIDO, COMPLEMENTO_PENDIENTE)   # ni consulta
 
-# Estados de una función y su causa. Precedencia: módulo pendiente → licencia → permiso → datos → disponible.
+# Estados de una función y su causa. Precedencia: módulo pendiente → licencia (el complemento y el plan; después, la
+# licencia adicional de la función) → permiso → datos → disponible.
 DISPONIBLE, SIN_LICENCIA, SIN_PERMISO = 'disponible', 'sin_licencia', 'sin_permiso'
 MODULO_PENDIENTE, DATOS_POR_COMPLETAR = 'modulo_pendiente', 'datos_por_completar'
 CAUSAS = {DISPONIBLE: None, SIN_LICENCIA: 'licencia', SIN_PERMISO: 'permiso', MODULO_PENDIENTE: 'modulo_pendiente',
@@ -34,6 +36,16 @@ PENDIENTE = 'pendiente'   # construcción de una función: DISPONIBLE o PENDIENT
 
 TEXTO_SIN_PERMISO = 'Tu perfil no cuenta con el permiso necesario.'
 TEXTO_DATOS = 'Faltan datos por completar antes de usar esta función.'
+
+# Licencia adicional de una función (decisión común 10 del bloque 2): además del complemento y del plan pagado, la función
+# pide un plan concreto. Hoy solo existe una: los planes Ilimitado y Multiempresa (lo mismo que /importacion/).
+ILIMITADO = 'ilimitado'
+# El texto que ya ve el usuario cuando PlanMiddleware le cierra /importacion/ por el plan.
+TEXTO_SOLO_ILIMITADO = MENSAJE_SOLO_ILIMITADO + ' Mejora tu plan para usarla.'
+
+# Páginas del recorrido a las que llevan lo que falta y los avisos (core/contabilidad/paginas.py). Solo aquí: los recursos
+# sin página propia (respaldos, lotes, aperturas) siguen con `url: null` y su `recurso`.
+URL_CUENTAS, URL_APERTURA = '/contabilidad/cuentas/', '/contabilidad/apertura/'
 
 
 # ---------------------------------------------------------------- licencia
@@ -74,7 +86,12 @@ class Funcion:
     `avisos`: funciones `(request) → [aviso(...)]` con lo pendiente que no impide usarla (decisión común 10 del bloque 2;
     lo que sí lo impide va en `requisitos`). Se consultan, como los requisitos, solo para quien puede usarla.
     `ruta`: la que la sirve; tests/test_capacidades.py vigila que una función disponible la tenga publicada y que una
-    pendiente no (quien construya la ruta cambia aquí `construccion`)."""
+    pendiente no (quien construya la ruta cambia aquí `construccion`; las del recorrido contable se encienden desde su
+    módulo de vistas: DelRecorrido).
+    `licencia`: licencia adicional que pide además del complemento y del plan pagado ('' = ninguna; ILIMITADO = planes
+    Ilimitado y Multiempresa). Sin ella la función responde `sin_licencia` con el texto que el usuario ya conoce, y sus
+    rutas, el 403 `plan: ilimitado` (rechazo_de_licencia_adicional; api.ApiContable lo responde antes que el permiso a
+    las vistas que declaran `funcion`)."""
     codigo: str
     nombre: str
     ambito: str
@@ -85,10 +102,35 @@ class Funcion:
     requisitos: tuple = ()
     ruta: str = ''
     avisos: tuple = ()
+    licencia: str = ''
 
     @property
     def texto_pendiente(self):
         return ' '.join(t for t in (self.que_falta, self.decision) if t)
+
+
+class DelRecorrido:
+    """Una función que enciende, desde SU módulo de vistas, el paquete que la entrega (construccion.DE_FUNCIONES): mientras
+    su código no está en el `CONSTRUIDO` de ese módulo es la `pendiente` (sin ruta ni permisos, con su texto) y, desde
+    que está, la `disponible` (ruta, permisos, requisitos, avisos y licencia ya declarados aquí). Se lee como la Funcion
+    que toca en cada momento: quien recorre FUNCIONES no distingue una de otra."""
+
+    def __init__(self, pendiente, disponible):
+        if pendiente.codigo != disponible.codigo or pendiente.construccion != PENDIENTE or disponible.construccion != DISPONIBLE:
+            raise ValueError(f'Función del recorrido mal declarada: {pendiente.codigo}')
+        self.pendiente, self.disponible = pendiente, disponible
+
+    @property
+    def vigente(self):
+        return self.disponible if construccion.construido(self.pendiente.codigo) else self.pendiente
+
+    def __getattr__(self, nombre):   # solo se llama con lo que no es un atributo propio: lo demás, de la cara vigente
+        if nombre in ('pendiente', 'disponible'):   # sin construir del todo (copia, serialización): no hay cara que leer
+            raise AttributeError(nombre)
+        return getattr(self.vigente, nombre)
+
+    def __repr__(self):
+        return f'DelRecorrido({self.vigente!r})'
 
 
 # Los permisos de un módulo pendiente se fijan al construirlo: hasta entonces su única acción es `ver`, sin codename.
@@ -104,7 +146,8 @@ def _plan_cuentas_vacio(request):
     from core.contabilidad.models import Cuenta
     if Cuenta.objects.filter(tipo='movimiento', activa=True).exists():
         return []
-    return [dato('plan_cuentas_vacio', 'Crea o importa el plan de cuentas: no tiene ninguna cuenta de movimiento activa.')]
+    return [dato('plan_cuentas_vacio', 'Crea o importa el plan de cuentas: no tiene ninguna cuenta de movimiento activa.',
+                 URL_CUENTAS)]
 
 
 _PLAN = {'tipo': 'plan_cuentas', 'id': None, 'api': '/contabilidad/api/cuentas/'}
@@ -116,7 +159,7 @@ def _cuentas_sin_clase(request):
     from core.contabilidad.models import Cuenta
     n = Cuenta.objects.filter(tipo='movimiento', activa=True, clase='').count()
     return [aviso('cuentas_sin_clase', f'{n} cuenta(s) de movimiento no tienen clase (activo, pasivo, patrimonio, ingreso, '
-                  'costo o gasto): decláralas antes de confirmar la apertura.', n, recurso=_PLAN)] if n else []
+                  'costo o gasto): decláralas antes de confirmar la apertura.', n, url=URL_CUENTAS, recurso=_PLAN)] if n else []
 
 
 def _apertura_de_trabajo():
@@ -142,7 +185,8 @@ def _cuentas_sin_auxiliar(request):
     if not faltan:
         return []
     return [aviso('cuentas_sin_auxiliar', 'Ninguna cuenta está declarada como de ' + ', '.join(NOMBRE[a] for a in faltan)
-                  + ': su cobertura queda pendiente hasta declarar la cuenta o que no aplica.', len(faltan), recurso=_PLAN)]
+                  + ': su cobertura queda pendiente hasta declarar la cuenta o que no aplica.', len(faltan), url=URL_CUENTAS,
+                  recurso=_PLAN)]
 
 
 def _auxiliares_incompletos(request):
@@ -161,8 +205,9 @@ def _auxiliares_incompletos(request):
     n = sum(1 for pk, debe, haber in lineas.values_list('id', 'debe', 'haber')
             if debe is None or haber is None or detallado.get(pk, 0) < debe + haber)
     return [aviso('auxiliares_incompletos', f'{n} cuenta(s) de la apertura tienen su detalle (clientes, proveedores, '
-                  'inventario…) incompleto.', n, recurso={'tipo': 'apertura', 'id': trabajo[0],
-                                                         'api': f'/contabilidad/api/apertura/{trabajo[0]}/lineas/'})] if n else []
+                  'inventario…) incompleto.', n, url=URL_APERTURA,
+                  recurso={'tipo': 'apertura', 'id': trabajo[0],
+                           'api': f'/contabilidad/api/apertura/{trabajo[0]}/lineas/'})] if n else []
 
 
 def _vinculos_rotos(request):
@@ -175,8 +220,55 @@ def _vinculos_rotos(request):
         return []
     n = len(vinculos_rotos(trabajo[0]))
     return [aviso('vinculos_rotos', f'{n} auxiliar(es) de la apertura están vinculados a un documento que ya no existe: '
-                  'desvincúlalos con su motivo.', n, recurso={'tipo': 'apertura', 'id': trabajo[0],
-                                                              'api': f'/contabilidad/api/apertura/{trabajo[0]}/'})] if n else []
+                  'desvincúlalos con su motivo.', n, url=URL_APERTURA,
+                  recurso={'tipo': 'apertura', 'id': trabajo[0], 'api': f'/contabilidad/api/apertura/{trabajo[0]}/'})] if n else []
+
+
+# ---------------------------------------------------------------- requisitos y avisos de las funciones del recorrido
+# Lo que la especificación fija para cada una al pasar a disponible. Lo propio de cada paquete (lo que solo él sabe
+# calcular) lo añade en `requisitos(request)` y `avisos(request)` de su módulo de vistas, que aquí se consultan detrás.
+
+def _apertura_sin_confirmar(request):
+    """Sin apertura confirmada no hay saldos iniciales sobre los que cobrar, pagar ni descargar."""
+    from core.contabilidad.models import Apertura
+    if Apertura.objects.filter(estado='confirmada').exists():
+        return []
+    return [dato('apertura_sin_confirmar', 'Confirma la apertura contable: sin saldos iniciales confirmados no hay cartera '
+                 'inicial que cobrar ni pagar.', URL_APERTURA)]
+
+
+def _inicio_sin_configurar(request):
+    """Sin inicio contable (modalidad y fecha de corte) el libro no admite asientos."""
+    from core.contabilidad.candado import INICIO_SIN_CONFIGURAR, TEXTO_SIN_INICIO
+    from core.contabilidad.models import InicioContable
+    return [] if InicioContable.objects.exists() else [dato(INICIO_SIN_CONFIGURAR, TEXTO_SIN_INICIO, URL_APERTURA)]
+
+
+def _guarda_importacion_apagada(request):
+    """Con la guarda apagada, un comprobante recibido anterior al corte todavía se puede incorporar como compra."""
+    from core.contabilidad.models import InicioContable
+    apagada = InicioContable.objects.filter(guarda_importacion=False).exists()
+    return [aviso('guarda_importacion_apagada', 'La guarda de la importación está apagada: un comprobante recibido con fecha '
+                  'anterior al corte todavía se puede incorporar como compra. Enciéndela para impedirlo.',
+                  recurso={'tipo': 'guarda_importacion', 'id': None,
+                           'api': '/contabilidad/api/apertura/guarda-importacion/'})] if apagada else []
+
+
+def _motor_pendiente(request):
+    """Los asientos manuales no esperan al motor de reglas, pero conviene decir lo que el libro todavía no trae (la misma
+    causa `motor_pendiente` de reportes.py). Sin `decision`: no impide nada."""
+    return [aviso('motor_pendiente', 'Las ventas, compras y cobros de la operación todavía no generan asientos: el libro '
+                  'trae la apertura, los cobros y pagos de la cartera inicial y los asientos manuales. No registres a mano '
+                  'un documento que la aplicación contabilizará después.')]
+
+
+def _del_modulo(codigo, nombre):
+    """Lo que el paquete dueño de la función declara en su módulo de vistas: `requisitos(request)` o `avisos(request)`
+    (listas de `dato(...)` o de `aviso(...)`; nacen vacías). Se lee al resolver, no al importar."""
+    def consultar(request):
+        from importlib import import_module
+        return list(getattr(import_module(construccion.DE_FUNCIONES[codigo]), nombre)(request))
+    return consultar
 
 FUNCIONES = (
     Funcion('libros', 'Libros mensuales', TRIBUTARIO, {'ver': 'view_libros'}, ruta='/tributario/libros/'),
@@ -207,13 +299,30 @@ FUNCIONES = (
     Funcion('apertura', 'Apertura contable', CONTABILIDAD,
             {'ver': 'view_apertura', 'preparar': 'add_apertura', 'confirmar': 'change_confirmacion_apertura'},
             requisitos=(_plan_cuentas_vacio,),
-            avisos=(_cuentas_sin_clase, _cuentas_sin_auxiliar, _auxiliares_incompletos, _vinculos_rotos),
+            # Detrás de los cuatro de la especificación, los que añaden los paquetes del recorrido desde su módulo
+            # (ganchos.AVISOS): nacen vacíos.
+            avisos=(_cuentas_sin_clase, _cuentas_sin_auxiliar, _auxiliares_incompletos, _vinculos_rotos,
+                    ganchos.avisos_de_la_apertura),
             ruta='/contabilidad/api/apertura/'),
-    Funcion('cartera_inicial', 'Cobros y pagos sobre saldos iniciales', CONTABILIDAD, POR_DEFINIR, construccion=PENDIENTE,
-            que_falta='Los cobros, pagos y descargos sobre los saldos iniciales de la apertura están en construcción.'),
-    Funcion('historico', 'Documentos anteriores al corte', CONTABILIDAD, POR_DEFINIR, construccion=PENDIENTE,
-            que_falta='El destino de los documentos importados anteriores al corte (consulta, completar un auxiliar o '
-                      'reconstrucción) está en construcción.'),
+    # Corte 2 del bloque 2 (Partes D y F). Las enciende su paquete desde su módulo de vistas (construccion.DE_FUNCIONES).
+    DelRecorrido(
+        Funcion('cartera_inicial', 'Cobros y pagos sobre saldos iniciales', CONTABILIDAD, POR_DEFINIR, construccion=PENDIENTE,
+                que_falta='Los cobros, pagos y descargos sobre los saldos iniciales de la apertura están en construcción.'),
+        Funcion('cartera_inicial', 'Cobros y pagos sobre saldos iniciales', CONTABILIDAD,
+                {'ver': 'view_apertura', 'cobrar': 'add_aplicacionauxiliar', 'anular': 'change_aplicacionauxiliar'},
+                requisitos=(_apertura_sin_confirmar, _del_modulo('cartera_inicial', 'requisitos')),
+                avisos=(_del_modulo('cartera_inicial', 'avisos'),),
+                ruta='/contabilidad/api/apertura/cartera/')),
+    DelRecorrido(
+        Funcion('historico', 'Documentos anteriores al corte', CONTABILIDAD, POR_DEFINIR, construccion=PENDIENTE,
+                que_falta='El destino de los documentos importados anteriores al corte (consulta, completar un auxiliar o '
+                          'reconstrucción) está en construcción.'),
+        # Licencia adicional: planes Ilimitado y Multiempresa, como la importación de la que salen esos documentos.
+        Funcion('historico', 'Documentos anteriores al corte', CONTABILIDAD,
+                {'ver': 'view_apertura', 'destinar': 'add_apertura'},
+                requisitos=(_del_modulo('historico', 'requisitos'),),
+                avisos=(_guarda_importacion_apagada, _del_modulo('historico', 'avisos')),
+                ruta='/contabilidad/api/apertura/historico/', licencia=ILIMITADO)),
     Funcion('asientos', 'Asientos por comprobante', CONTABILIDAD, POR_DEFINIR, construccion=PENDIENTE,
             que_falta='Los asientos por comprobante están en construcción.',
             # D7
@@ -222,6 +331,17 @@ FUNCIONES = (
     # Bloque 2 (Parte A): el diario y su comprobación de integridad, solo para ver; el bloque 3 añade `exportar`.
     Funcion('diario_mayor', 'Diario, mayor y balance de comprobación', CONTABILIDAD, {'ver': 'view_asiento'},
             ruta='/contabilidad/api/diario/'),
+    # Asientos manuales, su bandeja y el reverso desde el diario (lo mínimo del bloque 3 para el recorrido). No es
+    # `asientos`: la contabilización de los comprobantes sigue pendiente de la matriz (D7).
+    DelRecorrido(
+        Funcion('asientos_manuales', 'Asientos manuales', CONTABILIDAD, POR_DEFINIR, construccion=PENDIENTE,
+                que_falta='El registro de asientos manuales y su reverso están en construcción.'),
+        Funcion('asientos_manuales', 'Asientos manuales', CONTABILIDAD,
+                {'ver': 'view_asiento', 'registrar': 'add_asiento', 'confirmar': 'change_asiento',
+                 'reversar': 'change_reverso_asiento'},
+                requisitos=(_inicio_sin_configurar, _del_modulo('asientos_manuales', 'requisitos')),
+                avisos=(_motor_pendiente, _del_modulo('asientos_manuales', 'avisos')),
+                ruta='/contabilidad/api/asientos/')),
     Funcion('bancos', 'Bancos y conciliación', CONTABILIDAD, POR_DEFINIR, construccion=PENDIENTE,
             que_falta='Bancos y conciliación están en construcción.',
             # D6
@@ -290,6 +410,8 @@ def _resolver(funcion, lic, request):
         estado, texto = MODULO_PENDIENTE, funcion.texto_pendiente
     elif lic['estado'] in SIN_ACCESO:
         estado, texto = SIN_LICENCIA, lic['texto']
+    elif not tiene_licencia_adicional(request, funcion):
+        estado, texto = SIN_LICENCIA, TEXTO_SOLO_ILIMITADO
     elif not tiene(request, funcion.permisos['ver']):
         estado, texto = SIN_PERMISO, TEXTO_SIN_PERMISO
     else:
@@ -303,6 +425,25 @@ def _resolver(funcion, lic, request):
             avisos = [a for consulta in funcion.avisos for a in consulta(request)]
     return {'nombre': funcion.nombre, 'ambito': funcion.ambito, 'estado': estado, 'causa': CAUSAS[estado], 'texto': texto,
             'acciones': acciones, 'faltan': faltan, 'avisos': avisos}
+
+
+def tiene_licencia_adicional(request, funcion):
+    """La empresa activa tiene la licencia adicional que la función declara (o la función no declara ninguna). ILIMITADO:
+    plan Ilimitado o Multiempresa, vigente o vencido (vencido se sigue consultando), como PlanMiddleware en /importacion/."""
+    if not funcion.licencia:
+        return True
+    estado = estado_de_peticion(request)
+    return estado is not None and estado.ilimitado
+
+
+def rechazo_de_licencia_adicional(request, codigo):
+    """403 `{"error", "plan": "ilimitado", "codigo": "plan", "causa": "licencia", "licencia": {…}}` (el cuerpo que
+    PlanMiddleware da en /importacion/, con lo que el contrato de capacidades añade) si la función `codigo` pide una
+    licencia adicional que la empresa activa no tiene; si no, None."""
+    if tiene_licencia_adicional(request, funcion_de(codigo)):
+        return None
+    return JsonResponse({'error': TEXTO_SOLO_ILIMITADO, 'plan': ILIMITADO, 'codigo': 'plan', 'causa': 'licencia',
+                         'licencia': licencia(request)}, status=403)
 
 
 def estado_de(request, codigo):

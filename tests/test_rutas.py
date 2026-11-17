@@ -19,6 +19,11 @@ ESPERADOS = {
     '/contabilidad/kardex/exportar/': 404,          # ídem: el XLSX es del kardex de un producto
     '/contabilidad/api/cuentas/importar/': 405,     # solo POST (sube el archivo del plan de cuentas; JSON con codigo «metodo»)
     '/contabilidad/api/cuentas/clasificar/': 405,   # solo POST (clase de una cuenta y de sus descendientes; JSON «metodo»)
+    # Recorrido contable: rutas que publican sus paquetes en la lista RUTAS de su módulo de vistas (core/contabilidad/urls.py).
+    # Ya están aquí para que ninguno edite este archivo: una entrada cuya ruta todavía no existe no se recorre.
+    '/contabilidad/api/mayor/': 400,                # exige ?cuenta=<id> (JSON con errores.cuenta)
+    '/contabilidad/api/asientos/manuales/': 405,    # solo POST (crea el borrador de un asiento manual)
+    '/contabilidad/api/apertura/guarda-importacion/': 405,   # solo POST (enciende o apaga la guarda de la importación)
     '/configuracion/diseno-factura/muestra.pdf': 404,   # piloto apagado en las pruebas: la vista previa no abre (la pantalla, 302)
 }
 

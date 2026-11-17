@@ -23,7 +23,7 @@ from django.test.utils import CaptureQueriesContext
 from django.urls import Resolver404, resolve
 from django.utils import timezone
 
-from core.contabilidad import api, apertura as servicio, capacidades, cobertura, inicio_contable
+from core.contabilidad import api, apertura as servicio, capacidades, cobertura, construccion, inicio_contable
 from core.contabilidad.models import (AplicacionAuxiliar, Apertura, AuxiliarApertura, Cuenta, EventoApertura,
                                       InicioContable, LineaApertura, norma_codigo)
 from core.suscripciones.models import SubscriptionPeriod
@@ -784,16 +784,18 @@ RUTA_DE_ACCION = {
 class TestCapacidades:
 
     def test_capacidades_solo_con_su_ruta(self):
-        """Punto de unión con la parte siguiente y el corte 2: una acción se anuncia si y solo si su ruta existe (quien la
-        publique la quita de apertura.SIN_CONSTRUIR)."""
+        """Punto de unión con la parte siguiente y el corte 2: una acción se anuncia si y solo si su ruta existe. Quien la
+        publica la enciende en el `CONSTRUIDO` de su módulo de vistas (construccion.DE_ACCIONES), sin editar apertura.py
+        ni esta prueba."""
         assert set(RUTA_DE_ACCION) == set(servicio.REGLAS_CAPACIDAD)
+        assert servicio.sin_construir() <= set(construccion.DE_ACCIONES) == {'sustituir', 'ajustar', 'reversar', 'cobrar'}
         for accion, (metodo, ruta) in RUTA_DE_ACCION.items():
             try:
                 vista = resolve(ruta).func.view_class
                 publicada = metodo in vista.permisos
             except Resolver404:
                 publicada = False
-            assert publicada is (accion not in servicio.SIN_CONSTRUIR), accion
+            assert publicada is (accion not in servicio.sin_construir()), accion
 
     def test_por_rol_y_con_el_plan_vencido(self, client, empresa, cuentas):
         apertura = ayudas.apertura_directa(empresa)
@@ -809,8 +811,8 @@ class TestCapacidades:
         assert (funcion.construccion, funcion.ruta, funcion.permisos) == (
             capacidades.DISPONIBLE, API, {'ver': 'view_apertura', 'preparar': 'add_apertura',
                                           'confirmar': 'change_confirmacion_apertura'})
-        for codigo in ('cartera_inicial', 'historico'):
-            assert capacidades.funcion_de(codigo).construccion == capacidades.PENDIENTE
+        for codigo in ('cartera_inicial', 'historico'):   # pendientes hasta que su paquete las enciende
+            assert (capacidades.funcion_de(codigo).construccion == capacidades.PENDIENTE) is not construccion.construido(codigo)
         anunciada = web.get(CAPACIDADES).json()['funciones']['apertura']
         assert anunciada == {'nombre': 'Apertura contable', 'ambito': 'contabilidad', 'estado': 'disponible', 'causa': None,
                              'texto': None, 'acciones': {'ver': True, 'preparar': True, 'confirmar': True}, 'faltan': [],
@@ -829,7 +831,8 @@ class TestCapacidades:
         assert avisos() == {}
         en(empresa, lambda: Cuenta.objects.create(codigo='1.1.50', nombre='Sin clase', tipo='movimiento'))
         sin_clase = avisos()['cuentas_sin_clase']
-        assert {k: sin_clase[k] for k in ('cantidad', 'url', 'decision')} == {'cantidad': 1, 'url': None, 'decision': None}
+        assert {k: sin_clase[k] for k in ('cantidad', 'url', 'decision')} == {'cantidad': 1, 'url': '/contabilidad/cuentas/',
+                                                                              'decision': None}
         assert sin_clase['recurso'] == {'tipo': 'plan_cuentas', 'id': None, 'api': '/contabilidad/api/cuentas/'}
         apertura = creada(web, empresa)
         mapeada(web, empresa, apertura, [linea(cuentas['clientes'], '100.00'), linea(cuentas['capital'], None, '100.00')])
