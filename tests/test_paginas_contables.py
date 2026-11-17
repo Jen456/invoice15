@@ -175,6 +175,28 @@ class TestPlantillas:
         for selector in re.findall(r'([^{}]+)\{', sin_comentarios):   # todo bajo .fp-apertura: nada global
             assert all(parte.strip().startswith(('.fp-apertura', '@')) for parte in selector.split(',')), selector
 
+    def test_los_auxiliares_de_la_apertura_tienen_su_hoja(self):
+        """U4 pinta dentro de apertura.html (de U2): su hoja la carga la plantilla y todo va bajo su panel."""
+        fuente = (PLANTILLAS / 'apertura.html').read_text(encoding='utf-8')
+        assert fuente.index("contabilidad/css/apertura.css") < fuente.index("contabilidad/css/apertura_auxiliares.css")
+        assert "{% static 'contabilidad/css/apertura_auxiliares.css' %}" in fuente
+        hoja = Path(finders.find('contabilidad/css/apertura_auxiliares.css')).read_text(encoding='utf-8')
+        sin_comentarios = re.sub(r'/\*.*?\*/', '', hoja, flags=re.S)
+        for selector in re.findall(r'([^{}]+)\{', sin_comentarios):
+            assert all(parte.strip().startswith(('.fp-apertura #fpAperturaAuxiliares', '@'))
+                       for parte in selector.split(',')), selector
+
+    def test_el_panel_de_auxiliares_recibe_el_ultimo_estado(self):
+        """Los dos guiones van con defer: la primera respuesta de `apertura/` puede llegar entre uno y otro. apertura.js
+        guarda el último estado en `#fpApertura` (`fpEstado`) antes de emitir `fp-apertura:estado`, y
+        apertura_auxiliares.js, además de escuchar, pinta al arrancar el que ya hubiera."""
+        def codigo(nombre):
+            texto = Path(finders.find(f'contabilidad/js/{nombre}')).read_text(encoding='utf-8')
+            return re.sub(r'/\*.*?\*/|//[^\n]*', '', texto, flags=re.S)
+        u2, u4 = codigo('apertura.js'), codigo('apertura_auxiliares.js')
+        assert re.search(r'\.fpEstado\s*=[^=]', u2) and "'fp-apertura:estado'" in u2
+        assert re.search(r'\.fpEstado\b(?!\s*=[^=])', u4) and "'fp-apertura:estado'" in u4
+
 
 class TestAcceso:
 

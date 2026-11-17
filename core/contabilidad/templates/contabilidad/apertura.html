@@ -1,7 +1,8 @@
 {% extends 'contabilidad/_recorrido.html' %}{% load static %}
 {# Pantalla funcional «Apertura contable» del recorrido contable (paquete U2). El diseño lo hace Codex después: campos, rutas, #}
 {# capacidades y mensajes no cambian. Lo compartido (cliente común, CSRF, datos de la página, mensajes) viene de la base. #}
-{% block fp_css %}<link rel="stylesheet" href="{% static 'contabilidad/css/apertura.css' %}">{% endblock %}
+{% block fp_css %}<link rel="stylesheet" href="{% static 'contabilidad/css/apertura.css' %}">
+<link rel="stylesheet" href="{% static 'contabilidad/css/apertura_auxiliares.css' %}">{% endblock %}
 {% block fp_js %}<script src="{% static 'contabilidad/js/apertura.js' %}" defer></script>
 <script src="{% static 'contabilidad/js/apertura_auxiliares.js' %}" defer></script>
 {% endblock %}
