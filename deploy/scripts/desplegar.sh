@@ -20,8 +20,9 @@
 # aplicación, que no es dueño de nada); después se aplican y se comprueban los privilegios
 # (../sql/privilegios.sql y comprobar-privilegios.sql) y, con alguna falta, la versión no se activa.
 # Sin ese archivo todo va con un solo rol, como siempre.
-# Variables opcionales: FPA_REPO (por defecto /root/invoice15/src) y
-# FPA_STATIC_LIB (librerías de static/lib que aún no están en el repositorio).
+# Variables opcionales: FPA_REPO (por defecto /root/invoice15/src),
+# FPA_STATIC_LIB (librerías de static/lib que aún no están en el repositorio) y
+# FPA_SQL_DIR (los .sql de privilegios; por defecto, ../sql junto a este guion).
 # =============================================================================
 set -euo pipefail
 umask 027

@@ -51,8 +51,8 @@ SIMULADAS = {
     # la salud: el servicio «arranca» salvo que el .env nombre al rol de la aplicación y exista app-no-arranca
     'curl': 'if grep -q "^DATABASE_URL=.*://' + APP + ':" "$SIM_ETC/pruebas.env" && [ -e "$SIM/app-no-arranca" ]; then printf 500; else printf 200; fi',
     'psql': r'''echo "psql $*" >> "$SIM/psql"
-orden=""
-while [ $# -gt 0 ]; do case "$1" in -c) orden="$2"; shift 2;; *) shift;; esac; done
+orden=""; base=""
+while [ $# -gt 0 ]; do case "$1" in -c) orden="$2"; shift 2;; -d) base="$2"; shift 2;; *) shift;; esac; done
 [ -n "$orden" ] || orden=$(cat)
 if [ -n "${PGUSER:-}" ]; then   # conexión como un rol: la contraseña, contra su verificador
   if [ -e "$SIM/roles/$PGUSER" ] && python3 "$SIM/scram.py" "$SIM/roles/$PGUSER" "$PGPASSWORD"; then
@@ -62,13 +62,14 @@ if [ -n "${PGUSER:-}" ]; then   # conexión como un rol: la contraseña, contra 
 fi
 case "$orden" in
   *"comprobar-privilegios.sql:"*) echo comprobar >> "$SIM/hechos"; [ -e "$SIM/faltas" ] && cat "$SIM/faltas" ;;
-  *"retirar-privilegios.sql:"*) echo retirar >> "$SIM/hechos" ;;
+  *"retirar-privilegios.sql:"*) echo "retirar $base" >> "$SIM/hechos" ;;
   *"privilegios.sql:"*) echo privilegios >> "$SIM/hechos" ;;
   *"pg_get_userbyid(datdba)"*) cat "$SIM/dueno" ;;
   "select count(*) from pg_roles where rolname = '"*) r=${orden##*= \'}; [ -e "$SIM/roles/${r%\'}" ] && echo 1 || echo 0 ;;
   *"from pg_stat_activity"*) cat "$SIM/sesiones" 2>/dev/null || echo 0 ;;
   "select oid from pg_roles"*) echo 16400 ;;
-  "select d.datname from pg_database d"*) echo base_sim ;;
+  "select d.datname from pg_database d"*) cat "$SIM/bases" 2>/dev/null || echo base_sim ;;
+  "select string_agg(d.datname"*) cat "$SIM/bases-cerradas" 2>/dev/null || true ;;
   "create role "*|"alter role "*) echo "${orden%% *} role" >> "$SIM/hechos"
      rol=$(printf '%s' "$orden" | sed -n 's/^[a-z]* role "\([a-z_]*\)" .*/\1/p')
      printf '%s' "$orden" | sed -n "s/.* password '\(SCRAM-SHA-256[^']*\)';$/\1/p" > "$SIM/roles/$rol"
@@ -222,7 +223,7 @@ def test_preparar_cambiar_rotar_y_deshacer(tmp_path, comilla):
     assert 'RESULTADO: un solo rol' in hecho.salida
     assert entorno.env.read_text() == entorno.original.replace(URL_DUENO, url_dueno)
     assert entorno.archivos() == {'pruebas.env': 0o640} and len(entorno.reinicios()) == 2
-    assert not (entorno.sim / 'roles' / APP).exists() and entorno.hechos()[-2:] == ['retirar', 'drop role']
+    assert not (entorno.sim / 'roles' / APP).exists() and entorno.hechos()[-2:] == ['retirar base_sim', 'drop role']
     assert 'estado: un-solo-rol' in entorno.bien().salida
 
 
@@ -294,6 +295,27 @@ def test_deshacer_espera_a_que_no_queden_sesiones_del_rol_de_la_aplicacion(entor
     (entorno.sim / 'sesiones').write_text('0\n')
     entorno.bien('--deshacer')
     assert not (entorno.sim / 'roles' / APP).exists() and 'pruebas.migraciones.env' not in entorno.archivos()
+
+
+def test_deshacer_retira_lo_concedido_en_cada_base_tambien_la_que_deja_restaurar(entorno):
+    """restaurar.sh deja la base anterior como <base>_fallida_<fecha>, con un guion en el nombre y con lo concedido al
+    rol: --deshacer lo retira también ahí (si no, DROP ROLE fallaría) y no tropieza con el nombre. Si alguna de esas
+    bases no admite conexiones, se niega antes de tocar nada."""
+    entorno.bien('--preparar')
+    entorno.bien('--cambiar')
+    fallida = 'base_sim_fallida_20261117-080740'
+    (entorno.sim / 'bases').write_text(f'base_sim\n{fallida}\n')
+    (entorno.sim / 'bases-cerradas').write_text('base_sim_cerrada\n')
+    antes = entorno.env.read_text()
+    hecho = entorno.ejecutar('--deshacer')
+    assert hecho.returncode == 1 and 'bases que no admiten conexiones (base_sim_cerrada). No se cambió nada.' in hecho.salida
+    assert entorno.env.read_text() == antes and len(entorno.reinicios()) == 1 and (entorno.sim / 'roles' / APP).exists()
+
+    (entorno.sim / 'bases-cerradas').unlink()
+    hecho = entorno.bien('--deshacer')
+    assert entorno.hechos()[-3:] == ['retirar base_sim', f'retirar {fallida}', 'drop role']
+    assert f'  {fallida}: retirado lo concedido a {APP}' in hecho.salida
+    assert entorno.archivos() == {'pruebas.env': 0o640} and entorno.env.read_text() == entorno.original
 
 
 @pytest.mark.parametrize('modo', ['--ensayo', '--preparar', '--cambiar', '--rotar', '--deshacer'])

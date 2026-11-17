@@ -298,6 +298,17 @@ case "$MODO" in
   ;;
 
 --deshacer)
+  # Antes de tocar nada: las bases donde el rol tiene algo concedido (esta y las copias que dejan restaurar.sh,
+  # <base>_fallida_<fecha>, o una prueba de restauración a medias). Sus nombres pueden llevar guiones: van siempre
+  # como argumento o como variable de psql, nunca dentro de una orden.
+  BASES=""
+  if hay_rol "$APP"; then
+    oid=$(psqlp -d postgres -c "select oid from pg_roles where rolname = '$APP'")
+    con_algo="d.datname = '$BD' or d.oid in (select dbid from pg_shdepend where refclassid = 'pg_authid'::regclass and refobjid = $oid) or exists (select from aclexplode(d.datacl) x where x.grantee = $oid)"
+    BASES=$(psqlp -d postgres -c "select d.datname from pg_database d where $con_algo order by d.datname = '$BD' desc, d.datname")
+    cerradas=$(psqlp -d postgres -c "select string_agg(d.datname, ', ') from pg_database d where not d.datallowconn and ($con_algo)")
+    [ -z "$cerradas" ] || { echo "FALLO: el rol $APP tiene algo concedido en bases que no admiten conexiones ($cerradas). No se cambió nada."; exit 1; }
+  fi
   if [ "$ESTADO" = cambiado ]; then
     echo "== 1. La aplicación vuelve a conectar como $DUENO"
     entra_como "$ENVF_MIGRACIONES:FPA_DATABASE_URL_MIGRACIONES" "$DUENO" || { echo "FALLO: $DUENO no entra con la URL de $ENVF_MIGRACIONES; no se toca nada"; exit 1; }
@@ -309,15 +320,12 @@ case "$MODO" in
       n=$(psqlp -d postgres -c "select count(*) from pg_stat_activity where usename = '$APP'"); [ "$n" = 0 ] && break; sleep 1
     done
     [ "$n" = 0 ] || { echo "FALLO: siguen $n sesión(es) abiertas como $APP (una tarea que arrancó antes). La aplicación ya atiende como $DUENO; repite --deshacer cuando terminen."; exit 1; }
-    # cada base donde el rol tiene algo concedido (esta y las copias que dejan restaurar.sh o una prueba de restauración)
-    oid=$(psqlp -d postgres -c "select oid from pg_roles where rolname = '$APP'")
-    bases=$(psqlp -d postgres -c "select d.datname from pg_database d where d.datname = '$BD' or d.oid in (select dbid from pg_shdepend where refclassid = 'pg_authid'::regclass and refobjid = $oid) or exists (select from aclexplode(d.datacl) x where x.grantee = $oid) order by d.datname = '$BD' desc, d.datname")
-    for b in $bases; do
-      nombre_valido "$b" || { echo "FALLO: la base «$b» tiene un nombre que este guion no admite"; exit 1; }
-      d=$(psqlp -d postgres -c "select pg_get_userbyid(datdba) from pg_database where datname = '$b'")
+    while IFS= read -r b; do
+      [ -n "$b" ] || continue
+      d=$(psqlp -d postgres -v base="$b" <<< "select pg_get_userbyid(datdba) from pg_database where datname = :'base'")
       psqlp -q -v dueno="$d" -v app="$APP" -d "$b" < "$SQL_DIR/retirar-privilegios.sql"
       echo "  $b: retirado lo concedido a $APP; PUBLIC vuelve a tener CONNECT y TEMPORARY"
-    done
+    done <<< "$BASES"
     psqlp -q -d postgres -c "drop role \"$APP\""
     echo "  rol $APP borrado"
   else
