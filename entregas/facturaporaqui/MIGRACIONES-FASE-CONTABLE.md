@@ -1263,3 +1263,41 @@ carpeta son de antes de 0016 y hay que ponerlos al día con ella.
    `user_user` contabilidad 0004, 0007 y 0009 —esta con intentos de 1 s— y la clave `ultima_consulta_por` de importacion
    0009, y 0016 toma `pos_company`, `contabilidad_cuenta` y `contabilidad_movimientomanual`; cada ensayo se midió por
    separado) y el recorrido en navegador (decisión 19).
+
+#### Integración con lo publicado (f2f4e92) y el recorrido contable (17/11/2026)
+
+Producción quedó en `f2f4e92` (PR #1 y precios con IVA, sobre `e0f2902`) el 17/11 a las 21:48 UTC, antes que los bloques.
+La rama `fase/contable-3-recorrido` lo une con `git merge --no-ff f2f4e92`, con la receta de arriba y la lista de
+`contable/entrega-recorrido/puntos-de-extension.md` §14. Lo que cambia frente a la receta: la versión publicada es
+`f2f4e92` (no `e0f2902`), primera entrega ya no es «de esta entrega» y entra también el recorrido (contabilidad 0017 y
+0018, tenancy de los asientos).
+
+| tenancy | En la rama antes de unir | Tras la unión | `choices` |
+|---|---|---|---|
+| borrador de factura (publicada, no cambia) | — | `0013_acciones_borrador_factura` (sobre 0012) | 57 |
+| plan de cuentas | `0013_acciones_plan_cuentas` (sobre 0012) | `0014_acciones_plan_cuentas` (sobre 0013_acciones_borrador_factura) | 60 |
+| libro diario y apertura | `0014_acciones_apertura` | `0015_acciones_apertura` (sobre 0014) | 85 |
+| asientos manuales (recorrido) | `0015_acciones_asientos` | `0016_acciones_asientos` (sobre 0015) | 88 |
+
+- Renumeradas con `git mv` y `choices` regeneradas desde `AuditLog.ACTIONS` ya unido (0014 y 0015, iguales a las del
+  ensayo de la receta); `sqlmigrate` de las tres, no-op. contabilidad 0004–0018 no depende de tenancy y no cambia.
+- Lo publicado no cambia: los 123 archivos de las carpetas `migrations/` de `f2f4e92` siguen con el mismo nombre y el mismo
+  contenido (comparados por `git hash-object`). Hojas publicadas: adjuntos 0006, cobros 0003, comprobantes 0023,
+  configuracion 0006, contabilidad 0003, importacion 0009, pos 0037, proformas 0005, security 0003, suscripciones 0006,
+  tenancy 0013, tributario 0003, user 0002 (`PUBLICADAS` de `tests/test_convivencia_versiones.py` y `PUBLICADO` de
+  `tests/test_zz_claves_anteriores_pg.py`).
+- Sin publicar, **18**: contabilidad 0004–0018 y tenancy 0014–0016 (`DE_ESTA_ENTREGA`, con la prueba de que son justo las
+  que no están en lo publicado). Grafo: 146 migraciones, una hoja por app, `makemigrations --check` sin cambios.
+  `migrate --plan` sobre una base de `f2f4e92` (SQLite desechable): contabilidad 0004…0018 y, detrás, tenancy 0014–0016.
+- Vuelta de la fase (`tests/test_migracion_vuelta_fase.py`): **66** = 48 hasta lo publicado (los 41 de antes, importacion
+  0008–0009, proformas 0004–0005, pos 0036–0037 y tenancy 0013) + 4 del plan + 3 de su importación + 8 del bloque 2 + 3 del
+  recorrido. La vuelta del diseño (tenancy 0011) deshace también pos 0036–0037 y tenancy 0013–0016.
+- Vueltas a lo publicado (`f2f4e92`), siempre con el código nuevo:
+  - solo el menú del recorrido, antes de una vuelta de solo código: `migrate contabilidad 0017_funciones_libro_search_path`
+    (deshace 0018). `deploy/scripts/desplegar.sh` lo hace solo cuando vuelve por la salud fallida (si 0018 la aplicó ese
+    despliegue) y con `--revertir` (si la versión de destino no trae 0018);
+  - los bloques enteros: `migrate contabilidad 0003_modulo_kardex` y `migrate tenancy 0013_acciones_borrador_factura`.
+    Nunca `migrate tenancy 0012_accion_diseno_factura`: deshace la 0013 publicada (acciones del borrador de factura).
+  Con datos registrados vale lo de siempre: la vuelta de solo código o restaurar.
+- Al volver (salud fallida o `--revertir`), la versión de destino vuelve a recoger los estáticos antes del reinicio
+  (`STATIC_ROOT` es una sola carpeta) y cada versión crea su entorno con `UV_LINK_MODE=copy`.
