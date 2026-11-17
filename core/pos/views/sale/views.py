@@ -115,16 +115,35 @@ class SaleCreateView(GroupPermissionMixin, CreateView):
             form.fields['receipt'].choices = [(c, n) for c, n in form.fields['receipt'].choices if c != VOUCHER_TYPE[2][0]]
         return form
 
+    def get_initial(self):
+        # Factura en borrador: el plazo y el vencimiento del crédito guardados (form.js los vuelve a poner tal cual).
+        initial = super().get_initial()
+        precarga = getattr(self, 'precarga', None) or {}
+        if precarga.get('borrador'):
+            if precarga.get('time_limit') is not None:
+                initial['time_limit'] = precarga['time_limit']
+            if precarga.get('end_credit'):
+                initial['end_credit'] = precarga['end_credit']
+        return initial
+
     def get(self, request, *args, **kwargs):
         # Facturar una proforma (?proforma=<id>): la pantalla se abre precargada y no guarda nada (core/proformas).
+        # Su factura en borrador («Convertir en factura», ?borrador=<id>): se abre con lo guardado, tampoco guarda nada. Si
+        # la proforma ya tiene borrador, ?proforma= abre ese mismo borrador (nunca dos facturas para una proforma).
         self.precarga = None
-        if 'proforma' in request.GET:
+        if 'proforma' in request.GET or 'borrador' in request.GET:
             from core.proformas import servicios as proformas
             if 'change_proforma' not in proformas.permisos_de(request):
                 messages.error(request, proformas.MENSAJES['facturar_sin_permiso'])
                 return HttpResponseRedirect(proformas.URL_LISTA)
             try:
-                self.precarga = proformas.precarga_para_venta(request.GET['proforma'])
+                if 'borrador' in request.GET:
+                    self.precarga = proformas.precarga_de_borrador(request.GET['borrador'])
+                else:
+                    borrador = proformas.borrador_de_proforma(request.GET['proforma'])
+                    if borrador is not None:
+                        return HttpResponseRedirect(proformas.url_borrador(borrador.pk))
+                    self.precarga = proformas.precarga_para_venta(request.GET['proforma'])
             except proformas.ErrorProforma as e:
                 messages.error(request, e.mensaje)
                 return HttpResponseRedirect(e.url or proformas.URL_LISTA)
@@ -156,17 +175,34 @@ class SaleCreateView(GroupPermissionMixin, CreateView):
             return HttpResponse(json.dumps({'error': SIN_EMPRESA, 'codigo': 'sin_empresa'}), status=409,
                                 content_type='application/json')
         try:
-            if action == 'add':
+            if action in ('guardar_borrador', 'descartar_borrador'):
+                # Factura en borrador de una proforma: guardar o descartar sin número, cupo, stock ni SRI.
+                from core.proformas import servicios as proformas
+                if 'change_proforma' not in proformas.permisos_de(request):
+                    raise ValueError(proformas.MENSAJES['facturar_sin_permiso'])
+                if action == 'guardar_borrador':
+                    borrador = proformas.guardar_borrador(request.POST.get('borrador_id'), request.POST, request, request.user)
+                    data = {'mensaje': proformas.MENSAJES['borrador_guardado'], 'borrador': {'id': borrador.pk}}
+                else:
+                    p = proformas.descartar_borrador_por_id(request.POST.get('borrador_id'), request.user, request)
+                    data = {'mensaje': proformas.MENSAJES['borrador_descartado'].format(
+                        numero=p.numero_completo, estado=proformas._estado_en_texto(p)), 'url': proformas._url_ver(p.pk)}
+            elif action == 'add':
                 if request.POST['receipt'] == VOUCHER_TYPE[2][0] and request.company.environment_type == emision.PRODUCCION:
                     raise ValueError('El ticket de venta no está disponible en Producción: emite una factura.')
                 proforma_id, proforma = (request.POST.get('proforma_id') or '').strip(), None
+                borrador_id, borrador = (request.POST.get('borrador_id') or '').strip(), None
                 with transaction.atomic():
-                    if proforma_id:
+                    if proforma_id or borrador_id:
                         # Factura de una proforma: se bloquea ANTES de reservar el número (orden fijo proforma → secuencia).
                         from core.proformas import servicios as proformas
                         if 'change_proforma' not in proformas.permisos_de(request):
                             raise ValueError(proformas.MENSAJES['facturar_sin_permiso'])
+                        if not proforma_id:
+                            raise ValueError(proformas.MENSAJES['borrador_no_existe'])
                         proforma = proformas.bloquear_para_facturar(proforma_id, request.POST['receipt'])
+                        if borrador_id:   # «Emitir factura» desde su factura en borrador: tarifa de IVA por línea
+                            borrador = proformas.borrador_para_emitir(proforma, borrador_id)
                     sale = Sale()
                     sale.date_joined = timezone.localdate()   # la fecha de emisión es la de hoy; no se elige
                     sale.company = request.company
@@ -177,7 +213,7 @@ class SaleCreateView(GroupPermissionMixin, CreateView):
                     sale.receipt = pt.receipt_para_emitir(request, request.POST['receipt'], electronica, request.POST.get('punto'))
                     # Líneas validadas antes de reservar el número; un error deshace todo (número incluido). Va después del punto:
                     # un formulario de otra empresa avisa primero del punto de emisión.
-                    lineas = lineas_venta.validar(request.POST.get('products', ''))
+                    lineas = lineas_venta.validar(request.POST.get('products', ''), tarifas=borrador is not None)
                     sale.voucher_number = sale.generate_voucher_number()
                     sale.voucher_number_full = sale.get_voucher_number_full()
                     sale.employee_id = request.user.id
@@ -197,7 +233,9 @@ class SaleCreateView(GroupPermissionMixin, CreateView):
                     sale.iva = float(sale.company.iva) / 100
                     sale.create_electronic_invoice = False
                     if sale.receipt.voucher_type == VOUCHER_TYPE[0][0]:
-                        sale.time_limit = int(request.POST['time_limit'])
+                        # Desde su factura en borrador, la misma regla que al guardarla (entero de 0 a 1000, con su mensaje).
+                        sale.time_limit = (proformas.plazo_del_credito(request.POST) if borrador is not None
+                                           else int(request.POST['time_limit']))
                         sale.payment_method = request.POST.get('payment_method', '')
                         if sale.payment_method not in dict(PAYMENT_METHOD):
                             raise ValueError('Elige la forma de pago del SRI.')
@@ -209,13 +247,13 @@ class SaleCreateView(GroupPermissionMixin, CreateView):
                     nota_cobro = ' '.join((request.POST.get('nota_cobro') or '').split())
                     referencia_cobro = request.POST.get('referencia_cobro', '')
                     respaldo = request.FILES.get('respaldo')
+                    # «Efectivo recibido» y «Cambio» ya no se piden (contrato de precios con IVA §3): se guardan en 0 y lo
+                    # que envíe una página anterior se ignora. Las ventas anteriores conservan lo que guardaron.
                     sale.cash, sale.change = Decimal('0.00'), Decimal('0.00')
                     if contado:
                         if medio_cobro not in dict(MEDIOS_DE_PAGO):
                             raise ValueError('Elige el medio de cobro.')
                         sale.medio_cobro = medio_cobro
-                        if medio_cobro == 'efectivo':
-                            sale.cash = cobros.efectivo_recibido(request.POST.get('cash'))   # el cambio se calcula abajo
                     elif sale.payment_type == PAYMENT_TYPE[1][0]:
                         if nota_cobro or respaldo is not None:
                             raise ValueError(cobros.MENSAJES['credito_sin_abono'])
@@ -228,9 +266,14 @@ class SaleCreateView(GroupPermissionMixin, CreateView):
                     sale.save()
                     # Precio distinto del catálogo: con permiso o desde la proforma que se factura (core/pos/lineas_venta.py).
                     lineas_venta.comprobar_precios(request, lineas, proforma)
-                    for linea in lineas:   # las líneas, en el orden de la factura (XML y RIDE)
-                        SaleDetail.objects.create(sale=sale, product=linea['producto'], cant=linea['cant'], price=linea['precio'],
-                                                  dscto=linea['dscto'])
+                    if borrador is not None:   # tarifa distinta del catálogo: con permiso o la guardada en el borrador
+                        lineas_venta.comprobar_tarifas(request, lineas, proformas.tarifas_guardadas(borrador))
+                    for linea in lineas:   # las líneas, en el orden recibido: el de la factura (XML, RIDE, ticket y al reabrir)
+                        # Precio con IVA y descripción de la línea; calculate_detail deriva base, IVA y el precio unitario sin
+                        # IVA (core/pos/precios_iva.py). Sin tarifa propia ('') pone la del producto, como siempre.
+                        SaleDetail.objects.create(sale=sale, product=linea['producto'], cant=linea['cant'],
+                                                  precio_con_iva=linea['precio_con_iva'], descripcion=linea['descripcion'],
+                                                  dscto=linea['dscto'], codigo_porcentaje=linea['tarifa'] or '')
                     for linea in sorted(lineas, key=lambda x: x['producto'].pk):   # orden fijo: dos ventas no se interbloquean
                         lineas_venta.descontar_stock(linea)   # F() y stock suficiente: no pisa el catálogo ni otra venta
                     sale.calculate_detail()
@@ -238,10 +281,6 @@ class SaleCreateView(GroupPermissionMixin, CreateView):
                     if sale.create_electronic_invoice:
                         self.validar_consumidor_final(sale)
                     if contado:
-                        if sale.medio_cobro == 'efectivo':
-                            # «Efectivo recibido» y «Cambio» solo para efectivo, y el cambio lo calcula el servidor.
-                            sale.change = cobros.cambio(sale.cash, sale.total)
-                            sale.save(update_fields=['cash', 'change'])
                         if sale.medio_cobro != 'efectivo' or nota_cobro or respaldo is not None:
                             # Respaldo del cobro al contado: obligatorio salvo en efectivo (comprobante, nota o ambos).
                             cobros.registrar_al_emitir(request, sale, sale.medio_cobro, referencia_cobro, nota_cobro, respaldo)
@@ -259,7 +298,7 @@ class SaleCreateView(GroupPermissionMixin, CreateView):
                         emision.preparar(sale)
                     if proforma is not None:
                         # UPDATE condicional: si otra conversión ganó, ErrorProforma deshace toda esta venta.
-                        proformas.marcar_facturada(proforma, sale, request.user, request)
+                        proformas.marcar_facturada(proforma, sale, request.user, request, borrador=borrador)
                 if sale.create_electronic_invoice:
                     # Ya confirmada la venta: un fallo desde aquí nunca la borra ni libera su número.
                     data = sale.generate_electronic_invoice()
@@ -363,6 +402,9 @@ class SaleCreateView(GroupPermissionMixin, CreateView):
             context['proforma_precarga'] = precarga
             context['proforma_facturar'] = precarga['proforma']
             context['proforma_avisos'] = precarga['avisos']
+            # Factura en borrador: «Guardar borrador», «Descartar borrador» y la tarifa de IVA por línea (con change_product).
+            context['proforma_borrador'] = precarga.get('borrador')
+            context['tarifa_editable'] = bool(precarga.get('borrador')) and lineas_venta.puede_cambiar_precio(self.request)
         return context
 
 

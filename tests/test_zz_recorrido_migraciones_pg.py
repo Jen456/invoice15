@@ -1,12 +1,12 @@
 """Las tres migraciones del recorrido contable en PostgreSQL: contabilidad 0017 (search_path de las funciones del libro),
-contabilidad 0018 (módulos del menú y permisos del asiento) y tenancy 0015 (acciones de auditoría).
+contabilidad 0018 (módulos del menú y permisos del asiento) y tenancy 0016 (acciones de auditoría).
 
 - 0017: las seis funciones de los disparadores quedan con `search_path = <esquema>, pg_temp`; una tabla temporal con el
   nombre de una del libro ya no la tapa (y sin la migración sí: la misma prueba, con la vuelta aplicada dentro de una
   transacción que se deshace, deja pasar la línea en un asiento sellado); la vuelta y otra ida; lo que cuesta por fila.
 - Las tres, de vuelta y de ida sobre una instalación con menú, anotando tras cada sentencia de `migrate` todos los
   bloqueos de tabla de su transacción (pg_locks de su propio proceso, de cualquier modo): ninguna toma un bloqueo que
-  choque con lecturas o escrituras de la versión publicada sobre las tablas que ya existían. 0017 y tenancy 0015 no tocan
+  choque con lecturas o escrituras de la versión publicada sobre las tablas que ya existían. 0017 y tenancy 0016 no tocan
   ninguna tabla; 0018 solo escribe filas del menú y de los roles.
 
 Transaccionales (`transaction=True`: cada migración confirma, como en `migrate`) y al final de la suite (`test_zz_*`); al
@@ -38,7 +38,7 @@ RECORRIDO = ['/contabilidad/inicio/', '/contabilidad/cuentas/', '/contabilidad/a
              '/contabilidad/mayor/', '/contabilidad/balance/']
 BUSQUEDA = ('contabilidad', '0017_funciones_libro_search_path')
 MODULOS = ('contabilidad', '0018_modulos_del_recorrido')
-ACCIONES = ('tenancy', '0015_acciones_asientos')
+ACCIONES = ('tenancy', '0016_acciones_asientos')
 # Los modos que no chocan con leer ni con escribir filas (SELECT, INSERT, UPDATE, DELETE): lo único que puede tomar una
 # migración que convive con la versión publicada atendiendo.
 SUAVES = {'AccessShareLock', 'RowShareLock', 'RowExclusiveLock'}
@@ -231,7 +231,7 @@ def test_bloqueos_de_las_tres_migraciones_sobre_una_instalacion_con_menu(hojas_a
     assert Module.objects.filter(url__in=RECORRIDO).count() == 6
     kardex = sorted(Module.objects.get(url='/contabilidad/kardex/').permissions.values_list('codename', flat=True))
     vuelta, ida = Registro(), Registro()
-    vuelta.migrar([('contabilidad', '0016_claves_hacia_tablas_anteriores'), ('tenancy', '0014_acciones_apertura')])
+    vuelta.migrar([('contabilidad', '0016_claves_hacia_tablas_anteriores'), ('tenancy', '0015_acciones_apertura')])
     assert set(vuelta.bloqueos) == {('unapply', *MODULOS), ('unapply', *BUSQUEDA), ('unapply', *ACCIONES)}
     assert not Module.objects.filter(url__in=RECORRIDO).exists()
     assert configuracion() == dict.fromkeys(FUNCIONES)
@@ -248,12 +248,12 @@ def test_bloqueos_de_las_tres_migraciones_sobre_una_instalacion_con_menu(hojas_a
                   f'bloqueos de tabla: {sorted(bloqueos) or "ninguno"}')
             # Ninguna toma un modo que choque con las lecturas o las escrituras de filas de quien atiende.
             assert {modo for _, modo in bloqueos} <= SUAVES, (sentido, migracion, sorted(bloqueos))
-        # 0017 y tenancy 0015 no tocan ninguna tabla: solo la anotación de `migrate`.
+        # 0017 y tenancy 0016 no tocan ninguna tabla: solo la anotación de `migrate`.
         for migracion in (BUSQUEDA, ACCIONES):
             assert {tabla for tabla, _ in registro.bloqueos[(sentido, *migracion)]} <= {'django_migrations'}, (sentido, migracion)
         # 0018 solo toca el menú y los roles: ninguna tabla de las empresas (ventas, compras, libro, kardex…).
         assert {tabla for tabla, _ in registro.bloqueos[(sentido, *MODULOS)]} <= DEL_MENU, sentido
-        # 0017 es solo ALTER FUNCTION (seis) y tenancy 0015 no ejecuta DDL (cambia las opciones del campo, no la columna).
+        # 0017 es solo ALTER FUNCTION (seis) y tenancy 0016 no ejecuta DDL (cambia las opciones del campo, no la columna).
         del_esquema = [s for s in registro.sentencias[(sentido, *ACCIONES)] if s.upper().startswith(('ALTER', 'CREATE', 'DROP'))]
         assert del_esquema == [], del_esquema
         de_funcion = [s for s in registro.sentencias[(sentido, *BUSQUEDA)] if s.upper().startswith(('ALTER', 'CREATE', 'DROP'))]

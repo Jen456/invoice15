@@ -13,13 +13,13 @@ la última, lo que dejan pendiente las idas parciales.
 Aparte, la vuelta documentada del diseño de factura (DISENO-FACTURA.md) y otra pasada por configuracion 0003: con sus
 filas de Permission aún en la base, 0003 no debe volver a crear «Diseño de factura» sin la tabla de configuracion 0004.
 
-Y la vuelta del plan de cuentas (bloque 1 del cierre contable) hasta lo que estaba publicado antes de él: el módulo del
+Y la vuelta del plan de cuentas (bloque 1 del cierre contable) hasta lo publicado (f2f4e92): el módulo del
 kardex conserva sus permisos, nadie conserva los del plan de cuentas y otra ida lo deja como estaba. Con el bloque 2
 (libro diario y apertura), primero la vuelta hasta el final del bloque 1: el módulo del kardex se queda con lo suyo y lo
 del plan de cuentas, nadie conserva los permisos del libro ni de la apertura, y las ocho migraciones del bloque quedan
 pendientes (las siete del corte 1 y su 0016, que crea al final las claves hacia tablas anteriores).
 
-Con el recorrido contable (contabilidad 0017 y 0018 y tenancy 0015), antes que todo eso su propia vuelta: 0018 es la única
+Con el recorrido contable (contabilidad 0017 y 0018 y tenancy 0016), antes que todo eso su propia vuelta: 0018 es la única
 que crea los seis módulos del recorrido y su vuelta los borra y quita de los roles los tres permisos de escritura del
 asiento; el módulo del kardex y lo que los roles reciben de él quedan como estaban. Es el paso previo a una vuelta de solo
 código a una versión sin esas páginas."""
@@ -96,26 +96,31 @@ def test_vuelta_documentada_y_otra_ida_sobre_una_instalacion_con_menu(tmp_path):
                 manage(env, 'migrate', app, destino, '--noinput', '-v', '0')
             # 19 de la fase + tenancy 0008/0009 (acciones de locales/puntos y de cobros, sobre tenancy 0007) + pos 0032/0033/0034
             # (medio de cobro, etiquetas de condición de pago y nacimiento opcional, sobre pos 0031: una app tiene una sola hoja)
-            # + importacion 0007 (lotes de claves, sobre 0006: la vuelta a importacion 0004 la deshace). Las tablas de locales y
+            # + importacion 0007-0009 (lotes de claves, fuera de rango del SRI y último intento de la verificación, sobre 0006:
+            # la vuelta a importacion 0004 las deshace). Las tablas de locales y
             # puntos (configuracion 0001-0003) y de respaldos (cobros 0001-0003) cuelgan de pos 0019 y no se deshacen con la
             # fase. Las 6 de adjuntos (sobre pos 0031; 0004-0006 = recibos por completar) y tenancy 0010 (acciones de los
             # recibos) sí. Las 3 de tributario (libros, revisión, ATS y borradores) cuelgan de pos 0019 e importacion 0004:
             # la vuelta empieza por `tributario zero`. Las 3 de contabilidad (kardex) cuelgan de pos 0019: antes,
             # `contabilidad zero`; tenancy 0011 (acciones del kardex) cae con la vuelta a tenancy 0006. Diseño de factura:
             # pos 0035 (copia en la factura, sobre pos 0034) y tenancy 0012 (acción de auditoría, sobre 0011) caen con sus
-            # apps; configuracion 0004-0005 (tabla y módulo) cuelgan de pos 0019, como 0001-0003, y no se deshacen. 41 con eso.
+            # apps; configuracion 0004-0005 (tabla y módulo) cuelgan de pos 0019, como 0001-0003, y no se deshacen. «Convertir en
+            # factura» (primera entrega): proformas 0004 (borrador de factura) cae con `proformas zero` y tenancy 0013 (sus dos
+            # acciones de auditoría, sobre 0012) con la vuelta a tenancy 0006. Precios con IVA: pos 0036-0037 (sobre pos 0035)
+            # caen con la vuelta a pos 0019 y proformas 0005 con `proformas zero`. 48 con eso (lo publicado en f2f4e92).
             # Plan de cuentas: contabilidad 0004-0006 (tabla, seguridad por filas y permisos) caen con `contabilidad zero`
-            # y tenancy 0013 (acciones de auditoría, sobre 0012), con la vuelta a tenancy 0006. 45 con eso.
+            # y tenancy 0014 (acciones de auditoría, sobre 0013_acciones_borrador_factura), con la vuelta a tenancy 0006.
+            # 52 con eso.
             # Importación del plan: contabilidad 0007-0008 (lotes y su seguridad por filas) caen también con
-            # `contabilidad zero`, y contabilidad 0009 (la base anula a los autores de cuentas y lotes). 48 con eso.
+            # `contabilidad zero`, y contabilidad 0009 (la base anula a los autores de cuentas y lotes). 55 con eso.
             # Bloque 2 (libro diario y apertura): contabilidad 0010-0016 (columnas de Cuenta, tablas del libro y de la
             # apertura, seguridad por filas, disparadores, permisos y las claves hacia tablas anteriores, que 0016 crea al
-            # final) caen con `contabilidad zero`, y tenancy 0014 (acciones de auditoría, sobre 0013), con la vuelta a
-            # tenancy 0006. 56 con eso.
+            # final) caen con `contabilidad zero`, y tenancy 0015 (acciones de auditoría, sobre 0014), con la vuelta a
+            # tenancy 0006. 63 con eso.
             # Recorrido contable: contabilidad 0017 (search_path de las funciones del libro) y 0018 (módulos del menú y
-            # permisos del asiento) caen con `contabilidad zero`, y tenancy 0015 (acciones de los asientos, sobre 0014), con
-            # la vuelta a tenancy 0006. 59 en total.
-            assert len(pendientes(env)) == 59
+            # permisos del asiento) caen con `contabilidad zero`, y tenancy 0016 (acciones de los asientos, sobre 0015), con
+            # la vuelta a tenancy 0006. 66 en total.
+            assert len(pendientes(env)) == 66
             sin_fase = estado(env)
             assert not NUEVOS & {m[0] for m in sin_fase['modulos']}
             assert not any(c.startswith('change_anulado_sri_') for _, codigos in sin_fase['roles'].values() for c in codigos)
@@ -149,14 +154,17 @@ def test_vuelta_del_diseno_y_otra_pasada_por_configuracion_0003(tmp_path):
         for app, destino in (('configuracion', '0003_modulo_puntos'), ('pos', '0034_cliente_nacimiento_opcional'),
                              ('tenancy', '0011_acciones_kardex')):   # la vuelta de DISENO-FACTURA.md
             manage(env, 'migrate', app, destino, '--noinput', '-v', '0')
-        # tenancy 0013 (acciones del plan de cuentas), 0014 (las del libro y la apertura) y 0015 (las de los asientos
-        # manuales) van sobre 0012 y caen con ella.
+        # tenancy 0013 (acciones del borrador de factura) va sobre 0012: la vuelta a tenancy 0011 la deshace también, y con
+        # ella 0014 (acciones del plan de cuentas), 0015 (las del libro y la apertura) y 0016 (las de los asientos manuales),
+        # que van encima. Los precios con IVA (pos 0036-0037) van sobre pos 0035: la vuelta a pos 0034 los deshace
+        # (proformas 0005 no depende de pos).
         # Las migraciones del plan de cuentas, de su importación y del bloque 2 (contabilidad 0004-0016) no dependen de
         # nada del diseño (cuelgan de pos 0034, no de 0035): sus tablas no se tocan en esta vuelta.
         sin_diseno = ['configuracion.0004_diseno_factura', 'configuracion.0005_modulo_diseno_factura',
-                      'configuracion.0006_personalizacion_factura', 'pos.0035_sale_ride_diseno',
-                      'tenancy.0012_accion_diseno_factura', 'tenancy.0013_acciones_plan_cuentas',
-                      'tenancy.0014_acciones_apertura', 'tenancy.0015_acciones_asientos']
+                      'configuracion.0006_personalizacion_factura', 'pos.0035_sale_ride_diseno', 'pos.0036_precios_con_iva',
+                      'pos.0037_precio_con_iva_del_catalogo', 'tenancy.0012_accion_diseno_factura',
+                      'tenancy.0013_acciones_borrador_factura', 'tenancy.0014_acciones_plan_cuentas',
+                      'tenancy.0015_acciones_apertura', 'tenancy.0016_acciones_asientos']
         assert sorted(pendientes(env)) == sin_diseno
         assert diseno not in {m[0] for m in estado(env)['modulos']}
         # Otra pasada por 0003 (quita y vuelve a crear «Locales y puntos»): sin la tabla de 0004, ningún módulo del diseño
@@ -175,9 +183,9 @@ def test_vuelta_del_diseno_y_otra_pasada_por_configuracion_0003(tmp_path):
 
 BLOQUE_2 = ['contabilidad.0010_clases_de_cuenta', 'contabilidad.0011_libro_diario', 'contabilidad.0012_apertura',
             'contabilidad.0013_rls_libro_apertura', 'contabilidad.0014_libro_inmutable', 'contabilidad.0015_permisos_apertura',
-            'contabilidad.0016_claves_hacia_tablas_anteriores', 'tenancy.0014_acciones_apertura']
+            'contabilidad.0016_claves_hacia_tablas_anteriores', 'tenancy.0015_acciones_apertura']
 DEL_RECORRIDO = ['contabilidad.0017_funciones_libro_search_path', 'contabilidad.0018_modulos_del_recorrido',
-                 'tenancy.0015_acciones_asientos']
+                 'tenancy.0016_acciones_asientos']
 
 
 def test_vuelta_del_plan_de_cuentas_a_lo_publicado(tmp_path):
@@ -201,7 +209,7 @@ def test_vuelta_del_plan_de_cuentas_a_lo_publicado(tmp_path):
                      for rol, (urls, codigos) in visto['roles'].items()})
         # Antes que nada, el recorrido contable: la vuelta de 0018 borra sus seis módulos y quita de los roles los tres
         # permisos del asiento; todo lo demás (el módulo del kardex, los demás módulos, lo que cada rol tenía) queda igual.
-        for app, destino in (('contabilidad', '0016_claves_hacia_tablas_anteriores'), ('tenancy', '0014_acciones_apertura')):
+        for app, destino in (('contabilidad', '0016_claves_hacia_tablas_anteriores'), ('tenancy', '0015_acciones_apertura')):
             manage(env, 'migrate', app, destino, '--noinput', '-v', '0')
         assert sorted(pendientes(env)) == DEL_RECORRIDO
         sin_recorrido = estado(env)
@@ -213,7 +221,7 @@ def test_vuelta_del_plan_de_cuentas_a_lo_publicado(tmp_path):
         assert estado(env) == sin_recorrido
         manage(env, 'migrate', 'contabilidad', '0016_claves_hacia_tablas_anteriores', '--noinput', '-v', '0')
         # Después el bloque 2, hasta el final del bloque 1.
-        for app, destino in (('contabilidad', '0009_anular_autores_en_la_base'), ('tenancy', '0013_acciones_plan_cuentas')):
+        for app, destino in (('contabilidad', '0009_anular_autores_en_la_base'), ('tenancy', '0014_acciones_plan_cuentas')):
             manage(env, 'migrate', app, destino, '--noinput', '-v', '0')
         assert sorted(pendientes(env)) == sorted(BLOQUE_2 + DEL_RECORRIDO)
         sin_bloque_2 = estado(env)
@@ -221,14 +229,15 @@ def test_vuelta_del_plan_de_cuentas_a_lo_publicado(tmp_path):
         assert not any(del_bloque_2 & set(codigos) for _, codigos in sin_bloque_2['roles'].values())
         instalado_sin_recorrido = sin_el_recorrido(instalado)[0]
         assert [m for m in sin_bloque_2['modulos'] if m[0] != kardex] == [m for m in instalado_sin_recorrido if m[0] != kardex]
-        # Después lo del bloque 1, hasta lo publicado.
-        for app, destino in (('contabilidad', '0003_modulo_kardex'), ('tenancy', '0012_accion_diseno_factura')):
+        # Después lo del bloque 1, hasta lo publicado (f2f4e92: primera entrega y precios con IVA, publicados antes que los
+        # bloques, dejan su tenancy 0013_acciones_borrador_factura, que se queda).
+        for app, destino in (('contabilidad', '0003_modulo_kardex'), ('tenancy', '0013_acciones_borrador_factura')):
             manage(env, 'migrate', app, destino, '--noinput', '-v', '0')
         assert sorted(pendientes(env)) == sorted([
             'contabilidad.0004_plan_de_cuentas', 'contabilidad.0005_seguridad_por_filas_cuentas',
             'contabilidad.0006_permisos_plan_cuentas', 'contabilidad.0007_importacion_cuentas',
             'contabilidad.0008_seguridad_por_filas_importacion', 'contabilidad.0009_anular_autores_en_la_base',
-            'tenancy.0013_acciones_plan_cuentas', *BLOQUE_2, *DEL_RECORRIDO])
+            'tenancy.0014_acciones_plan_cuentas', *BLOQUE_2, *DEL_RECORRIDO])
         sin_plan = estado(env)
         # El plan de cuentas no tiene módulo propio: sus permisos viajan con el del kardex, que queda con los suyos.
         assert permisos_del_kardex(sin_plan) == ['add_movimientomanual', 'change_movimientomanual', 'view_kardex']

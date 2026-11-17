@@ -35,14 +35,15 @@ pytestmark = [
 
 FINAL_DEL_BLOQUE_1 = '0009_anular_autores_en_la_base'
 ANTERIOR, CORTA = '0015_permisos_apertura', '0016_claves_hacia_tablas_anteriores'
-# Lo publicado (e0f2902): la última migración de cada app propia. Sus tablas son las que la versión publicada lee y
-# escribe mientras `migrate` corre. Al publicar otra versión, se pone al día.
+# Lo publicado (f2f4e92 desde el 17/11/2026: el PR #1 y los precios con IVA, sobre e0f2902): la última migración de cada
+# app propia. Sus tablas son las que la versión publicada lee y escribe mientras `migrate` corre. Al publicar otra versión,
+# se pone al día (lo mismo que PUBLICADAS de tests/test_convivencia_versiones.py).
 PUBLICADO = {'adjuntos': '0006_modulo_capturas', 'cobros': '0003_permisos_cobros',
              'comprobantes': '0023_modulo_retenciones_recibidas', 'configuracion': '0006_personalizacion_factura',
-             'contabilidad': '0003_modulo_kardex', 'importacion': '0007_lotes_de_claves', 'pos': '0035_sale_ride_diseno',
-             'proformas': '0003_modulo_proformas', 'security': '0003_orden_menu', 'suscripciones': '0006_plan_multiempresa',
-             'tenancy': '0012_accion_diseno_factura', 'tributario': '0003_modulo_libros',
-             'user': '0002_celular_y_confirmacion_de_correo'}
+             'contabilidad': '0003_modulo_kardex', 'importacion': '0009_verificacion_sri_ultimo_intento',
+             'pos': '0037_precio_con_iva_del_catalogo', 'proformas': '0005_precios_con_iva', 'security': '0003_orden_menu',
+             'suscripciones': '0006_plan_multiempresa', 'tenancy': '0013_acciones_borrador_factura',
+             'tributario': '0003_modulo_libros', 'user': '0002_celular_y_confirmacion_de_correo'}
 FUERTES = ['ShareLock', 'ShareRowExclusiveLock', 'ExclusiveLock', 'AccessExclusiveLock']
 VENTANA = 1.0   # segundos: lo que puede durar, con la máquina tranquila, la retención de 0016
 HOLGURA = 1.5   # segundos de más: la máquina está cargada

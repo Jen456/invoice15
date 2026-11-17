@@ -746,12 +746,12 @@ ACCIONES_DEL_BLOQUE = (
 
 def test_acciones_de_auditoria_del_bloque(empresa):
     """Las 25 del bloque (también las del corte 2) están en AuditLog.ACTIONS con su etiqueta y caben en la columna; la
-    migración tenancy 0014 deja las mismas choices (makemigrations --check lo vigila) y una fila se guarda y se muestra."""
+    migración tenancy 0015 deja las mismas choices (makemigrations --check lo vigila) y una fila se guarda y se muestra."""
     acciones = dict(AuditLog.ACTIONS)
     assert len(ACCIONES_DEL_BLOQUE) == 25 and set(ACCIONES_DEL_BLOQUE) <= set(acciones)
     assert all(len(c) <= 40 and acciones[c] and acciones[c] != c for c in ACCIONES_DEL_BLOQUE)
     import importlib
-    migracion = importlib.import_module('core.tenancy.migrations.0014_acciones_apertura').Migration
+    migracion = importlib.import_module('core.tenancy.migrations.0015_acciones_apertura').Migration
     elegidas = dict(migracion.operations[0].field.choices)
     assert {c: elegidas[c] for c in ACCIONES_DEL_BLOQUE} == {c: acciones[c] for c in ACCIONES_DEL_BLOQUE}
     from core.tenancy.models import audit

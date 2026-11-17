@@ -10,7 +10,7 @@ archivos. Guardianes con listas exactas; un paquete que necesite cambiar una de 
 - Ganchos de la apertura (core/contabilidad/ganchos.py): evaluar, J de «auxiliar ≤ cuenta», antes y después del asiento
   al confirmar, la línea y los avisos; la advertencia `sin_respaldo`.
 - Menú y permisos: MODULOS_DEL_RECORRIDO aparte, ocultos a quien no tiene el complemento; reparto exacto por rol; las
-  migraciones contabilidad 0018 (ida y vuelta) y tenancy 0015.
+  migraciones contabilidad 0018 (ida y vuelta) y tenancy 0016 (detrás de lo publicado: 0013_acciones_borrador_factura).
 - Fábricas compartidas de tests/ayudas_contables.py.
 - El cliente JavaScript común (static/contabilidad/js/api.js) con `node --test`.
 
@@ -880,9 +880,9 @@ class TestMigraciones:
         from django.db import migrations
         busqueda = importlib.import_module('core.contabilidad.migrations.0017_funciones_libro_search_path')
         modulos = importlib.import_module('core.contabilidad.migrations.0018_modulos_del_recorrido')
-        acciones = importlib.import_module('core.tenancy.migrations.0015_acciones_asientos')
+        acciones = importlib.import_module('core.tenancy.migrations.0016_acciones_asientos')
         assert busqueda.Migration.dependencies == [('contabilidad', '0016_claves_hacia_tablas_anteriores')]
-        assert acciones.Migration.dependencies == [('tenancy', '0014_acciones_apertura')]
+        assert acciones.Migration.dependencies == [('tenancy', '0015_acciones_apertura')]
         for migracion in (busqueda, modulos):   # sin esquema, reversibles
             (operacion,) = migracion.Migration.operations
             assert isinstance(operacion, migrations.RunPython) and operacion.reverse_code is not None
@@ -896,9 +896,9 @@ class TestMigraciones:
         acciones = dict(AuditLog.ACTIONS)
         nuevas = ('asiento_manual_guardado', 'asiento_confirmado', 'asiento_reversado')
         assert all(c in acciones and len(c) <= 40 and acciones[c] != c for c in nuevas)
-        migracion = importlib.import_module('core.tenancy.migrations.0015_acciones_asientos').Migration
+        migracion = importlib.import_module('core.tenancy.migrations.0016_acciones_asientos').Migration
         assert dict(migracion.operations[0].field.choices) == acciones
-        anterior = importlib.import_module('core.tenancy.migrations.0014_acciones_apertura').Migration
+        anterior = importlib.import_module('core.tenancy.migrations.0015_acciones_apertura').Migration
         assert set(acciones) - set(dict(anterior.operations[0].field.choices)) == set(nuevas)
         from core.tenancy.models import audit
         audit(None, 'asiento_confirmado', company=empresa, expediente=1, asiento={'id': 1, 'numero': '2026-000001'})

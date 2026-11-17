@@ -62,6 +62,34 @@ Codex (conectar cada pantalla v9 cuando su ruta esté publicada y los tres ajust
 - **Contrato contable v9:** [CONTRATO-CONTABLE-V9.md](CONTRATO-CONTABLE-V9.md) fija por pantalla lo que se conecta hoy, las rutas nuevas (C1–C7) con su forma exacta y solo los bloqueos reales: D7 para asientos; D5, D7 y apertura para mayor y estados financieros; la regla de cierre para cerrar o reabrir meses; el Excel y la inclusión en la lista de revisión para el piloto NEXALLTI. C1, C2, C3, C5 (evidencias) y C7 no tienen bloqueo.
 - **D9:** precios decididos por la propietaria: **$150 al año por módulo para una empresa y $250 para multiempresa**. Pendientes: impuestos, alcance multiempresa y condiciones de activación. El complemento sigue cerrado (registrado en `D9-COMPLEMENTO-CONTABLE-RECOMENDACION.md`).
 
+## Primera entrega del documento «Mejoras de la aplicación» v12 (13/11/2026) — en revisión, SIN publicar
+
+- **Rama:** `fase/primera-entrega`, desde `96d39e1` (= producción `e0f2902` + documentación). Une `fase/pe-panel-empresa`,
+  `fase/pe-verificar-sri` (incluye la entrega de Codex `31b4e6f`) y `fase/pe-convertir-factura`. Se publica después de revisar el PR.
+- **Alcance:** §12 panel y empresa activa (+ primer punto de §7), §12 verificación en el SRI de documentos importados, §1/§13
+  «Convertir en factura», IVA por línea, transferencia y ocultar el vendedor de la proforma. Fuera: diseño de factura (ya
+  publicado), cobertura de ventas históricas (§12) y el resto del documento.
+- **Detalle:** [primera-entrega/](primera-entrega/) (`panel-empresa-activa.md`, `verificar-sri.md`, `convertir-en-factura.md`).
+- **Revisión del PR #1 (Codex, R1–R3), corregida el 14/11/2026:** código `3e30da4` (`5961efb`, `39c05a1` y `3e30da4`
+  encima de `10d75f0`).
+  - R1: `importacion 0009` con `db_default` en las dos columnas NOT NULL; lo que la versión publicada verifique después
+    de migrar se completa solo; convivencia probada en SQLite y PostgreSQL.
+  - R2: «Convertir en factura» copia todas las líneas y cantidades cotizadas aunque falte stock.
+  - R3: el borrador guarda y restaura el plazo y el vencimiento del crédito; un vencimiento que ya pasó se conserva y se
+    pide corregirlo.
+  - Pruebas: los 4 reproductores de Codex pasan (fallaban los 4 en `10d75f0`); suites completas sobre `3e30da4`: SQLite
+    1943 aprobadas y 58 omitidas (las 58 son las que exigen PostgreSQL); PostgreSQL 2001 aprobadas, sin fallos ni omitidas (pasada repetida completa: la anterior, con 1995 aprobadas, quedó cortada en su último archivo porque la actualización automática del sistema reinició PostgreSQL a las 06:53 UTC).
+  - Ensayo de la actualización y orden de publicación: [primera-entrega/plan-de-despliegue.md](primera-entrega/plan-de-despliegue.md).
+    Migrar no produce errores con la versión publicada atendiendo (esperas de 1 a 5 s); el reinicio de gunicorn corta
+    menos de 2 s, como en cada publicación.
+  - **Para Codex:** `form.js` de la venta cambió en el validador y la restauración de `end_credit` (detalle en
+    `convertir-en-factura.md`, «Revisión del PR #1»).
+- **Migraciones:** importacion 0008-0009 (estados y último intento; traduce los estados guardados), proformas 0004
+  (borrador de factura y ocultar vendedor), tenancy 0013 (acciones de auditoría). Aditivas y reversibles.
+- **Al publicar:** los 4 documentos importados «no autorizada» de producción (empresa 17) quedan bloqueados con la nota
+  «vuelve a verificar», porque la versión anterior no guardaba qué respondió el SRI; conviene verificarlos de nuevo.
+- **wt-cierre:** el arreglo «sin empresa» pendiente queda incluido y ampliado en esta rama; no integrarlo por separado.
+
 ## Diseño de factura — publicado en piloto, `64c5416` (Claude, 08/11/2026 08:38 UTC)
 
 - **Qué:** «Configuración → Diseño de factura» (`/configuracion/diseno-factura/`): cinco plantillas de FacturaPorAquí, colores del comercio, vista previa con una factura de muestra en memoria y guardado por comercio (Propietario y Administrador). Solo facturas **nuevas**: la copia del diseño se fija en `Sale.ride_diseno` en la primera firma y no cambia en los reintentos; las históricas siguen con el RIDE original, byte a byte. XML, firma, SRI, impuestos, secuenciales y cupo, sin cambios. Detalle, migraciones y orden de vuelta: [DISENO-FACTURA.md](DISENO-FACTURA.md).
@@ -1761,7 +1789,7 @@ El Vendedor no tiene nada de la importación. El Contador y Consulta ven pero no
 | `POST /importacion/api/entradas/<id>/clave/` | add | `clave` (form o JSON) | `{entrada}`; registra la clave y busca el XML en el SRI |
 | `GET /importacion/api/documentos/` | view | `?bandeja=pendientes\|recibidos\|emitidos\|ajenos\|sin_xml\|todos&q=&pagina=` | `{bandeja, documentos, total, pagina, paginas}` |
 | `GET /importacion/api/documentos/<id>/` | view | — | `{documento}` con el detalle completo |
-| `POST /importacion/api/documentos/<id>/verificar/` | change | — | `{documento}` |
+| `POST /importacion/api/documentos/<id>/verificar/` | change | — | `{documento}` (el intento en `documento.verificacion_sri.ultima_consulta`); 409 `consulta_en_curso` si ya se está consultando ese documento |
 | `POST /importacion/api/documentos/<id>/revisar/` | change | `accion` y sus datos (form o JSON) | `{documento}` o 400 con `error` |
 | `GET` / `POST /importacion/api/reglas/` | view / change | campos de la regla (JSON: solo cambia lo que envías) | `{reglas, puede_editar, opciones}` |
 | `GET /importacion/archivos/<id>/descargar/` | view | — | descarga privada (XML o PDF), `no-store` |
@@ -1808,8 +1836,10 @@ Las páginas de los módulos (`/importacion/nueva/`, `lotes/`, `lotes/<id>/`, `p
 **Estados y transiciones del documento:**
 - **Procesamiento:** `pendiente_xml` (solo la clave, sin importes) → `procesado` cuando llega el XML (subido o del SRI).
 - **Verificación:**
-  - `sin_autorizacion` o `declarada_en_archivo` → (verificar) → `verificada_sri`, `discrepancia_sri`, `no_autorizada_sri`, `no_encontrada_sri` o `sri_no_disponible`.
-  - Lo declarado en el archivo **no** prueba autenticidad: muéstralo distinto de «Verificada en el SRI».
+  - `sin_autorizacion` o `declarada_en_archivo` → (verificar) → `verificada_sri`, `discrepancia_sri`, `no_autorizada_sri`, `no_encontrada_sri`, `en_proceso_sri` o `sri_no_disponible`.
+  - Lo declarado en el archivo **no** prueba autenticidad: muéstralo distinto de «Autorización confirmada en el SRI».
+  - `sri_no_disponible` es una consulta fallida, no un rechazo. El motivo está en `estados.verificacion.resultado`: `tiempo_agotado`, `sin_conexion`, `servicio_no_disponible`, `error_sri`, `fuera_de_rango`, `respuesta_inesperada` o `clave_invalida`.
+  - Un fallo no reemplaza una respuesta concluyente anterior. Lo explica `primera-entrega/verificar-sri.md`.
   - `discrepancia_sri` pasa la clasificación a `revision_manual`.
 - **Clasificación:**
   - `emitido`, `recibido`, `ajeno` o `revision_manual`; `pendiente` mientras falta el XML.
