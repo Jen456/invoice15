@@ -671,6 +671,19 @@ class TestSinRespaldo:
         en(empresa, lambda: ImportacionApertura.objects.filter(pk=lote.pk).update(estado='aplicado'))
         assert 'sin_respaldo' not in self.advertencias(empresa, apertura)[0]
 
+    def lote(self, empresa, apertura, tipo):
+        with company_context(empresa):
+            return ImportacionApertura.objects.create(
+                apertura=apertura, tipo=tipo, estado='aplicado', archivo=f'privado/empresas/prueba/apertura/{tipo}.csv',
+                nombre=f'{tipo}.csv', tamano=10, sha256='2' * 64, clave=ac.clave('importacion'), creado_por_nombre=ac.AUTOR[1])
+
+    def test_un_lote_de_auxiliares_no_respalda_los_saldos(self, empresa, cuentas):
+        """Saldos escritos a mano (mapear con `lineas`) y la cartera importada (`tipo=auxiliares`, P1): el lote detalla
+        los saldos, no los respalda."""
+        apertura = borrador(empresa, CUADRADA(cuentas))
+        self.lote(empresa, apertura, 'auxiliares')
+        assert 'sin_respaldo' in self.advertencias(empresa, apertura)[0]
+
     def test_una_apertura_sin_saldos_no_tiene_que_respaldar(self, empresa, cuentas):
         usuario = ac.confirmador(empresa)
         datos = {'clave': ac.clave('apertura'), 'modalidad': 'saldos', 'fecha_corte': '2025-12-31',
@@ -686,10 +699,22 @@ class TestSinRespaldo:
         ac.confirmar(empresa, en_revision)
         evento = en(empresa, lambda: EventoApertura.objects.get(apertura_id=en_revision.pk, accion='confirmada'))
         assert evento.detalle['respaldos'] == 2 and 'sin_respaldo' not in evento.detalle['advertencias']
+        assert evento.detalle['lotes_de_saldos'] == 0
         otra = helpers.crear_empresa('SIN RESPALDO')
         _, confirmada = ac.apertura_confirmada(otra, ac.plan_minimo(otra))
         evento = en(otra, lambda: EventoApertura.objects.get(apertura_id=confirmada.pk, accion='confirmada'))
-        assert evento.detalle['respaldos'] == 0 and 'sin_respaldo' in evento.detalle['advertencias']
+        assert (evento.detalle['respaldos'], evento.detalle['lotes_de_saldos']) == (0, 0)
+        assert 'sin_respaldo' in evento.detalle['advertencias']
+
+    def test_la_confirmacion_anota_los_archivos_de_saldos_aplicados(self, empresa, cuentas):
+        """Lo que no avisó `sin_respaldo` queda dicho en el evento: aquí ningún respaldo, un archivo de saldos aplicado (el
+        de auxiliares no cuenta)."""
+        en_revision = ac.apertura_en_revision(empresa, CUADRADA(cuentas))
+        self.lote(empresa, en_revision, 'saldos')
+        self.lote(empresa, en_revision, 'auxiliares')
+        ac.confirmar(empresa, en_revision)
+        detalle = en(empresa, lambda: EventoApertura.objects.get(apertura_id=en_revision.pk, accion='confirmada').detalle)
+        assert (detalle['respaldos'], detalle['lotes_de_saldos'], 'sin_respaldo' in detalle['advertencias']) == (0, 1, False)
 
 
 # ---------------------------------------------------------------- menú, roles y migraciones

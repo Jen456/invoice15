@@ -1294,13 +1294,17 @@ def _periodos_cerrados(desde):
         Q(anio__gt=desde.year) | Q(anio=desde.year, mes__gte=desde.month)).order_by('anio', 'mes').values_list('anio', 'mes')]
 
 
+LOTE_DE_SALDOS = {'tipo': 'saldos', 'estado': 'aplicado'}   # ImportacionApertura (apertura_importar.SALDOS y APLICADO)
+
+
 def _sin_respaldo(apertura):
-    """La apertura lleva saldos y nada los respalda: ni un respaldo vigente ni un archivo importado y aplicado (que se
-    guarda con su huella). Una apertura sin saldos no tiene qué respaldar. Como mucho dos consultas."""
+    """La apertura lleva saldos y nada los respalda: ni un respaldo vigente ni un archivo de saldos importado y aplicado
+    (con su huella). Un lote de auxiliares no cuenta: detalla los saldos, no los respalda. Una apertura sin saldos no
+    tiene qué respaldar. Como mucho dos consultas."""
     if apertura.sin_saldos:
         return False
     return not (RespaldoApertura.objects.filter(apertura=apertura, anulado_en__isnull=True).exists()
-                or ImportacionApertura.objects.filter(apertura=apertura, estado='aplicado').exists())
+                or ImportacionApertura.objects.filter(apertura=apertura, **LOTE_DE_SALDOS).exists())
 
 
 def _orden_del_bloqueo(bloqueo):
@@ -1407,7 +1411,7 @@ def evaluar(apertura, inicio, *, al_confirmar=False, aceptadas=(), nota='', requ
         bloqueo('fecha_corte_futura', TEXTOS_VALIDACION['fecha_corte_futura'].format(fecha=corte), fecha_corte=corte.isoformat())
 
     _advertencias_de_cobertura(apertura, filas, auxiliares, advertencia)
-    if _sin_respaldo(apertura):   # advertencia, no bloqueo: que el respaldo sea obligatorio lo decide la propietaria
+    if _sin_respaldo(apertura):   # advertencia hasta que se construya la regla de la respuesta 3 de la propietaria (17/11)
         advertencia('sin_respaldo', TEXTOS_VALIDACION['sin_respaldo'])
     # Lo que añaden los auxiliares, el inventario inicial, la cobertura y los cambios de la apertura: ganchos.EVALUAR.
     ganchos.evaluar(ganchos.Evaluando(apertura=apertura, inicio=inicio, request=request, al_confirmar=al_confirmar, corte=corte,
@@ -1739,6 +1743,7 @@ def confirmar(request, pk, datos):
         paso.asiento = asiento
         ganchos.despues_del_asiento(paso)
         respaldos_vigentes = RespaldoApertura.objects.filter(apertura=apertura, anulado_en__isnull=True).count()
+        lotes_de_saldos = ImportacionApertura.objects.filter(apertura=apertura, **LOTE_DE_SALDOS).count()
 
         ahora = timezone.now()
         por_id, por_nombre = inicio_contable.autor(request)
@@ -1762,8 +1767,9 @@ def confirmar(request, pk, datos):
             'version': apertura.version, 'asiento': del_asiento, 'sin_saldos': apertura.sin_saldos,
             'incompletos_aceptados': evaluacion.incompletas, 'detalle_fijado': detalle_fijado, 'nota': nota,
             'advertencias': [a['codigo'] for a in evaluacion.advertencias],
-            # Con cuántos respaldos vigentes se confirmó (cero: quedó advertido con `sin_respaldo`).
-            'respaldos': respaldos_vigentes})
+            # Con qué se confirmó: los respaldos vigentes y los archivos de saldos aplicados (los dos de _sin_respaldo; con
+            # saldos y los dos en cero, quedó advertido con `sin_respaldo`).
+            'respaldos': respaldos_vigentes, 'lotes_de_saldos': lotes_de_saldos})
         audit(request, 'apertura_confirmada', company=request.company, apertura=apertura.pk, version=apertura.version,
               asiento=del_asiento, sin_saldos=apertura.sin_saldos, fecha_corte=apertura.fecha_corte.isoformat(),
               incompletos_aceptados=len(evaluacion.incompletas))
