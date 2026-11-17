@@ -19,7 +19,9 @@ Y lo que encontró la revisión de este paquete (P9-R1 a P9-R7), cada caso con s
 respondía 500 en vez de un error de su fila; el JPG cortado a medias, que se aceptaba como respaldo; la imagen de cientos
 de megapíxeles, que respondía «no se puede leer» en vez de «demasiado grande»; y las tablas que el lector rechazaba de más
 (VALIDAS: un tabulador dentro de un encabezado, un encabezado que es un JSON) o de menos (las barras con una coma en el
-encabezado); y el binario de valores de 16 bits, que se tomaba por un texto en UTF-16. Datos ficticios."""
+encabezado); el binario de valores de 16 bits, que se tomaba por un texto en UTF-16; y la tabla que no empieza en la
+primera fila de la hoja que se ve (un título encima, la línea `sep=`, la primera hoja oculta), que respondía 200 con un lote
+que no servía. Datos ficticios."""
 import functools
 import io
 import os
@@ -44,7 +46,7 @@ from tests.test_apertura_importar import (PDF, imagen, png_por_trozos, png_sin_i
                                           subir as subir_saldos, subir_respaldo)
 from tests.test_apertura_preparar import (creada, en, enviar, errores, eventos, leer, linea, mapear,
                                           API as API_APERTURA)
-from tests.test_cuentas_importacion import csv_de, subir as subir_plan, xlsx_con, xlsx_de
+from tests.test_cuentas_importacion import csv_de, partes_de, retocar, subir as subir_plan, xlsx_con, xlsx_de
 
 pytestmark = pytest.mark.django_db
 
@@ -133,6 +135,45 @@ def jpg_que_declara(ancho, alto):
     return bytes(datos)
 
 
+def libro_de(preparar):
+    """Un XLSX que `preparar` escribe en un libro nuevo de openpyxl."""
+    libro = openpyxl.Workbook()
+    preparar(libro)
+    salida = io.BytesIO()
+    libro.save(salida)
+    return salida.getvalue()
+
+
+def xlsx_con_titulo():
+    """Los saldos de siempre debajo de un título que ocupa las cuatro columnas combinadas, como los exporta un sistema."""
+    def preparar(libro):
+        libro.active.append(('Balance de comprobación al 31/12/2025',))
+        libro.active.merge_cells('A1:D1')
+        for fila in TABLA:
+            libro.active.append(fila)
+    return libro_de(preparar)
+
+
+def xlsx_con_la_primera_hoja_oculta(todas=False):
+    """Un libro con una hoja oculta de trabajo delante de la de los saldos, que es la que se ve al abrirlo. `todas`:
+    también la segunda oculta (una hoja de cálculo no lo guarda así: se retoca el libro)."""
+    def preparar(libro):
+        libro.active.title = 'Interno'
+        for fila in (('Interno', 'No tocar'), ('x', 'y')):
+            libro.active.append(fila)
+        libro.active.sheet_state = 'hidden'
+        saldos = libro.create_sheet('Saldos')
+        for fila in TABLA:
+            saldos.append(fila)
+        libro.active = saldos
+    datos = libro_de(preparar)
+    if todas:
+        partes = partes_de(datos)
+        retocar(partes, 'xl/workbook.xml', 'sheetId="2" state="visible"', 'sheetId="2" state="hidden"')
+        datos = xlsx_con(partes)
+    return datos
+
+
 NO_ES_UN_LIBRO = {'saldos.csv': EN_TEXTO.encode()}                                       # un ZIP cualquiera
 DE_WORD = {'[Content_Types].xml': b'<Types/>', 'word/document.xml': b'<w:document/>'}   # un DOCX también es un ZIP
 
@@ -183,6 +224,16 @@ TABLAS = {
     'csv_con_barras_y_comas_en_el_encabezado': lambda: (
         'Código|Nombre, detalle|Debe|Haber\r\n1.1.01|Caja|100.00|\r\n'.encode(), 'separador', 'formato',
         {'separador': 'barras verticales (|)'}),
+    # la tabla no empieza en la primera fila: encima trae un título, que es como exportan el balance de comprobación casi
+    # todos los sistemas, o la línea con que la hoja de cálculo dice el separador (antes, 200 con un lote de una columna)
+    'titulo_sobre_la_tabla': lambda: (('Balance de comprobación;;;\r\n' + EN_TEXTO).encode(), 'titulo', 'formato',
+                                      {'titulo': 'Balance de comprobación'}),
+    'titulo_de_varias_filas_sobre_la_tabla': lambda: (
+        ('EMPRESA DEMOSTRACIÓN S.A.;;;\r\nBalance de comprobación;;;\r\nAl 31/12/2025;;;\r\n;;;\r\n' + EN_TEXTO).encode(),
+        'titulo', 'formato', {'titulo': 'EMPRESA DEMOSTRACIÓN S.A.'}),
+    'xlsx_con_el_titulo_en_celdas_combinadas': lambda: (xlsx_con_titulo(), 'titulo', 'formato',
+                                                        {'titulo': 'Balance de comprobación al 31/12/2025'}),
+    'linea_sep_de_la_hoja_de_calculo': lambda: (b'sep=;\r\n' + SIN_TILDES.encode(), 'titulo', 'formato', {'titulo': 'sep='}),
     # demasiado grande
     'pesa_mas_de_2_mb': lambda: (csv_de(*TABLA) + b'\r\n' * MB, 'archivo_grande', 'archivo_grande', {}),
     'xlsx_que_crece_al_abrirse': lambda: (libro_que_crece(), 'descomprimido', 'archivo_grande', {}),
@@ -202,6 +253,8 @@ VALIDAS = {
     # la primera celda es un JSON bien formado, pero el archivo es un CSV: detrás viene el separador, no el fin de la línea
     'primer_encabezado_que_es_un_json': lambda: ('[1];Nombre;Debe;Haber\r\n1.1.01;Caja;100,00;\r\n'.encode(),
                                                  ['[1]', 'Nombre', 'Debe', 'Haber']),
+    # la primera hoja del libro está oculta: se lee la primera que el usuario ve (se leía la oculta)
+    'xlsx_con_la_primera_hoja_oculta': lambda: (xlsx_con_la_primera_hoja_oculta(), list(ENCABEZADOS)),
 }
 
 
@@ -286,6 +339,7 @@ class TestTablaInvalida:
             assert 'tabuladores' in textos['separador'].format(separador='tabuladores') and 'XLSX' in textos['separador']
             assert 'fila 7' in textos['celda_larga'].format(fila=7) and 'comillas' in textos['celda_larga']
             assert 'UTF-8' in textos['codificacion']
+            assert '«Balance 2025»' in textos['titulo'].format(titulo='Balance 2025') and 'encabezados' in textos['titulo']
         assert set(lectura_tabular.CASOS) <= set(importar_cuentas.TEXTOS)
 
 
@@ -359,6 +413,42 @@ class TestSeparadorYJson:
         for codificacion in ('utf-16', 'utf-16-le', 'utf-16-be'):
             assert lectura_tabular.es_utf16(tipografico.encode(codificacion)), codificacion
             assert str(negativa(lectura_tabular.leer, tipografico.encode(codificacion))) == lectura_tabular.TEXTOS['codificacion']
+
+
+class TestDondeEmpiezaLaTabla:
+    """La fila de encabezados es la primera con contenido de la primera hoja que se ve. Si encima hay un título, o la hoja
+    que se ve no es la primera, la subida terminaba bien con una tabla de una sola columna (o con la de la hoja oculta) y
+    la pantalla pedía elegir columnas que no existen."""
+
+    def test_un_titulo_encima_de_la_tabla(self):
+        largo = 'Balance de comprobación de la empresa de demostración al 31 de diciembre de 2025'
+        for contenido, titulo in ((('Balance 2025;;;\r\n' + EN_TEXTO).encode(), 'Balance 2025'),
+                                  (('Balance 2025\r\n\r\n' + EN_TEXTO).encode(), 'Balance 2025'),           # sin celdas vacías
+                                  (('Balance 2025,,,\r\n' + EN_TEXTO.replace(',', '.').replace(';', ',')).encode(), 'Balance 2025'),
+                                  (('Empresa\r\nBalance\r\nAl 31/12/2025\r\n' + EN_TEXTO).encode(), 'Empresa'),
+                                  ((largo + '\r\n' + EN_TEXTO).encode(), largo[:60]),
+                                  (b'sep=;\r\n' + EN_TEXTO.encode(), 'sep='), (xlsx_con_titulo(), 'Balance de comprobación al 31/12/2025'),
+                                  (xlsx_de(('Saldos {iniciales}',), *TABLA), 'Saldos {iniciales}')):
+            error = negativa(lectura_tabular.leer, contenido)
+            assert (error.codigo, str(error)) == ('formato', lectura_tabular.TEXTOS['titulo'].format(titulo=titulo))
+            assert error.errores == {'archivo': [str(error)]}
+        # una tabla de una sola columna se lee, y en la de varias una fila con celdas de más se marca: como antes
+        assert lectura_tabular.leer(b'Codigo\r\n1\r\n2\r\n')[1:] == (['Codigo'], [{'n': 2, 'c': ['1']}, {'n': 3, 'c': ['2']}])
+        assert lectura_tabular.leer(b'Codigo;Nombre\r\n1;Caja;sobra\r\n')[2] == [{'n': 2, 'c': ['1', 'Caja'], 's': True}]
+        # el título va al principio: una celda de más lejos de él, en una tabla de una columna, es una celda que sobra
+        lejos = b'Codigo\r\n' + b'1\r\n' * lectura_tabular.FILAS_DE_TITULO + b'2;sobra\r\n'
+        assert lectura_tabular.leer(lejos)[2][-1] == {'n': lectura_tabular.FILAS_DE_TITULO + 2, 'c': ['2'], 's': True}
+        assert negativa(lectura_tabular.leer, lejos.replace(b'1\r\n', b'', 1)).caso == 'titulo'
+
+    def test_la_primera_hoja_que_se_ve(self):
+        assert lectura_tabular.leer(xlsx_con_la_primera_hoja_oculta())[1:] == lectura_tabular.leer(xlsx_de(*TABLA))[1:]
+        # con todas ocultas se lee la primera, como antes; y una oculta detrás de la que se ve no cambia nada
+        assert lectura_tabular.leer(xlsx_con_la_primera_hoja_oculta(todas=True))[1] == ['Interno', 'No tocar']
+        partes = partes_de(xlsx_de(*TABLA, otra_hoja=(('Interno', 'No tocar'), ('x', 'y'))))
+        retocar(partes, 'xl/workbook.xml', 'sheetId="2" state="visible"', 'sheetId="2" state="veryHidden"')
+        assert lectura_tabular.leer(xlsx_con(partes))[1] == list(ENCABEZADOS)
+        # como respaldo, el libro vale con la hoja oculta: no se leen sus celdas
+        assert respaldos.validar('balance.xlsx', xlsx_con_la_primera_hoja_oculta())[1] == respaldos.TIPOS[respaldos.XLSX]
 
 
 # ---------------------------------------------------------------- topes por llamada

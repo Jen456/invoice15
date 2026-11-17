@@ -24,7 +24,8 @@ Un archivo que no se acepta dice por qué, y lo dice siempre en el mismo sitio (
 con su `codigo` (`formato`, `archivo_grande` o `demasiadas_filas`) y, además, en `errores.archivo`, que es donde la
 pantalla pinta el error de cada campo sin perder lo que el usuario ya había escrito. Nada se guarda de un archivo
 rechazado. Los textos nombran la causa cuando se puede saber: otra codificación (también UTF-16, lo que una hoja de cálculo
-guarda como «Texto Unicode»), columnas separadas por tabuladores o por barras, una celda con demasiado texto, un XLS."""
+guarda como «Texto Unicode»), columnas separadas por tabuladores o por barras, una celda con demasiado texto, un XLS, un
+título encima de la tabla."""
 import csv
 import io
 import json
@@ -67,6 +68,9 @@ CELDA_MAX = 300                  # se guarda un carácter más: un nombre o un c
 # que se acepta; a un CSV no lo rechaza nunca, porque no puede traer más caracteres que bytes.
 MAX_CARACTERES = MAX_BYTES
 ENCABEZADO_MAX = 80
+# Filas, detrás de la primera, en las que se busca la tabla cuando la primera tiene una sola celda: lo que ocupa el título
+# que un sistema pone encima de lo que exporta (la empresa, el nombre del reporte, las fechas). Ver `_tabla`.
+FILAS_DE_TITULO = 20
 FIRMA_ZIP = b'PK\x03\x04'           # un XLSX es un ZIP
 FIRMA_OLE = b'\xd0\xcf\x11\xe0'     # XLS (y DOC, PPT) de antes de 2007, o un libro cifrado con contraseña
 BOMS_UTF16 = (b'\xff\xfe', b'\xfe\xff')
@@ -89,8 +93,8 @@ CON_TOPE = {
     'demasiadas_filas': 'El archivo tiene más de {filas} filas: divídelo e impórtalo por partes.',
 }
 # Los textos de cada caso en que el lector rechaza un archivo. Los que hablan de lo que trae la tabla los cambia cada
-# importación; los de la forma del archivo (formato, codificación, comillas, celda larga, separador, XLS, DOCTYPE, vacío)
-# valen para todas.
+# importación; los de la forma del archivo (formato, codificación, comillas, celda larga, separador, XLS, DOCTYPE, título,
+# vacío) valen para todas.
 TEXTOS = {
     'archivo_grande': CON_TOPE['archivo_grande'].format(megas=_megas(MAX_BYTES)),
     'descomprimido': 'El XLSX ocupa demasiado al abrirlo: copia la tabla a un libro nuevo y sube ese.',
@@ -112,6 +116,9 @@ TEXTOS = {
     'xls': 'Es un XLS antiguo o un libro protegido con contraseña: guárdalo como XLSX sin contraseña o como CSV UTF-8.',
     'xlsx_declaraciones': 'El XLSX trae declaraciones que una hoja de cálculo no escribe (DOCTYPE): ábrelo y guárdalo de nuevo '
                           'como XLSX, o súbelo como CSV UTF-8.',
+    # La tabla no empieza en la primera fila: encima trae un título (o la línea `sep=;` de la hoja de cálculo).
+    'titulo': 'La primera fila del archivo («{titulo}») tiene una sola celda y debajo hay filas con más: parece un título. '
+              'Deja la fila de encabezados como primera fila y súbelo de nuevo.',
     'vacio': 'El archivo está vacío.',
     'sin_filas': 'El archivo solo tiene la fila de encabezados: no trae ninguna fila de datos.',
 }
@@ -315,13 +322,14 @@ def _xlsx_revisado(datos, textos=None):
 
 
 def _filas_xlsx(datos, textos):
-    """Filas `(número, valores)` de la primera hoja de un XLSX (con la fórmula ya calculada, si la hay). El lector no
-    abre el archivo tal como llegó, sino su copia revisada."""
+    """Filas `(número, valores)` de la primera hoja visible de un XLSX (con la fórmula ya calculada, si la hay): la que
+    el usuario ve al abrirlo. Si la primera del libro está oculta, antes se leía esa. Con todas ocultas, la primera. El
+    lector no abre el archivo tal como llegó, sino su copia revisada."""
     import openpyxl
     revisado = _xlsx_revisado(datos, textos)
     try:
         libro = openpyxl.load_workbook(revisado, read_only=True, data_only=True)
-        hoja = libro.worksheets[0]
+        hoja = next((hoja for hoja in libro.worksheets if hoja.sheet_state == 'visible'), libro.worksheets[0])
         hoja.reset_dimensions()   # sin fiarse del tamaño que declara la hoja: algunos programas lo escriben mal
         filas = iter(hoja.iter_rows(values_only=True))
     except Exception:   # noqa: BLE001 - dañado, cifrado o sin hojas: openpyxl lanza errores distintos
@@ -359,7 +367,12 @@ def _tabla(origen, textos, max_filas, max_caracteres):
     """`(encabezados, filas)` de las filas crudas. La primera fila con contenido es la de encabezados; las que están en
     blanco se saltan sin perder la cuenta: cada fila guarda su número en el archivo. Forma de cada fila:
     `{"n": número, "c": [texto de cada columna], "f": [columnas alteradas por la hoja], "s": true si sobran celdas}`
-    (`f` y `s` solo si aplican). `max_filas` y `max_caracteres`: los topes de esta lectura (ver `leer`)."""
+    (`f` y `s` solo si aplican). `max_filas` y `max_caracteres`: los topes de esta lectura (ver `leer`).
+
+    Si esa primera fila tiene una sola celda y alguna de las FILAS_DE_TITULO siguientes trae más, no es la de encabezados:
+    es un título puesto encima de la tabla (así exportan el balance de comprobación casi todos los sistemas) o la línea
+    `sep=;` de la hoja de cálculo. Se leía como una tabla de una sola columna y la subida terminaba bien, con un lote
+    que no servía: se rechaza diciendo qué fila es. Una tabla de una sola columna de verdad se sigue leyendo."""
     encabezados, filas, vistas, guardados = None, [], 0, 0
     for numero, valores in origen:
         vistas += len(valores)
@@ -388,6 +401,8 @@ def _tabla(origen, textos, max_filas, max_caracteres):
         alteradas = [columna for columna, (_, alterada) in enumerate(celdas[:ancho]) if alterada]
         if alteradas:
             fila['f'] = alteradas
+        if len(celdas) > ancho == 1 and len(filas) < FILAS_DE_TITULO:   # un título encima de la tabla
+            raise _rechazo(textos, 'titulo', titulo=encabezados[0][:60])
         if len(celdas) > ancho:   # un dato sin columna: no se puede elegir en el mapeo ni se debe perder en silencio
             fila['s'] = True
         filas.append(fila)

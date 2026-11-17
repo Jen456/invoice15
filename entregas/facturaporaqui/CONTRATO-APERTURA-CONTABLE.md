@@ -1374,6 +1374,7 @@ falta el archivo) y, al final, la lectura del archivo. Qué responde cada clase 
 | XLSX con entidades XML (DOCTYPE) | `formato` | «El XLSX trae declaraciones que una hoja de cálculo no escribe (DOCTYPE): ábrelo y guárdalo de nuevo como XLSX, o súbelo como CSV UTF-8.» |
 | CSV en otra codificación: Windows-1252, ISO-8859-1 o UTF-16 con o sin BOM («Texto Unicode») | `formato` | «El CSV no está en UTF-8: en la hoja de cálculo, guárdalo como «CSV UTF-8» o sube el XLSX.» |
 | CSV separado por tabuladores o por barras (antes, 200 con un lote de una sola columna), aunque un encabezado traiga una coma. Un tabulador o una barra dentro de un encabezado de una tabla bien separada no lo es: se lee | `formato` | «El archivo separa sus columnas con tabuladores: sepáralas con punto y coma o con coma (en la hoja de cálculo, guárdalo como «CSV UTF-8») o sube el XLSX.» (o «…con barras verticales (\|)…») |
+| Un título encima de la tabla: la primera fila con contenido tiene una sola celda y alguna de las veinte siguientes trae más (en CSV o en XLSX, también con el título en celdas combinadas y con varias filas de título), o la línea `sep=;` que escribe la hoja de cálculo (antes, 200 con un lote de una sola columna) | `formato` | «La primera fila del archivo («Balance de comprobación») tiene una sola celda y debajo hay filas con más: parece un título. Deja la fila de encabezados como primera fila y súbelo de nuevo.» |
 | CSV con las comillas mal cerradas | `formato` | «El CSV no se pudo leer a partir de la fila 2: revisa sus comillas (unas que no se cierran o texto pegado después de cerrarlas) o guarda el archivo de nuevo desde la hoja de cálculo.» |
 | CSV con una celda de más de 131 072 caracteres (casi siempre, unas comillas sin cerrar con mucho archivo detrás) | `formato` | «El CSV trae una celda con demasiado texto en la fila 3: acórtala o, si no es un texto tan largo, revisa que sus comillas se cierren (o guarda el archivo de nuevo desde la hoja de cálculo).» |
 | Más de 40 columnas | `formato` | «El archivo tiene demasiadas columnas: deja solo las de los saldos (código, rubro, debe y haber).» |
@@ -1381,6 +1382,11 @@ falta el archivo) y, al final, la lectura del archivo. Qué responde cada clase 
 | XLSX que ocupa más de 20 MB al abrirlo | `archivo_grande` | «El XLSX ocupa demasiado al abrirlo: copia los saldos a un libro nuevo y sube ese.» |
 | Demasiado texto en la tabla, o demasiadas celdas fuera de ella | `archivo_grande` | «El archivo trae demasiado texto para una tabla de saldos: deja solo sus columnas (código, rubro, debe y haber) y súbelo de nuevo.» / «El archivo tiene demasiadas celdas fuera de la tabla de saldos: copia solo la tabla a un archivo nuevo y sube ese.» |
 | Más de 5 000 filas | `demasiadas_filas` | «El archivo tiene más de 5 000 filas de saldos: una apertura admite hasta esa cantidad de cuentas.» |
+
+De un XLSX se lee la primera hoja visible: si la primera del libro está oculta, la siguiente que se ve (antes se leía
+la oculta, y la subida respondía 200 con sus encabezados). Siguen respondiendo 200 con una sola columna, porque no se
+reconocen: un título sin celdas vacías detrás sobre un CSV separado por comas o por tabuladores, y un título que trae
+el propio separador («Balance, 2025» sobre un CSV de comas).
 
 No llegan a esta tabla, porque no son JSON (la página las trata sin perder lo escrito): el 413 de nginx (más de 10 MB
 por petición), el 400 de Django por un envío cortado a medias, el 403 de CSRF y el 302 de una sesión vencida.

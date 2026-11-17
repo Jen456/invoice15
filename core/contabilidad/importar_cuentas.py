@@ -75,9 +75,10 @@ TEXTOS = {
     'demasiado_texto': 'El archivo trae demasiado texto para un plan de cuentas: deja solo las columnas del plan (código, '
                        'nombre, padre y tipo) y súbelo de nuevo.',
     # Los de la forma del archivo son los del lector común (formato, codificación, comillas, celda larga, separador, XLS,
-    # DOCTYPE y vacío).
+    # DOCTYPE, título y vacío).
     **{caso: lectura_tabular.TEXTOS[caso]
-       for caso in ('formato', 'codificacion', 'comillas', 'celda_larga', 'separador', 'xls', 'xlsx_declaraciones', 'vacio')},
+       for caso in ('formato', 'codificacion', 'comillas', 'celda_larga', 'separador', 'xls', 'xlsx_declaraciones', 'titulo',
+                    'vacio')},
     'sin_filas': 'El archivo solo tiene la fila de encabezados: no trae ninguna cuenta.',
     'clave_usada': 'Esta clave ya se usó para subir otro archivo: vuelve a cargar la página e inténtalo de nuevo.',
     'lote': 'La importación no existe o es de otra empresa.',

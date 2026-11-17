@@ -635,13 +635,15 @@ Tres pasos, y nada se crea hasta el último: subir el archivo, corregir las colu
 rutas piden `add_cuenta` (Propietario, Administrador y Contador); confirmar con `actualizar_nombre` pide además
 `change_cuenta`.
 
-**Archivo.** CSV en UTF-8, con o sin BOM, separado por `;` o por `,` (se detecta) y con comillas; o XLSX, primera hoja.
+**Archivo.** CSV en UTF-8, con o sin BOM, separado por `;` o por `,` (se detecta) y con comillas; o XLSX, primera hoja
+visible (si la primera del libro está oculta, la siguiente que se ve; con todas ocultas, la primera).
 Se reconoce por su contenido, no por su nombre. Límites: 2 MB, 5 000 filas de cuentas, 40 columnas, 2 097 152 caracteres
 de texto entre todas las celdas de la tabla y, el XLSX, 20 MB al descomprimirlo. El tope de texto es lo que cabe en un CSV
 de 2 MB: a un CSV no lo alcanza nunca, y corta el XLSX que repite un texto largo en miles de celdas (pesa unos kilobytes
 y dejaba un lote de cientos de megas). **No se lee `.xls`** ni un libro con contraseña, y un CSV en otra codificación se
 rechaza en vez de adivinarla: guardaría mal los nombres con tilde. La primera fila con contenido es la de encabezados;
-las filas en blanco se saltan sin cambiar la numeración.
+las filas en blanco se saltan sin cambiar la numeración. Si esa primera fila tiene una sola celda y alguna de las veinte
+siguientes trae más, es un título puesto encima de la tabla y el archivo se rechaza («Textos que dicen la causa»).
 
 Tampoco se adivina dónde terminaba un texto con las comillas mal puestas. Un CSV con unas comillas que se abren y no se
 cierran, o con texto pegado después de cerrarlas (`"Otros" ingresos`), se rechaza entero con 400 `formato` y la fila:
@@ -658,7 +660,7 @@ comprimidos de otra forma, y lo que traen no se interpreta: un logo SVG, que sí
 en una hoja de gráfico no impiden subir el libro. Tampoco se abre un XLSX con una parte dañada o cifrada, o comprimida de
 otra forma que la de un XLSX (bzip2, lzma…), aunque no sea la hoja: 400 `formato` con el texto general.
 
-**Textos que dicen la causa (entrega «recorrido», 17/11/2026).** Cuatro archivos que antes respondían otra cosa:
+**Textos que dicen la causa (entrega «recorrido», 17/11/2026).** Seis archivos que antes respondían otra cosa:
 
 - Un CSV separado por tabuladores o por barras (`|`) ya **no se acepta** como una tabla de una sola columna (respondía
   200 con un lote que no servía): 400 `formato`, «El archivo separa sus columnas con tabuladores: sepáralas con punto y
@@ -681,6 +683,18 @@ otra forma que la de un XLSX (bzip2, lzma…), aunque no sea la hoja: 400 `forma
   con mucho archivo detrás), responde con su fila: «El CSV trae una celda con demasiado texto en la fila 3: acórtala o,
   si no es un texto tan largo, revisa que sus comillas se cierren (o guarda el archivo de nuevo desde la hoja de
   cálculo).» Antes respondía el texto de las comillas aunque la celda no las tuviera.
+- Un archivo con un título encima de la tabla, que es como exportan sus reportes casi todos los sistemas (la empresa, el
+  nombre del reporte, las fechas), ya **no se acepta** como una tabla de una sola columna (respondía 200 con el título
+  como único encabezado, y la pantalla pedía elegir columnas que no existen): 400 `formato`, «La primera fila del
+  archivo («Balance de comprobación») tiene una sola celda y debajo hay filas con más: parece un título. Deja la fila de
+  encabezados como primera fila y súbelo de nuevo.» El texto cita hasta 60 caracteres de esa fila. Vale para el CSV y
+  para el XLSX (también con el título en celdas combinadas), con una o varias filas de título, y para la línea `sep=;`
+  que la hoja de cálculo escribe al principio de un CSV. Una tabla de una sola columna de verdad se sigue leyendo, y
+  una celda de más lejos del principio sigue siendo una celda que sobra en su fila. No se reconocen, y siguen
+  respondiendo 200: el título sin celdas vacías detrás sobre un CSV separado por comas o por tabuladores, y el título
+  que trae el propio separador.
+- Un XLSX cuya primera hoja está oculta: se lee la primera hoja visible, la que el usuario ve al abrirlo. Antes se leía
+  la oculta.
 
 **Columnas.** Se reconocen por su encabezado, sin distinguir mayúsculas ni tildes:
 
@@ -807,7 +821,7 @@ Envío JSON: `{"empresa", "clave", "duplicadas": "omitir" | "actualizar_nombre"}
 | 400 | `validacion` | falta `archivo`; `duplicadas` falta o no es válido; en el mapeo, una columna que no está o que se repite |
 | 400 | `archivo_grande` | más de 2 MB, XLSX de más de 20 MB al abrirlo, demasiadas celdas fuera de la tabla o demasiado texto en la tabla («El archivo trae demasiado texto para un plan de cuentas: deja solo las columnas del plan (código, nombre, padre y tipo) y súbelo de nuevo.»). El texto va en `error` y en `errores.archivo` |
 | 400 | `demasiadas_filas` | más de 5 000 filas de cuentas. El texto va en `error` y en `errores.archivo` |
-| 400 | `formato` | no es CSV ni XLSX (un PDF, una imagen, una página web, un JSON…), está dañado, vacío o solo trae encabezados, tiene más de 40 columnas, es un `.xls` o un libro con contraseña, el CSV no está en UTF-8 (también UTF-16), separa sus columnas con tabuladores o con barras, tiene las comillas mal cerradas o una celda con demasiado texto, o el XLSX declara entidades XML (`DOCTYPE`) en una de sus partes XML o trae una parte dañada, cifrada o comprimida de otra forma que la de un XLSX. `error` dice cuál, y el mismo texto va en `errores.archivo` |
+| 400 | `formato` | no es CSV ni XLSX (un PDF, una imagen, una página web, un JSON…), está dañado, vacío o solo trae encabezados, tiene más de 40 columnas, es un `.xls` o un libro con contraseña, el CSV no está en UTF-8 (también UTF-16), separa sus columnas con tabuladores o con barras, tiene las comillas mal cerradas o una celda con demasiado texto, la tabla trae un título encima, o el XLSX declara entidades XML (`DOCTYPE`) en una de sus partes XML o trae una parte dañada, cifrada o comprimida de otra forma que la de un XLSX. `error` dice cuál, y el mismo texto va en `errores.archivo` |
 | 400 | `faltan_columnas` | al confirmar sin columna de código o de nombre; trae `resumen` |
 | 400 | `filas_con_error` | al confirmar con alguna fila en error; trae `resumen` |
 | 404 | `lote` | el lote no existe o es de otra empresa |
