@@ -6,6 +6,11 @@ Secciones separadas para que cada parte amplíe la suya sin pisar a las demás:
   y `sin_disparadores` (PostgreSQL);
 - «libro» (Parte A: candado, diario, acumulados, lectura);
 - «apertura» (Parte B: inicio, apertura, líneas, confirmación; y el corte 2);
+- «recorrido» (corte 2 y lo mínimo del bloque 3): fábricas compartidas por los paquetes del recorrido contable, para que
+  ninguno espere al servicio de otro ni duplique las suyas: auxiliares de cartera, de inventario y de banco, aplicaciones
+  sobre saldos iniciales con su expediente, la apertura didáctica confirmada con su cartera y el asiento manual (borrador
+  o confirmado). Escriben por ORM lo que todavía no tiene servicio y usan el servicio donde ya existe (confirmar la
+  apertura, contabilizar);
 - «esquema»: una fila válida de cada una de las 19 tablas, para las pruebas del esquema (RLS, restricciones, convivencia).
 
 `asiento_directo` y las filas del esquema escriben sin pasar por los servicios: sirven para probar lo que la base y las
@@ -349,16 +354,28 @@ def apertura_en_revision(empresa, filas, *, usuario=None, fecha_corte=date(2025,
         return servicio.enviar(peticion(usuario, empresa), apertura.pk, {'version': apertura.version})
 
 
+def lineas_incompletas(empresa, apertura):
+    """Ids de las líneas de una apertura en preparación cuya cuenta declara auxiliar y cuyo detalle no explica todo su
+    saldo (sin auxiliares vigentes, o con menos que el importe): las que confirmar pide aceptar una por una. En
+    preparación vale el auxiliar actual de la cuenta, no la copia de la línea."""
+    from django.db.models import Sum
+    with company_context(empresa):
+        detallado = dict(AuxiliarApertura.objects.filter(apertura=apertura, estado='vigente').order_by().values('linea')
+                         .annotate(total=Sum('saldo_inicial')).values_list('linea', 'total'))
+        return [pk for pk, debe, haber in LineaApertura.objects.filter(apertura=apertura, retirada=False, cuenta__isnull=False)
+                .exclude(cuenta__auxiliar='').order_by('orden').values_list('id', 'debe', 'haber')
+                if detallado.get(pk, Decimal('0')) < (debe or Decimal('0')) + (haber or Decimal('0'))]
+
+
 def confirmar(empresa, apertura, *, usuario=None, aceptadas=None, nota='', clave_confirmacion=None):
-    """apertura.confirmar con el servicio. Sin `aceptadas`, acepta como incompletas todas las líneas cuya cuenta declara
-    auxiliar (en este corte ninguna tiene auxiliares; en preparación vale el auxiliar actual de la cuenta, no la copia de la
-    línea). Devuelve `(apertura, repetido)`."""
+    """apertura.confirmar con el servicio. Sin `aceptadas`, acepta como incompletas las líneas cuya cuenta declara auxiliar
+    y cuyo detalle no explica todo su saldo (`lineas_incompletas`: sin auxiliares, todas las que declaran auxiliar).
+    Devuelve `(apertura, repetido)`."""
     from core.contabilidad import apertura as servicio
     usuario = usuario or confirmador(empresa)
     with company_context(empresa):
         if aceptadas is None:
-            aceptadas = list(LineaApertura.objects.filter(apertura=apertura, retirada=False, cuenta__isnull=False)
-                             .exclude(cuenta__auxiliar='').values_list('id', flat=True))
+            aceptadas = lineas_incompletas(empresa, apertura)
         apertura = Apertura.objects.get(pk=apertura.pk)
         return servicio.confirmar(peticion(usuario, empresa), apertura.pk, {
             'version': apertura.version, 'clave': clave_confirmacion or clave('confirmar'), 'revisado': True, 'nota': nota,
@@ -374,6 +391,187 @@ def apertura_confirmada(empresa, cuentas, *, usuario=None, fecha_corte=date(2025
     apertura, _ = confirmar(empresa, apertura, usuario=usuario)
     with company_context(empresa):
         return InicioContable.objects.get(), apertura
+
+
+# ---------------------------------------------------------------- recorrido (corte 2 y lo mínimo del bloque 3)
+#
+# Fábricas compartidas por los paquetes del recorrido contable. Escriben por ORM lo que todavía no tiene servicio (los
+# auxiliares de la Parte C, las aplicaciones de la Parte D, el expediente de un asiento manual) con la forma que fija el
+# modelo, para que cada paquete pruebe lo suyo sin esperar al de al lado. Cuando el servicio exista, las pruebas de ese
+# servicio lo usan a él; estas fábricas siguen sirviendo a los demás.
+
+_documentos = count(1)
+
+
+def linea_de(empresa, apertura, cuenta):
+    """La línea no retirada de la apertura que va a esa cuenta."""
+    with company_context(empresa):
+        return LineaApertura.objects.get(apertura=apertura, cuenta=cuenta, retirada=False)
+
+
+def auxiliar_de_cartera(empresa, linea, saldo, *, naturaleza=None, identificacion=None, nombre=None, numero=None, **campos):
+    """Un documento de cartera (auxiliar vigente, propio: sin vínculo con una cuenta por cobrar o por pagar de la
+    aplicación) en una línea de clientes o de proveedores, por ORM. La naturaleza sale del auxiliar que declara la cuenta
+    de la línea (`cliente` o `proveedor`). `campos`: cualquier otro campo de AuxiliarApertura (`documento_fecha`,
+    `vencimiento`, `cxc_id`, `estado`…). Raíz de su linaje (`raiz` nula)."""
+    n = next(_documentos)
+    with company_context(empresa):
+        naturaleza = naturaleza or linea.cuenta.auxiliar
+        assert naturaleza in ('cliente', 'proveedor'), f'La cuenta {linea.cuenta.codigo} no declara cartera: {naturaleza!r}'
+        datos = dict(
+            apertura_id=linea.apertura_id, linea=linea, cuenta=linea.cuenta, naturaleza=naturaleza,
+            saldo_inicial=Decimal(str(saldo)), tercero_tipo_identificacion='04' if naturaleza == 'proveedor' else '05',
+            tercero_identificacion=identificacion or (f'09900{n:05d}001' if naturaleza == 'proveedor' else f'09{n:08d}'),
+            tercero_nombre=nombre or f'{naturaleza.upper()} FICTICIO {n}', documento_tipo='01',
+            documento_numero=numero or f'001-001-{n:09d}', creado_por_nombre=AUTOR[1])
+        datos.update(campos)
+        return AuxiliarApertura.objects.create(**datos)
+
+
+def auxiliar_de_inventario(empresa, linea, producto, cantidad, costo, **campos):
+    """Un producto del inventario inicial (auxiliar vigente) en una línea de inventario, por ORM: saldo = cantidad × costo
+    redondeado a centavos. `producto`: un pos.Product de la empresa (se copian su id, su código y su nombre)."""
+    from decimal import ROUND_HALF_UP
+    costo = Decimal(str(costo))
+    with company_context(empresa):
+        datos = dict(
+            apertura_id=linea.apertura_id, linea=linea, cuenta=linea.cuenta, naturaleza='inventario',
+            saldo_inicial=(Decimal(cantidad) * costo).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP),
+            producto_id=producto.pk, producto_codigo=producto.code, producto_nombre=producto.name, cantidad=cantidad,
+            costo_unitario=costo, creado_por_nombre=AUTOR[1])
+        datos.update(campos)
+        return AuxiliarApertura.objects.create(**datos)
+
+
+def auxiliar_de_banco(empresa, linea, saldo, *, banco='BANCO FICTICIO', numero=None, **campos):
+    """Una cuenta bancaria (auxiliar vigente) en una línea de bancos, por ORM. `campos`: `saldo_extracto`,
+    `fecha_extracto`…"""
+    with company_context(empresa):
+        datos = dict(apertura_id=linea.apertura_id, linea=linea, cuenta=linea.cuenta, naturaleza='banco',
+                     saldo_inicial=Decimal(str(saldo)), banco_nombre=banco, banco_numero=numero or f'{next(_documentos):010d}',
+                     creado_por_nombre=AUTOR[1])
+        datos.update(campos)
+        return AuxiliarApertura.objects.create(**datos)
+
+
+def aplicacion(empresa, auxiliar, importe, *, tipo=None, fecha=date(2026, 1, 10), medio='transferencia', contrapartida=None,
+               expediente='pendiente', **campos):
+    """Un cobro (auxiliar de cliente), un pago (de proveedor) u otro descargo sobre un saldo inicial, por ORM, con la raíz
+    del linaje del auxiliar. `expediente`: el estado de su expediente de contabilización (`Contabilizacion`, origen
+    `aplicacion_auxiliar`, evento `registro`) o None para no crearlo. No contabiliza: el asiento es del servicio
+    (cartera_inicial); para un cobro ya contabilizado, `cobro_contabilizado`. Devuelve la AplicacionAuxiliar (su
+    expediente: `expediente_de(empresa, aplicacion)`)."""
+    with company_context(empresa):
+        tipo = tipo or ('pago' if auxiliar.naturaleza == 'proveedor' else 'cobro')
+        datos = dict(auxiliar=auxiliar, raiz_id=auxiliar.raiz_id or auxiliar.pk, tipo=tipo, fecha=fecha,
+                     importe=Decimal(str(importe)), medio='' if tipo == 'otro_descargo' else medio,
+                     cuenta_contrapartida=contrapartida, clave=clave('aplicacion'), registrado_por_nombre=AUTOR[1])
+        if tipo == 'otro_descargo':
+            datos.update(subtipo='ajuste', nota='Descargo de prueba')
+        datos.update(campos)
+        creada = AplicacionAuxiliar.objects.create(**datos)
+        if expediente is not None:
+            Contabilizacion.objects.create(
+                origen_tipo='aplicacion_auxiliar', origen_id=creada.pk, evento='registro', estado=expediente,
+                fecha_contable=creada.fecha, origen_fecha=creada.fecha, origen_numero=auxiliar.documento_numero,
+                tercero_nombre=auxiliar.tercero_nombre[:200], importe=creada.importe, tesoreria_cuenta=contrapartida,
+                creado_por_nombre=AUTOR[1])
+        return creada
+
+
+def expediente_de(empresa, aplicacion_):
+    """El expediente de contabilización de una aplicación sobre un saldo inicial, o None."""
+    with company_context(empresa):
+        return Contabilizacion.objects.filter(origen_tipo='aplicacion_auxiliar', origen_id=aplicacion_.pk,
+                                              evento='registro').first()
+
+
+def cobro_contabilizado(empresa, auxiliar, importe, contrapartida, *, fecha=date(2026, 1, 10), **campos):
+    """Un cobro (o pago) sobre un saldo inicial con su asiento ya en el libro, como lo deja la Parte D: la aplicación, su
+    asiento estructural de dos líneas (cobro: debe contrapartida / haber la cuenta de la línea; pago: al revés; la línea de
+    cartera lleva el tercero y el documento) contabilizado con diario.contabilizar y el expediente `confirmado` con ese
+    asiento. Devuelve `(aplicacion, asiento)`."""
+    creada = aplicacion(empresa, auxiliar, importe, fecha=fecha, contrapartida=contrapartida, expediente='pendiente', **campos)
+    cartera = {'tercero': {'tipo': 'proveedor' if auxiliar.naturaleza == 'proveedor' else 'cliente',
+                           'identificacion': auxiliar.tercero_identificacion, 'nombre': auxiliar.tercero_nombre},
+               'documento': {'tipo': 'auxiliar_apertura', 'id': auxiliar.raiz_id or auxiliar.pk,
+                             'numero': auxiliar.documento_numero}}
+    with company_context(empresa):
+        cuenta = auxiliar.cuenta
+    if creada.tipo == 'pago':
+        filas = [(cuenta, creada.importe, 0, cartera), (contrapartida, 0, creada.importe)]
+    else:
+        filas = [(contrapartida, creada.importe, 0), (cuenta, 0, creada.importe, cartera)]
+    asiento = contabilizar(empresa, filas, tipo='origen', fecha=fecha, concepto='Cobro de saldo inicial' if creada.tipo != 'pago'
+                           else 'Pago de saldo inicial', motivo='', origen=('aplicacion_auxiliar', creada.pk, 'registro'))
+    with company_context(empresa):
+        Contabilizacion.objects.filter(origen_tipo='aplicacion_auxiliar', origen_id=creada.pk, evento='registro').update(
+            estado='confirmado', asiento=asiento, confirmado_por_nombre=AUTOR[1], confirmado_en=timezone.now())
+    return creada, asiento
+
+
+# La apertura didáctica de C6-A §4 (corte 31/12/2025): (clave de la cuenta en PLAN_MINIMO, debe, haber). Cuadra en 10 000.
+APERTURA_DIDACTICA = (('bancos', '5000.00', None), ('clientes', '3000.00', None), ('inventario', '2000.00', None),
+                      ('proveedores', None, '2500.00'), ('capital', None, '6500.00'), ('resultados', None, '1000.00'))
+# Su cartera inicial de clientes: dos facturas que explican los 3 000 de la cuenta.
+CARTERA_DIDACTICA = ('2000.00', '1000.00')
+
+
+def apertura_con_cartera(empresa, cuentas, *, usuario=None, fecha_corte=date(2025, 12, 31), confirmada=True, producto=None,
+                         **campos):
+    """La apertura didáctica de C6-A §4 con su cartera inicial: Bancos 5 000, Clientes 3 000 e Inventario 2 000 al debe;
+    Proveedores 2 500, Capital 6 500 y Resultados acumulados 1 000 al haber; dos facturas de clientes (2 000 y 1 000) como
+    auxiliares propios de la línea de Clientes y, si se pasa `producto`, 10 unidades a 200 en la de Inventario. Las líneas
+    cuyo detalle queda incompleto (bancos, proveedores y, sin producto, inventario) se aceptan al confirmar.
+
+    `confirmada=False` la deja en revisión, con sus auxiliares. Devuelve `{"inicio", "apertura", "lineas": {clave: línea},
+    "facturas": [auxiliar de 2 000, auxiliar de 1 000], "producto": auxiliar | None}`."""
+    filas = [(cuentas[nombre], debe, haber) for nombre, debe, haber in APERTURA_DIDACTICA]
+    apertura = apertura_en_revision(empresa, filas, usuario=usuario, fecha_corte=fecha_corte, **campos)
+    lineas = {nombre: linea_de(empresa, apertura, cuentas[nombre]) for nombre, _, _ in APERTURA_DIDACTICA}
+    facturas = [auxiliar_de_cartera(empresa, lineas['clientes'], saldo) for saldo in CARTERA_DIDACTICA]
+    del_producto = auxiliar_de_inventario(empresa, lineas['inventario'], producto, 10, '200') if producto is not None else None
+    if confirmada:
+        apertura, _ = confirmar(empresa, apertura, usuario=usuario)
+    with company_context(empresa):
+        return {'inicio': InicioContable.objects.get(), 'apertura': apertura, 'lineas': lineas, 'facturas': facturas,
+                'producto': del_producto}
+
+
+def asiento_manual(empresa, filas, *, fecha=date(2026, 1, 15), concepto='Asiento manual de prueba',
+                   motivo='Prueba del recorrido', tipo='manual', confirmado=False, autor=AUTOR):
+    """El expediente de un asiento manual (`Contabilizacion` con `origen_tipo='manual'`, sin `origen_id`, y `evento` = el
+    tipo del asiento: `manual` o `ajuste`), por ORM, con la forma que fija el modelo. `filas` = `[(cuenta, debe, haber)]`.
+
+    En `borrador` (por defecto) no está en el libro: cuenta para la causa `pendientes_de_confirmar`. Un borrador
+    descuadrado se guarda con su excepción `asiento_descuadrado`. Con `confirmado=True` se contabiliza con
+    diario.contabilizar (sin origen: es un manual) y el expediente queda `confirmado` con su asiento. Devuelve el
+    expediente (su asiento, en `.asiento`)."""
+    propuesta = [{'linea': n, 'cuenta_id': cuenta.pk, 'concepto': '', 'debe': str(Decimal(str(debe))),
+                  'haber': str(Decimal(str(haber))), 'tercero': None, 'documento': None, 'componente': '', 'selector': '',
+                  'dimension': '', 'clave': '', 'concepto_tributario': ''}
+                 for n, (cuenta, debe, haber) in enumerate(filas, 1)]
+    debe = sum((Decimal(str(d)) for _, d, _ in filas), Decimal('0'))
+    haber = sum((Decimal(str(h)) for _, _, h in filas), Decimal('0'))
+    excepciones = [] if debe == haber else [{
+        'codigo': 'asiento_descuadrado', 'texto': 'El debe y el haber no cuadran.', 'linea': None, 'nivel': 'bloquea',
+        'detalle': {'debe': str(debe), 'haber': str(haber), 'diferencia': str(debe - haber)}}]
+    with company_context(empresa):
+        expediente = Contabilizacion.objects.create(
+            origen_tipo='manual', origen_id=None, evento=tipo, estado='borrador', fecha_contable=fecha, importe=debe,
+            hecho={'concepto': concepto}, propuesta=propuesta, excepciones=excepciones,
+            codigo_excepcion=excepciones[0]['codigo'] if excepciones else '', motivo=motivo, clave=clave('manual'),
+            creado_por_id=autor[0], creado_por_nombre=autor[1])
+    if confirmado:
+        asiento = contabilizar(empresa, filas, tipo=tipo, fecha=fecha, concepto=concepto, motivo=motivo, autor=autor)
+        with company_context(empresa):
+            expediente.estado, expediente.asiento = 'confirmado', asiento
+            expediente.confirmado_por_id, expediente.confirmado_por_nombre = autor
+            expediente.confirmado_en, expediente.clave_confirmacion = timezone.now(), clave('confirmar')
+            expediente.version += 1
+            expediente.save(update_fields=['estado', 'asiento', 'confirmado_por_id', 'confirmado_por_nombre', 'confirmado_en',
+                                           'clave_confirmacion', 'version'])
+    return expediente
 
 
 # ---------------------------------------------------------------- esquema (las 19 tablas)
