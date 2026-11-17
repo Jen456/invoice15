@@ -13,24 +13,29 @@ cada clase de archivo y cada ruta:
 Y los textos que no decían la causa: el XLSX que crece al abrirse y el XLS antiguo como respaldo, el texto en UTF-16, el
 CSV separado por tabuladores o por barras (antes se aceptaba como una tabla de una columna), la celda que no cabe y el JSON
 subido como tabla. Además, los topes de peso y de filas del lector se piden por llamada (los usará la importación de los
-auxiliares). Las defensas del lector las prueba enteras tests/test_cuentas_importacion.py. Datos ficticios."""
+auxiliares). Las defensas del lector las prueba enteras tests/test_cuentas_importacion.py.
+
+Y lo que encontró la revisión de este paquete (P9-R1 a P9-R7), cada caso con su prueba: el importe de 27 cifras o más, que
+respondía 500 en vez de un error de su fila. Datos ficticios."""
 import functools
 import io
 import os
 import zipfile
+from decimal import Decimal
 from types import SimpleNamespace
 
 import openpyxl
 import pytest
 from django.conf import settings as configuracion
 
-from core.contabilidad import api, apertura_importar, importar_cuentas, lectura_tabular, respaldos
-from core.contabilidad.models import ImportacionApertura, ImportacionCuentas, RespaldoApertura
+from core.contabilidad import api, apertura as servicio, apertura_importar, importar_cuentas, lectura_tabular, respaldos
+from core.contabilidad.models import Cuenta, ImportacionApertura, ImportacionCuentas, LineaApertura, RespaldoApertura
 from core.tenancy.models import AuditLog
 from tests import ayudas_contables as ayudas
 from tests import helpers
 from tests.test_apertura_importar import PDF, imagen, saldos_con_entidad, subir as subir_saldos, subir_respaldo
-from tests.test_apertura_preparar import creada, en, eventos, leer, API as API_APERTURA
+from tests.test_apertura_preparar import (creada, en, enviar, errores, eventos, leer, linea, mapear,
+                                          API as API_APERTURA)
 from tests.test_cuentas_importacion import csv_de, subir as subir_plan, xlsx_con, xlsx_de
 
 pytestmark = pytest.mark.django_db
@@ -368,3 +373,50 @@ class TestRespaldoInvalido:
         with pytest.raises(respaldos.ArchivoInvalido) as error:
             respaldos.validar('saldos.zip', xlsx_con(NO_ES_UN_LIBRO))
         assert 'ninguno de ellos' in str(error.value)
+
+
+# ---------------------------------------------------------------- importes que no caben (P9-R1)
+
+GRANDE = servicio.TEXTOS['grande']
+
+
+class TestImporteEnorme:
+    """Un importe de 27 cifras enteras o más es «demasiado grande», igual que el de 13: al redondearlo a centavos no cabe
+    en la precisión de Decimal (28 cifras) y `quantize` lanza InvalidOperation, que no es ValueError. La subida de los
+    saldos, el mapeo y el PATCH de la apertura respondían 500 en HTML; es un error de esa fila o de ese campo."""
+
+    @pytest.mark.parametrize('tabla', [
+        'Codigo;Nombre;Debe;Haber\r\n1.1.01;Caja;' + '1' * 27 + ';\r\n',
+        'Codigo;Nombre;Debe;Haber\r\n1.1.01;Caja;;' + '1' * 49 + '\r\n',
+        'Codigo;Nombre;Saldo\r\n1.1.01;Caja;-' + '9' * 30 + '\r\n',
+    ], ids=['debe_de_27_cifras', 'haber_de_49_cifras', 'saldo_negativo_de_30_cifras'])
+    def test_al_importar_los_saldos_es_un_error_de_la_fila(self, web, empresa, apertura, tabla):
+        respuesta = subir_saldos(web, empresa, apertura['id'], tabla.encode())
+        assert respuesta.status_code == 200, respuesta.content[:300]
+        (fila,) = respuesta.json()['lote']['filas']
+        assert (fila['estado'], fila['errores'], fila['debe'], fila['haber']) == ('error', [GRANDE], None, None)
+        assert en(empresa, ImportacionApertura.objects.count) == 1   # el lote queda, con su fila marcada
+
+    @pytest.mark.parametrize('importe', ['1' * 27, '9' * 400, 1e30, 10 ** 30],
+                             ids=['texto_de_27_cifras', 'texto_de_400_cifras', 'numero_1e30', 'entero_de_31_cifras'])
+    def test_al_mapear_es_un_error_de_la_linea(self, web, empresa, apertura, importe):
+        caja = en(empresa, lambda: Cuenta.objects.get(codigo='1.1.01'))
+        assert errores(mapear(web, empresa, apertura, [linea(caja, importe)])) == {'lineas.0.debe': [GRANDE]}
+        assert en(empresa, LineaApertura.objects.count) == 0
+
+    @pytest.mark.parametrize('importe', ['9' * 27, '-' + '9' * 27, 10 ** 30], ids=['utilidad', 'perdida', 'entero'])
+    def test_en_el_resultado_acumulado_es_un_error_del_campo(self, web, empresa, apertura, importe):
+        respuesta = enviar(web, f'{API_APERTURA}{apertura["id"]}/', empresa,
+                           {'version': apertura['version'], 'resultado_acumulado': importe}, 'patch')
+        assert errores(respuesta) == {'resultado_acumulado': [servicio.TEXTOS['resultado_acumulado']]}
+        assert leer(web, f'{API_APERTURA}{apertura["id"]}/', empresa)['apertura']['version'] == apertura['version']
+
+    def test_el_tope_es_el_de_siempre(self):
+        """El tope se mira antes de redondear y también después: 999 999 999 999,9999999 redondea al tope."""
+        assert servicio.leer_importe('999999999999.99') == Decimal('999999999999.99')
+        assert servicio.leer_importe('-999999999999,99') == Decimal('-999999999999.99')
+        for escrito in ('1000000000000', '999999999999.9999999', '1' * 26, '1' * 27, '-' + '1' * 27, '1' * 301, 1e30,
+                        10 ** 30, -10 ** 30):
+            with pytest.raises(ValueError) as error:
+                servicio.leer_importe(escrito)
+            assert str(error.value) == GRANDE, escrito

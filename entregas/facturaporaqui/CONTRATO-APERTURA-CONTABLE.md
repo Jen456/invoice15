@@ -190,6 +190,9 @@ Son las de `CONTRATO-CONTABLE-V9.md` («Reglas comunes» y «Rutas nuevas de `/c
   que cero; si no lo conoces, déjalo vacío.»), y `1e-05` da «Usa dos decimales.», como antes. Los números de un envío
   JSON no cambian.
   Antes, `1e3`, `1_000` y `１２３` se leían como importes.
+  Un importe de un billón o más (13 cifras enteras) es «El importe es demasiado grande.», tenga las cifras que tenga y
+  venga como texto o como número JSON (`1e30`); en el PATCH, el texto de `resultado_acumulado`. Con 27 cifras enteras o
+  más respondía 500, en la subida de los saldos, en mapear y en el PATCH (entrega «recorrido», 17/11/2026).
 - **Textos libres** (desde `72a68ee`): `fuente_detalle` (al crear y en el PATCH), `ambitos_no_aplican.<i>.nota`,
   `lineas.<i>.rubro` en la captura directa de mapear, `decisiones.<i>.motivo` al mapear desde un lote, `motivo` de
   descartar, devolver y anular un respaldo, `nota` de confirmar y `descripcion` de un respaldo; y, desde `7a5c567`, el
