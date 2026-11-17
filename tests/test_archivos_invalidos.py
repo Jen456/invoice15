@@ -16,10 +16,11 @@ subido como tabla. Además, los topes de peso y de filas del lector se piden por
 auxiliares). Las defensas del lector las prueba enteras tests/test_cuentas_importacion.py.
 
 Y lo que encontró la revisión de este paquete (P9-R1 a P9-R7), cada caso con su prueba: el importe de 27 cifras o más, que
-respondía 500 en vez de un error de su fila. Datos ficticios."""
+respondía 500 en vez de un error de su fila, y el JPG cortado a medias, que se aceptaba como respaldo. Datos ficticios."""
 import functools
 import io
 import os
+import random
 import zipfile
 from decimal import Decimal
 from types import SimpleNamespace
@@ -27,6 +28,7 @@ from types import SimpleNamespace
 import openpyxl
 import pytest
 from django.conf import settings as configuracion
+from PIL import Image
 
 from core.contabilidad import api, apertura as servicio, apertura_importar, importar_cuentas, lectura_tabular, respaldos
 from core.contabilidad.models import Cuenta, ImportacionApertura, ImportacionCuentas, LineaApertura, RespaldoApertura
@@ -75,6 +77,40 @@ def tabla_con_demasiado_texto(filas_de_mas=1):
     caben = lectura_tabular.MAX_CARACTERES // (columnas * len(celda))
     return xlsx_de(['Código', 'Nombre', *(f'Columna {n}' for n in range(3, columnas + 1))],
                    *([[celda] * columnas] * (caben + filas_de_mas)))
+
+
+@functools.lru_cache(maxsize=None)
+def foto(lado=300, **opciones):
+    """Un JPG como el de una cámara: ruido, que no se comprime (decenas de KB). `opciones`: las de Pillow al guardarlo."""
+    lienzo = Image.frombytes('RGB', (lado, lado), random.Random(7).randbytes(lado * lado * 3))
+    salida = io.BytesIO()
+    lienzo.save(salida, 'JPEG', **{'quality': 85, **opciones})
+    return salida.getvalue()
+
+
+def cortado(datos, por_ciento):
+    """El archivo que se quedó a medias al descargarlo o al subirlo: su primer `por_ciento` %."""
+    return datos[:len(datos) * por_ciento // 100]
+
+
+def fotos_enteras():
+    """JPG enteros de las formas que escriben las cámaras y los programas; Pillow decodifica cada uno hasta el final."""
+    con_reinicios = foto(restart_marker_blocks=4)
+    datos = con_reinicios.index(b'\xff\xda')      # donde empiezan los datos comprimidos
+    tabla = foto().index(b'\xff\xdb')             # la primera tabla, detrás de la cabecera
+    return {
+        'normal': foto(),
+        'progresivo': foto(progressive=True),                      # varios barridos, cada uno con sus datos
+        'con_reinicios': con_reinicios,                            # marcas FF D0 a FF D7 dentro de los datos
+        # una marca puede llevar delante más de un FF, también las de reinicio
+        'con_relleno': con_reinicios[:2] + b'\xff' * 3 + con_reinicios[2:datos] + con_reinicios[datos:].replace(
+            b'\xff\xd0', b'\xff\xff\xff\xd0'),
+        # otro JPEG dentro de un segmento, como la miniatura que guarda la cámara: su final no es el de la foto
+        'con_miniatura': foto()[:2] + b'\xff\xe1' + (len(imagen('JPEG')) + 2).to_bytes(2, 'big') + imagen('JPEG') + foto()[2:],
+        'con_bytes_sueltos': foto()[:tabla] + b'\x00\x00\x00' + foto()[tabla:],    # entre dos segmentos: se saltan
+        'con_tablas_que_terminan_en_ff': foto(900, quality=1),     # el segmento acaba en FF y la marca siguiente empieza por FF
+        'con_algo_detras': foto() + b'MotionPhoto_Data' + b'\x00\xff\xda\x12' * 5000,   # la foto en movimiento de un celular
+    }
 
 
 NO_ES_UN_LIBRO = {'saldos.csv': EN_TEXTO.encode()}                                       # un ZIP cualquiera
@@ -310,6 +346,10 @@ RESPALDOS = {
     'pdf_cortado': lambda: (PDF[:PDF.index(b'trailer')], 'pdf_incompleto'),
     'pdf_solo_la_firma': lambda: (b'%PDF-1.7\n' + bytes(range(256)), 'pdf_incompleto'),
     'pdf_con_el_final_muy_lejos': lambda: (PDF + b'<html>' + b'x' * 2000, 'pdf_incompleto'),
+    # un JPG sin su final (también se aceptaba: Pillow no comprueba nada en un JPEG), con casi toda la foto o casi nada
+    'jpg_cortado_al_90': lambda: (cortado(foto(600), 90), 'imagen_incompleta'),
+    'jpg_cortado_a_la_mitad': lambda: (cortado(foto(600), 50), 'imagen_incompleta'),
+    'jpg_cortado_al_5': lambda: (cortado(foto(600), 5), 'imagen_incompleta'),
 }
 
 
@@ -361,6 +401,34 @@ class TestRespaldoInvalido:
         with pytest.raises(respaldos.ArchivoInvalido) as error:
             respaldos.validar('balance.pdf', PDF[:20], admitidos=(respaldos.XLSX, respaldos.CSV))
         assert str(error.value).startswith('Solo se admiten respaldos en XLSX o CSV')
+
+    def test_un_jpg_entero_sigue_valiendo(self):
+        """Solo se mira que el JPG llegue a su marca de fin, sin decodificarlo: vale en todas las formas en que lo escriben
+        las cámaras y los programas, y en ninguna vale cortado. El que ni se abre sigue siendo «no se puede leer»."""
+        for nombre, datos in fotos_enteras().items():
+            with Image.open(io.BytesIO(datos)) as entera:
+                entera.load()   # es un JPG de verdad: se decodifica hasta el final
+            assert respaldos.validar('foto.jpeg', datos)[:2] == ('foto.jpg', 'image/jpeg'), nombre
+            if nombre == 'con_algo_detras':
+                continue
+            for por_ciento in (99, 90, 50, 5):
+                with pytest.raises(respaldos.ArchivoInvalido) as error:
+                    respaldos.validar('foto.jpg', cortado(datos, por_ciento))
+                assert str(error.value) == respaldos.TEXTOS['imagen_incompleta'], (nombre, por_ciento)
+        # cortada byte a byte, la de 4×4 no vale nunca (con menos de la cabecera, ni se abre), ni la de reinicios, a saltos
+        for datos, salto in ((imagen('JPEG'), 1), (foto(restart_marker_blocks=4), 257)):
+            assert respaldos.validar('foto.jpg', datos)[1] == 'image/jpeg'
+            for corte in range(3, len(datos), salto):
+                with pytest.raises(respaldos.ArchivoInvalido) as error:
+                    respaldos.validar('foto.jpg', datos[:corte])
+                assert str(error.value) in (respaldos.TEXTOS['imagen_incompleta'], respaldos.IMAGEN_ILEGIBLE), corte
+        with pytest.raises(respaldos.ArchivoInvalido) as error:
+            respaldos.validar('foto.jpg', b'\xff\xd8\xff' + bytes(range(64)))   # solo la firma
+        assert str(error.value) == respaldos.IMAGEN_ILEGIBLE
+        # si el JPG no está entre los admitidos, se dice eso y no que está incompleto
+        with pytest.raises(respaldos.ArchivoInvalido) as error:
+            respaldos.validar('foto.jpg', cortado(foto(), 50), admitidos=(respaldos.PDF, respaldos.PNG))
+        assert str(error.value).startswith('Solo se admiten respaldos en PDF o PNG')
 
     def test_el_lector_dice_por_que_un_xlsx_no_vale(self):
         assert lectura_tabular.falla_de_xlsx(xlsx_de(*TABLA)) is None and lectura_tabular.es_xlsx(xlsx_de(*TABLA))

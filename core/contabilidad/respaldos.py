@@ -7,7 +7,8 @@ usuario. El tipo se decide por lo que el archivo trae, nunca por su nombre ni po
 - PDF, JPG y PNG por su firma (`core.adjuntos.archivos.tipo_real`), con las imágenes abiertas por Pillow (las de los
   comprobantes de pago: `archivos.validar`, que además limita su resolución). Cualquier error de Pillow con una imagen
   dañada es también «La imagen no se puede leer» (`archivos.validar` traduce solo algunos). El PDF no se abre, pero debe
-  traer su final (`%%EOF` en el último KB): el que se cortó al descargarlo o al subirlo no respalda nada;
+  traer su final (`%%EOF` en el último KB): el que se cortó al descargarlo o al subirlo no respalda nada. Lo mismo el
+  JPG, que Pillow no comprueba: debe traer su marca de fin (`_jpg_entero`);
 - WEBP se reconoce para rechazarlo con su propio texto: `archivos.validar` lo admite para los comprobantes, pero un
   respaldo contable se guarda en un formato que cualquier programa de contabilidad abre;
 - XLSX por la firma ZIP y abriéndolo en solo lectura, con las mismas defensas que la importación del plan de cuentas
@@ -17,8 +18,8 @@ usuario. El tipo se decide por lo que el archivo trae, nunca por su nombre ni po
 
 El rechazo dice la causa cuando se conoce (TEXTOS), no «no es ninguno de ellos o está dañado»: un XLSX que es un libro
 pero ocupa demasiado al abrirlo o declara entidades XML, un XLS de antes de 2007 (o un libro con contraseña), un texto en
-UTF-16, que es lo que una hoja de cálculo guarda como «Texto Unicode», y un PDF sin su final. Cada uno solo si su formato
-está entre los admitidos: a quien solo admite PDF e imágenes no se le aconseja «guárdalo como XLSX».
+UTF-16, que es lo que una hoja de cálculo guarda como «Texto Unicode», y un PDF o un JPG sin su final. Cada uno solo si su
+formato está entre los admitidos: a quien solo admite PDF e imágenes no se le aconseja «guárdalo como XLSX».
 
 Tope de 8 MB por archivo: nginx admite 10 MB por petición y cada archivo viaja en la suya."""
 import hashlib
@@ -50,10 +51,18 @@ TEXTOS = {
              'como XLSX, o súbelo como PDF.',
     'pdf_incompleto': 'El PDF está incompleto o dañado (no trae su final): vuelve a descargarlo o a generarlo y súbelo de '
                       'nuevo.',
+    'imagen_incompleta': 'La imagen está incompleta o dañada (no trae su final): vuelve a descargarla o a tomarla y súbela '
+                         'de nuevo.',
 }
 # Un PDF termina con la marca %%EOF. Los lectores la buscan en el último KB del archivo (es lo que tolera detrás de ella
 # el más estricto); el relleno de espacios o de NUL que algunos programas dejan al final no cuenta.
 PDF_FINAL, PDF_COLA, PDF_RELLENO = b'%%EOF', 1024, b'\x00\t\n\x0c\r '
+# Un JPEG es una fila de segmentos, cada uno detrás de su marca (un byte FF y otro que dice cuál es), y termina con la marca
+# de fin (EOI). Tras cada comienzo de barrido (SOS) van los datos comprimidos, donde FF 00 es un byte FF escrito y FF D0 a
+# FF D7 son reinicios: ninguno de los dos es la marca siguiente. Una marca puede llevar delante más de un FF.
+_JPG_MARCA, _JPG_RELLENO = re.compile(rb'\xff[^\x00\xd0-\xd7]'), re.compile(rb'\xff+')
+_JPG_FIN = 0xD9
+_JPG_SIN_CUERPO = frozenset((0x00, 0x01, 0xD8, *range(0xD0, 0xD8)))   # las demás marcas declaran lo que mide su segmento
 # Los casos del lector (lectura_tabular.falla_de_xlsx) que tienen aquí su texto; los demás son «no es un libro».
 _FALLAS_XLSX = {'descomprimido': 'xlsx_grande', 'xlsx_declaraciones': 'xlsx_declaraciones'}
 
@@ -92,6 +101,30 @@ def _pdf_completo(contenido):
     """True si el PDF trae su final (PDF_FINAL en su último KB). No lo abre ni dice que se pueda leer: descarta el que se
     cortó al descargarlo o al subirlo y el que solo tiene de PDF la firma, que antes se aceptaban como respaldo."""
     return PDF_FINAL in contenido.rstrip(PDF_RELLENO)[-PDF_COLA:]
+
+
+def _jpg_entero(contenido):
+    """True si el JPEG trae su marca de fin donde la encuentra quien lo lee: se recorren sus segmentos por lo que declaran
+    medir y, en los datos comprimidos, se busca la marca siguiente. No se decodifica (hacerlo con Pillow ocupa la imagen
+    entera en memoria): descarta la foto que se cortó al descargarla o al subirla, que Pillow da por buena con cualquier
+    parte de ella (`verify` no comprueba nada en un JPEG) y antes se aceptaba como respaldo. Lo que venga detrás del final
+    no cuenta (la foto en movimiento de un celular), ni los bytes sueltos entre dos segmentos, que los lectores saltan."""
+    i = 2   # detrás de la marca de inicio
+    while True:
+        marca = _JPG_MARCA.search(contenido, i)
+        if marca is None:
+            return False   # se acabó el archivo sin la marca de fin
+        i = _JPG_RELLENO.match(contenido, marca.start()).end()
+        if i >= len(contenido):
+            return False
+        tipo, i = contenido[i], i + 1
+        if tipo == _JPG_FIN:
+            return True
+        if tipo not in _JPG_SIN_CUERPO:
+            largo = int.from_bytes(contenido[i:i + 2], 'big')   # cuenta sus propios dos bytes
+            if largo < 2:
+                return False
+            i += largo
 
 
 def _tipo(contenido):
@@ -140,4 +173,6 @@ def validar(nombre, contenido, admitidos=(PDF, JPG, PNG, XLSX, CSV)):
             # Un PNG con la suma (CRC) de un bloque dañada da SyntaxError; otros daños, IndexError, EOFError o struct.error.
             # Sin esto la ruta respondía 500 en HTML: el archivo se rechaza igual, con su texto y por su campo.
             raise ArchivoInvalido(IMAGEN_ILEGIBLE) from None
+    if tipo == JPG and not _jpg_entero(contenido):   # después de abrirla: la que ni se abre es «no se puede leer»
+        raise ArchivoInvalido(TEXTOS['imagen_incompleta'])
     return nombre_saneado(nombre, tipo), TIPOS[tipo], hashlib.sha256(contenido).hexdigest()

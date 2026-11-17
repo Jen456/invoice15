@@ -1719,7 +1719,7 @@ comprobantes de pago; antes era un 500 en HTML. (`72a68ee`, PNG con la suma de I
 ```
 
 **Qué dice `errores.archivo` con cada archivo que no se acepta** (entrega «recorrido», 17/11/2026: las cuatro primeras
-filas respondían el texto de «no es ninguno de ellos» y el PDF sin su final se aceptaba). Siempre 400 `validacion`, junto
+filas respondían el texto de «no es ninguno de ellos» y el PDF y el JPG sin su final se aceptaban). Siempre 400 `validacion`, junto
 con el error de `descripcion` si lo hay; no queda respaldo, ni archivo guardado, ni evento, ni auditoría, y la misma
 `clave` sirve para reintentar:
 
@@ -1731,7 +1731,8 @@ con el error de `descripcion` si lo hay; no queda respaldo, ni archivo guardado,
 | Texto en UTF-16, con o sin BOM («Texto Unicode» de la hoja de cálculo) | «El archivo de texto está en UTF-16 («Texto Unicode»): en la hoja de cálculo, guárdalo como «CSV UTF-8» o como XLSX, o súbelo como PDF.» |
 | PDF sin su final (la marca `%%EOF` en el último KB, sin contar espacios ni NUL de relleno): cortado al descargarlo o al subirlo, o solo la firma. El PDF no se abre: uno con contraseña o con páginas dañadas se sigue aceptando | «El PDF está incompleto o dañado (no trae su final): vuelve a descargarlo o a generarlo y súbelo de nuevo.» |
 | WEBP | «Las imágenes WEBP no se admiten como respaldo contable: guárdala como JPG o PNG. Formatos admitidos: PDF, JPG, PNG, XLSX o CSV.» |
-| JPG o PNG que no se puede leer | «La imagen no se puede leer: vuelve a tomarla o expórtala como JPG, PNG o PDF.» |
+| JPG sin su final (la marca de fin del JPEG): la foto que se cortó al descargarla o al subirla, con casi toda la imagen o con casi nada. No se decodifica: se recorren sus segmentos hasta esa marca; lo que venga detrás de ella no cuenta (la foto en movimiento de un celular) | «La imagen está incompleta o dañada (no trae su final): vuelve a descargarla o a tomarla y súbela de nuevo.» |
+| JPG o PNG que no se puede leer (también el PNG cortado y el JPG del que no llega ni la cabecera) | «La imagen no se puede leer: vuelve a tomarla o expórtala como JPG, PNG o PDF.» |
 | Imagen de más de 50 megapíxeles | «La imagen es demasiado grande: reduce su resolución antes de subirla.» |
 | Vacío | «El archivo está vacío.» |
 | Cualquier otro: página web, XML, un ZIP que no es un libro (también DOCX), XLSX dañado, texto con caracteres de control | «Solo se admiten respaldos en PDF, JPG, PNG, XLSX o CSV: este archivo no es ninguno de ellos o está dañado.» |
