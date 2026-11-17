@@ -24,7 +24,17 @@ rol dueño, `migrate` y `createcachetable` van con ese rol y todo lo demás con 
 aplicación); después, como postgres, se aplican y se comprueban los privilegios (deploy/sql) y con alguna falta la versión
 no se activa. Sin ese archivo, o si nombra al mismo rol, todo va con un solo rol como antes. El `manage.py` y el `pg_dump`
 simulados anotan el rol de la URL con que corren; `psql` está simulado (anota qué .sql recibe y con qué argumentos, falla
-con `privilegios-falla` y devuelve las faltas de `privilegios-faltas`) y `runuser` anota el usuario y su línea de órdenes."""
+con `privilegios-falla` y devuelve las faltas de `privilegios-faltas`) y `runuser` anota el usuario y su línea de órdenes.
+
+Vueltas (17/11/2026; REV-P0-2 de la entrega del recorrido contable): al volver a otra versión (salud fallida o
+--revertir), antes del reinicio, la versión de destino vuelve a recoger los estáticos (STATIC_ROOT es una sola carpeta:
+sin eso, la vuelta de f2f4e92 servía el JavaScript nuevo y rompía la venta y la proforma) y, si el código que se deja trae
+`contabilidad 0018` (los módulos del recorrido en el menú) y el de destino no, 0018 se deshace con el código que la trae.
+El `manage.py` simulado aplica 0018 en `migrate` si su versión trae el archivo (marca `aplicada-0018`), la muestra en
+`showmigrations` y la deshace con `migrate contabilidad 0017_funciones_libro_search_path`; `collectstatic` deja en
+STATIC_ROOT la REVISION de quien los recogió. Cada orden de manage.py y cada reinicio quedan, en orden, en `sim/orden`. El
+entorno de cada versión se crea con `UV_LINK_MODE=copy` (17/11: enlaces duros desde la caché de uv dejaron el .venv
+publicado en root:root 640): el `uv` simulado anota con qué modo lo llamaron y falla en `pip` con `uv-falla`."""
 import os
 import shutil
 import stat
@@ -55,9 +65,14 @@ RUTAS = {
     'UV=/root/.local/bin/uv': 'UV={raiz}/bin/uv',
 }
 
+MENU_0018 = 'core/contabilidad/migrations/0018_modulos_del_recorrido.py'
+VUELTA_0018 = 'migrate contabilidad 0017_funciones_libro_search_path --noinput'
+COLLECTSTATIC = 'collectstatic --noinput --clear -v 0'
+
 SIMULADAS = {
-    # systemctl restart: «arranca» la versión a la que apunta current
-    'systemctl': '[ "$1" = restart ] && readlink -f "$SIM_BASE/current" > "$SIM/ejecutando"\nexit 0',
+    # systemctl restart: «arranca» la versión a la que apunta current (y lo anota en el orden de los pasos)
+    'systemctl': 'if [ "$1" = restart ]; then readlink -f "$SIM_BASE/current" > "$SIM/ejecutando"\n'
+                 '  echo "restart $(cat "$SIM_BASE/current/REVISION")" >> "$SIM/orden"; fi\nexit 0',
     'journalctl': 'exit 0',
     'sleep': 'echo "$*" >> "$SIM/pausas"\nexit 0',
     'chown': 'exit 0',
@@ -82,8 +97,12 @@ SIMULADAS = {
     'date': 'if [ "$1" = "+%Y%m%d-%H%M%S" ]; then\n'
             '  n=$(( $(cat "$SIM/reloj" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$SIM/reloj"\n'
             '  printf "20261115-%06d\\n" "$n"\nelse exec {date} "$@"; fi',
-    # uv venv … <carpeta>: su bin/python es el manage.py simulado; uv pip sync: nada
-    'uv': 'if [ "$1" = venv ]; then d="${@: -1}"; mkdir -p "$d/bin"; cp "$SIM/python" "$d/bin/python"; fi\n'
+    # uv venv … <carpeta>: su bin/python es el manage.py simulado; uv pip sync: nada (con uv-falla, deja el entorno a
+    # medias y falla). Anota con qué UV_LINK_MODE lo llamaron.
+    'uv': 'echo "uv $1 UV_LINK_MODE=${UV_LINK_MODE-}" >> "$SIM/uv"\n'
+          'if [ "$1" = venv ]; then d="${@: -1}"; mkdir -p "$d/bin"; cp "$SIM/python" "$d/bin/python"; fi\n'
+          'if [ "$1" = pip ] && [ -e "$SIM/uv-falla" ]; then\n'
+          '  mkdir -p "$VIRTUAL_ENV/lib/python3.12/site-packages/a-medias"; echo "error: simulado" >&2; exit 2\nfi\n'
           'exit 0',
 }
 
@@ -129,12 +148,24 @@ PYTHON = '''#!/bin/bash
 [ "$1" = manage.py ] || exit 2
 shift
 echo "$(basename "$PWD") $*" >> "$SIM/registro"
+echo "$(cat REVISION) $*" >> "$SIM/orden"
 u=${DATABASE_URL#*://}; echo "rol $1=${u%%[:@/]*}" >> "$SIM/registro"   # el rol de la base con que corre esta orden
 if [ -n "${FPA_URL_DUENO+x}" ] || [ -n "${FPA_DATABASE_URL_MIGRACIONES+x}" ]; then
   echo "la URL del dueño llega a $1 con otro nombre" >> "$SIM/registro"
 fi
 ''' + TRAZA + '''case "$1" in
-  migrate) echo "migrate con PGOPTIONS=$PGOPTIONS" >> "$SIM/registro"
+  showmigrations) echo contabilidad; echo " [X] 0017_funciones_libro_search_path"
+                  [ -e "$SIM/aplicada-0018" ] && echo " [X] 0018_modulos_del_recorrido" || echo " [ ] 0018_modulos_del_recorrido"
+                  [ -e "$SIM/showmigrations-falla" ] && exit 1 ;;
+  collectstatic) cat REVISION > "$STATIC_ROOT/REVISION"
+                 [ "$(cat "$SIM/collectstatic-falla" 2>/dev/null)" = "$(cat REVISION)" ] && exit 1 ;;
+  migrate) if [ "${2:-}" = contabilidad ]; then   # migrate contabilidad <destino>: la vuelta de 0018
+             echo "vuelta con PGOPTIONS=$PGOPTIONS" >> "$SIM/registro"
+             [ -e "$SIM/vuelta-0018-falla" ] && { echo "simulado: la vuelta de 0018 no consiguió el bloqueo" >&2; exit 1; }
+             [ "${3:-}" = 0017_funciones_libro_search_path ] && rm -f "$SIM/aplicada-0018"
+             exit 0
+           fi
+           echo "migrate con PGOPTIONS=$PGOPTIONS" >> "$SIM/registro"
            if [ -e "$SIM/migrate-bloqueo-luego-bien" ] && [ ! -e "$SIM/migrate-bloqueo-hecho" ]; then
              touch "$SIM/migrate-bloqueo-hecho"; error_de_migrate "$(cat "$SIM/migrate-bloqueo-luego-bien")"
            fi
@@ -151,7 +182,8 @@ fi
            if [ -e "$SIM/migrate-falla" ]; then
              echo "RuntimeError: contabilidad 0009: no se consiguió el bloqueo de user_user (simulado)" >&2
              exit 1
-           fi ;;
+           fi
+           [ -e core/contabilidad/migrations/0018_modulos_del_recorrido.py ] && touch "$SIM/aplicada-0018" ;;
   start_installation) while [ $# -gt 0 ]; do [ "$1" = --archivo-credenciales ] && echo simulado > "$2"; shift; done ;;
 esac
 exit 0
@@ -164,8 +196,8 @@ def ejecutable(ruta, texto):
 
 
 class Entorno:
-    """Un entorno «pruebas» completo en tmp_path: repositorio con cuatro versiones, desplegar.sh con sus rutas y las
-    órdenes simuladas."""
+    """Un entorno «pruebas» completo en tmp_path: repositorio con siete versiones (tres con contabilidad 0018),
+    desplegar.sh con sus rutas y las órdenes simuladas."""
 
     def __init__(self, raiz, script=SCRIPT):
         self.raiz = raiz
@@ -202,7 +234,9 @@ class Entorno:
         }
         self.commits = {}
         self.git('init', '-q')
-        for nombre, archivos in (('anterior', {}), ('publicada', {}), ('nueva', {}), ('sin-salud', {'salud-falla': ''})):
+        for nombre, archivos in (('anterior', {}), ('publicada', {}), ('nueva', {}), ('sin-salud', {'salud-falla': ''}),
+                                 ('recorrido', {MENU_0018: ''}), ('recorrido-sin-salud', {MENU_0018: '', 'salud-falla': ''}),
+                                 ('recorrido-2', {MENU_0018: ''})):
             for archivo, contenido in {'requirements/base.txt': f'# {nombre}\n', 'manage.py': '', **archivos}.items():
                 (raiz / 'repo' / archivo).parent.mkdir(parents=True, exist_ok=True)
                 (raiz / 'repo' / archivo).write_text(contenido)
@@ -210,7 +244,8 @@ class Entorno:
             self.git('-c', 'user.name=Pruebas', '-c', 'user.email=pruebas@example.test', '-c', 'commit.gpgsign=false',
                      'commit', '-q', '-m', nombre)
             self.commits[nombre] = self.git('rev-parse', 'HEAD').strip()
-            (raiz / 'repo' / 'salud-falla').unlink(missing_ok=True)
+            for archivo in archivos:   # cada versión lleva solo lo suyo
+                (raiz / 'repo' / archivo).unlink()
 
     def git(self, *args):
         return subprocess.run(['git', '-C', str(self.raiz / 'repo'), *args], env=self.env, check=True,
@@ -249,6 +284,28 @@ class Entorno:
         registro = self.sim / 'registro'
         lineas = registro.read_text().splitlines() if registro.exists() else []
         return [linea.split('=', 1)[1] for linea in lineas if linea.startswith('migrate con PGOPTIONS=')]
+
+    def vueltas(self):
+        """El PGOPTIONS de cada vuelta de contabilidad 0018 (migrate contabilidad 0017…), en orden."""
+        return [linea.split('=', 1)[1] for linea in self.lineas() if linea.startswith('vuelta con PGOPTIONS=')]
+
+    def orden(self, desde=0):
+        """Órdenes de manage.py («<versión> <orden>») y reinicios («restart <versión>»), en orden, desde la marca."""
+        nombres = {commit: nombre for nombre, commit in self.commits.items()}
+        pasos = []
+        for linea in self.lineas('orden')[desde:]:
+            primera, resto = linea.split(' ', 1)
+            pasos.append(f'restart {nombres[resto]}' if primera == 'restart' else f'{nombres[primera]} {resto}')
+        return pasos
+
+    @property
+    def aplicada_0018(self):
+        return (self.sim / 'aplicada-0018').exists()
+
+    @property
+    def estaticos(self):
+        """La versión que recogió por última vez los estáticos (STATIC_ROOT, {raiz}/static, es uno para todas)."""
+        return self.version(self.raiz / 'static')   # collectstatic deja allí la REVISION de quien los recoge
 
     def pausas(self):
         pausas = self.sim / 'pausas'
@@ -569,7 +626,9 @@ def test_con_dos_roles_solo_migrate_y_la_cache_van_con_el_dueno(entorno, comilla
 
     desde = entorno.marca()
     assert entorno.desplegar('--revertir').returncode == 0
-    assert entorno.activa == entorno.ejecutando == 'publicada' and entorno.lineas()[desde:] == []
+    # La base no se toca: solo los estáticos de la versión de destino, con el rol de la aplicación (sin 0018 en ninguna).
+    assert entorno.activa == entorno.ejecutando == 'publicada' and entorno.pasos(desde) == ['collectstatic']
+    assert entorno.roles(desde) == {'collectstatic': {ROL_APP}}
 
 
 def test_migrate_con_el_dueno_conserva_los_intentos(entorno):
@@ -667,3 +726,177 @@ def test_primera_instalacion_con_dos_roles(entorno):
                                'claves_firma', 'start_installation']
     assert entorno.roles()['start_installation'] == {ROL_APP} and entorno.roles()['migrate'] == {ROL_DUENO}
     assert entorno.activa == entorno.ejecutando == 'publicada'
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Vueltas (17/11/2026): la versión de destino recoge sus estáticos antes del reinicio y, si el código que se deja trae
+# contabilidad 0018 y el de destino no, 0018 se deshace con el código que la trae (REV-P0-2). El entorno de cada versión,
+# con copias (UV_LINK_MODE=copy), y una versión a medias no se queda.
+
+def test_salud_fallida_la_anterior_recoge_sus_estaticos_antes_del_reinicio(entorno):
+    """Sin volver a recogerlos, la anterior quedaba atendiendo con los estáticos de la que no pasó la salud."""
+    bien(entorno, 'publicada')
+    desde = len(entorno.lineas('orden'))
+    hecho = entorno.desplegar(entorno.commits['sin-salud'])
+    assert hecho.returncode == 1 and 'FALLO de salud' in hecho.salida, hecho.salida
+    assert entorno.orden(desde)[-3:] == ['restart sin-salud', f'publicada {COLLECTSTATIC}', 'restart publicada']
+    assert entorno.estaticos == entorno.activa == entorno.ejecutando == 'publicada'
+    assert VUELTA_0018 not in ' '.join(entorno.orden(desde))   # ninguna de las dos trae 0018
+
+
+def test_revertir_recoge_los_estaticos_de_la_version_de_destino(entorno):
+    bien(entorno, 'publicada')
+    bien(entorno, 'nueva')
+    assert entorno.estaticos == 'nueva'
+    desde = len(entorno.lineas('orden'))
+    hecho = entorno.desplegar('--revertir')
+    assert hecho.returncode == 0, hecho.salida
+    assert entorno.orden(desde) == [f'publicada {COLLECTSTATIC}', 'restart publicada']
+    assert entorno.estaticos == entorno.activa == entorno.ejecutando == 'publicada'
+
+
+def test_revertir_con_collectstatic_fallido_avisa_y_reinicia_igual(entorno):
+    """Si la versión de destino no consigue recoger sus estáticos, la vuelta no se queda a medias (current ya cambió):
+    avisa y reinicia en ella."""
+    bien(entorno, 'publicada')
+    bien(entorno, 'nueva')
+    (entorno.sim / 'collectstatic-falla').write_text(entorno.commits['publicada'])
+    hecho = entorno.desplegar('--revertir')
+    assert hecho.returncode == 0, hecho.salida
+    assert 'AVISO: collectstatic de ' in hecho.salida and 'repítelo a mano' in hecho.salida
+    assert entorno.activa == entorno.ejecutando == 'publicada'
+
+
+@pytest.mark.parametrize('dos_roles', [False, True], ids=['un-rol', 'dos-roles'])
+def test_salud_fallida_deshace_0018_si_la_aplico_este_despliegue(entorno, dos_roles):
+    """REV-P0-2: con 0018 aplicada, la versión anterior (sin el archivo, como f2f4e92) mostraría los seis módulos del
+    recorrido a todas las empresas. Antes de activarla, 0018 se deshace con el código nuevo (con el rol dueño y el
+    lock_timeout de migrate) y después la anterior recoge sus estáticos y se reinicia."""
+    bien(entorno, 'publicada')
+    if dos_roles:
+        entorno.dos_roles()
+    desde, orden = entorno.marca(), len(entorno.lineas('orden'))
+    hecho = entorno.desplegar(entorno.commits['recorrido-sin-salud'])
+    assert hecho.returncode == 1 and 'FALLO de salud' in hecho.salida, hecho.salida
+    assert not entorno.aplicada_0018
+    assert 'contabilidad 0018_modulos_del_recorrido deshecha' in hecho.salida
+    assert entorno.vueltas() == [CON_LOCK_TIMEOUT]
+    assert entorno.orden(orden)[0] == 'recorrido-sin-salud showmigrations contabilidad'   # antes de migrar
+    assert entorno.orden(orden)[-4:] == ['restart recorrido-sin-salud', f'recorrido-sin-salud {VUELTA_0018}',
+                                         f'publicada {COLLECTSTATIC}', 'restart publicada']
+    assert entorno.roles(desde)['migrate'] == {ROL_DUENO if dos_roles else 'simulada'}
+    assert entorno.estaticos == entorno.activa == entorno.ejecutando == 'publicada'
+    assert entorno.releases() == ['publicada'] and 'no quedó activa' in hecho.salida
+
+
+def test_salud_fallida_no_deshace_0018_si_ya_estaba_aplicada(entorno):
+    """Solo se deshace lo que aplicó este despliegue: si 0018 ya estaba (p. ej. una vuelta anterior que no pudo
+    deshacerla y lo avisó), la vuelta por la salud no la toca."""
+    bien(entorno, 'publicada')
+    (entorno.sim / 'aplicada-0018').touch()
+    desde = len(entorno.lineas('orden'))
+    hecho = entorno.desplegar(entorno.commits['recorrido-sin-salud'])
+    assert hecho.returncode == 1, hecho.salida
+    assert entorno.aplicada_0018 and entorno.vueltas() == [] and 'se deshace' not in hecho.salida
+    assert entorno.orden(desde)[-2:] == [f'publicada {COLLECTSTATIC}', 'restart publicada']
+    assert entorno.activa == entorno.ejecutando == 'publicada'
+
+
+def test_salud_fallida_entre_versiones_con_0018_no_la_toca(entorno):
+    bien(entorno, 'recorrido')
+    assert entorno.aplicada_0018
+    hecho = entorno.desplegar(entorno.commits['recorrido-sin-salud'])
+    assert hecho.returncode == 1, hecho.salida
+    assert entorno.aplicada_0018 and entorno.vueltas() == []
+    assert entorno.estaticos == entorno.activa == entorno.ejecutando == 'recorrido'
+
+
+@pytest.mark.parametrize('dos_roles', [False, True], ids=['un-rol', 'dos-roles'])
+def test_revertir_deshace_0018_con_el_codigo_que_la_trae(entorno, dos_roles):
+    """--revertir de una versión con 0018 a una sin ella: primero se mira si 0018 está aplicada y se deshace con el
+    código que se deja; después la de destino recoge sus estáticos y se reinicia."""
+    bien(entorno, 'publicada')
+    if dos_roles:
+        entorno.dos_roles()
+    bien(entorno, 'recorrido')
+    assert entorno.aplicada_0018 and entorno.estaticos == 'recorrido'
+    desde, orden = entorno.marca(), len(entorno.lineas('orden'))
+    hecho = entorno.desplegar('--revertir')
+    assert hecho.returncode == 0, hecho.salida
+    assert not entorno.aplicada_0018 and entorno.vueltas() == [CON_LOCK_TIMEOUT]
+    assert entorno.orden(orden) == ['recorrido showmigrations contabilidad', f'recorrido {VUELTA_0018}',
+                                    f'publicada {COLLECTSTATIC}', 'restart publicada']
+    dueno = ROL_DUENO if dos_roles else 'simulada'
+    assert entorno.roles(desde) == {'showmigrations': {dueno}, 'migrate': {dueno},
+                                    'collectstatic': {ROL_APP if dos_roles else 'simulada'}}
+    assert entorno.estaticos == entorno.activa == entorno.ejecutando == 'publicada'
+
+
+def test_revertir_entre_dos_versiones_con_0018_no_toca_la_base(entorno):
+    bien(entorno, 'recorrido')
+    bien(entorno, 'recorrido-2')
+    desde = len(entorno.lineas('orden'))
+    hecho = entorno.desplegar('--revertir')
+    assert hecho.returncode == 0, hecho.salida
+    assert entorno.aplicada_0018 and entorno.vueltas() == []
+    assert entorno.orden(desde) == [f'recorrido {COLLECTSTATIC}', 'restart recorrido']
+
+
+@pytest.mark.parametrize('falla', ['vuelta', 'roles'])
+def test_revertir_con_0018_que_no_se_puede_deshacer_avisa_y_vuelve(entorno, falla):
+    """Si la vuelta de 0018 no sale (un bloqueo) o el archivo de roles no sirve, --revertir lo avisa con la orden que
+    falta y vuelve igual a la versión anterior: el código vuelve antes que el menú."""
+    bien(entorno, 'publicada')
+    bien(entorno, 'recorrido')
+    if falla == 'vuelta':
+        (entorno.sim / 'vuelta-0018-falla').touch()
+    else:
+        entorno.dos_roles()
+        entorno.migraciones.write_text('')
+    hecho = entorno.desplegar('--revertir')
+    assert hecho.returncode == 0, hecho.salida
+    aviso = {'vuelta': 'AVISO: contabilidad 0018_modulos_del_recorrido sigue aplicada: deshazla a mano',
+             'roles': 'no sirve: contabilidad 0018_modulos_del_recorrido no se deshace'}[falla]
+    assert aviso in hecho.salida and 'migrate contabilidad 0017_funciones_libro_search_path' in hecho.salida
+    assert entorno.aplicada_0018
+    assert entorno.estaticos == entorno.activa == entorno.ejecutando == 'publicada'
+    assert CLAVE_DUENO not in hecho.salida and 'postgresql://' not in hecho.salida
+
+
+def test_sin_poder_leer_las_migraciones_no_se_migra(entorno):
+    """Si no se puede saber si 0018 ya estaba aplicada, el despliegue no empieza a migrar (la vuelta por la salud no
+    sabría qué deshacer) y la versión nueva se borra."""
+    bien(entorno, 'publicada')
+    (entorno.sim / 'showmigrations-falla').touch()
+    antes = len(entorno.migrates())
+    hecho = entorno.desplegar(entorno.commits['recorrido'])
+    assert hecho.returncode == 1, hecho.salida
+    assert 'no se pudo leer qué migraciones de contabilidad están aplicadas; no se migra' in hecho.salida
+    assert entorno.migrates()[antes:] == [] and not entorno.aplicada_0018
+    assert entorno.releases() == ['publicada'] and entorno.activa == entorno.ejecutando == 'publicada'
+
+
+def test_el_entorno_de_cada_version_se_crea_con_copias(entorno):
+    """UV_LINK_MODE=copy en `uv venv` y `uv pip sync`: con enlaces duros desde la caché de uv, el chown y el chmod de la
+    versión nueva cambiaban también el dueño y los permisos de los archivos del .venv publicado que compartían inodo."""
+    bien(entorno, 'publicada')
+    bien(entorno, 'nueva')
+    assert entorno.lineas('uv') == ['uv venv UV_LINK_MODE=copy', 'uv pip UV_LINK_MODE=copy'] * 2
+
+
+def test_una_version_a_medias_se_borra_si_falla_su_entorno(entorno):
+    """Si `uv pip sync` falla con el código y medio entorno ya en la carpeta, el despliegue para antes del volcado y de
+    migrate, la carpeta se borra y la publicada sigue activa y atendiendo; --revertir no la ve."""
+    bien(entorno, 'anterior')
+    bien(entorno, 'publicada')
+    (entorno.sim / 'uv-falla').touch()
+    desde, antes = entorno.marca(), len(entorno.migrates())
+    hecho = entorno.desplegar(entorno.commits['nueva'])
+    assert hecho.returncode != 0, hecho.salida
+    assert 'error: simulado' in hecho.salida and 'se borra' in hecho.salida and 'no quedó activa' in hecho.salida
+    assert entorno.lineas()[desde:] == [] and entorno.migrates()[antes:] == []   # ni volcado ni migrate
+    assert not list((entorno.base / 'releases').glob('*/.venv/lib/python3.12/site-packages/a-medias'))
+    assert entorno.releases() == ['anterior', 'publicada'] and entorno.activa == entorno.ejecutando == 'publicada'
+    (entorno.sim / 'uv-falla').unlink()
+    assert entorno.desplegar('--revertir').returncode == 0
+    assert entorno.activa == entorno.ejecutando == 'anterior'

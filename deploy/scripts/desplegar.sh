@@ -5,11 +5,16 @@
 #   bash desplegar.sh <entorno> <ref-git> [--primera-instalacion <correo-admin>]
 #   bash desplegar.sh <entorno> --revertir           vuelve a la versión anterior
 #
-# Pasos: git archive de <ref> → venv con hashes → volcado previo de la base →
-# migraciones (con lock_timeout; si no consiguen un bloqueo, hasta 3 intentos) → caché
+# Pasos: git archive de <ref> → venv con hashes (uv con copias: UV_LINK_MODE=copy) → volcado previo
+# de la base → migraciones (con lock_timeout; si no consiguen un bloqueo, hasta 3 intentos) → caché
 # → privilegios del rol de la aplicación (solo con dos roles) → estáticos → check --deploy
 # → cambio atómico de `current` → reinicio del servicio → comprobación de salud (si falla,
 # vuelve a la anterior).
+# Al volver a otra versión (salud fallida o --revertir), antes del reinicio: si este código trae
+# contabilidad 0018 (módulos del recorrido contable en el menú) y la versión de destino no, se deshace
+# 0018 con este código (la de destino no sabe ocultar esos módulos a las empresas sin el complemento);
+# y la versión de destino vuelve a recoger los estáticos (collectstatic --clear): STATIC_ROOT es una sola
+# carpeta para todas las versiones.
 # Las órdenes de Django corren como el usuario facturaporaqui (los archivos que
 # crean quedan con su dueño). Conserva las 5 últimas versiones; la de un despliegue que
 # no queda activo (falla antes de activarse o no pasa la salud) se borra al salir. La salida
@@ -119,6 +124,45 @@ activar() {  # cambio atómico del enlace current
   ln -sfn "$1" "$BASE/current.nuevo" && mv -Tf "$BASE/current.nuevo" "$BASE/current"
 }
 
+# Estáticos de la versión que va a atender ($1), antes de su reinicio. STATIC_ROOT (del .env) es una sola carpeta para todas
+# las versiones: al volver a una versión sin recogerlos otra vez, esa versión servía el JavaScript de la que se dejaba
+# (17/11/2026, vuelta de f2f4e92: la venta y la proforma dejaron de funcionar).
+estaticos() {
+  local raiz_estaticos
+  django "$1" collectstatic --noinput --clear -v 0 || return 1
+  raiz_estaticos=$(set -a; . "$ENVF"; printf '%s' "${STATIC_ROOT:-}")
+  if [ -n "$raiz_estaticos" ]; then chmod -R a+rX "$raiz_estaticos" || return 1; fi   # nginx (www-data) los lee
+}
+
+volver_estaticos() {  # en una vuelta: si no salen, se avisa y la vuelta sigue (el reinicio es lo que importa)
+  estaticos "$1" || echo "AVISO: collectstatic de $(basename "$1") falló: repítelo a mano con ese código y reinicia el servicio"
+}
+
+# contabilidad 0018 (REV-P0-2): crea los seis módulos del recorrido contable en el menú. El código que la trae los oculta a
+# las empresas sin el Complemento Contable; una versión anterior (f2f4e92, e0f2902) no sabe hacerlo y, con 0018 aplicada,
+# los muestra a todas. Al volver a una versión que no la trae se deshace con el código que la trae (la vuelta solo borra
+# esas filas del menú y los tres permisos del asiento de los roles; ninguna tabla). Las demás migraciones se quedan: la
+# base no vuelve.
+MENU_0018=0018_modulos_del_recorrido; ANTES_0018=0017_funciones_libro_search_path
+trae_0018() { [ -f "$1/core/contabilidad/migrations/$MENU_0018.py" ]; }
+
+aplicada_0018() {  # 0 aplicada, 1 sin aplicar, 2 no se pudo leer (con el código de $1, que la trae)
+  local estado
+  estado=$(django_dueno "$1" showmigrations contabilidad) || return 2
+  grep -qE "^ *\[X\] $MENU_0018( |\$)" <<< "$estado"
+}
+
+deshacer_0018() {  # con el código de $1, que la trae; si no se puede, se avisa y la vuelta sigue
+  echo "  contabilidad $MENU_0018: se deshace con el código de $(basename "$1") (la versión de destino no la trae)"
+  if ( PGOPTIONS="-c app.platform=on -c lock_timeout=$LOCK_TIMEOUT_MIGRATE" \
+       django_dueno "$1" migrate contabilidad "$ANTES_0018" --noinput ); then
+    echo "  contabilidad $MENU_0018 deshecha: el menú queda sin los módulos del recorrido contable"
+  else
+    echo "AVISO: contabilidad $MENU_0018 sigue aplicada: deshazla a mano con el código de $(basename "$1")"
+    echo "  (migrate contabilidad $ANTES_0018) o todas las empresas verán seis módulos nuevos en el menú"
+  fi
+}
+
 # Al salir, por bien o por mal: si `current` no quedó en la versión de este despliegue, su carpeta se borra. Si se
 # quedara, --revertir (que elige por fecha) y la limpieza (se conservan 5) la contarían como una versión más. Compara
 # rutas resueltas (BASE podría ir por un enlace) y sin un `current` válido (primera instalación) no borra nada.
@@ -210,7 +254,20 @@ if [ "$REF" = "--revertir" ]; then
   [ -n "$ANTERIOR" ] || { echo "No hay versión anterior"; exit 1; }
   echo "Revirtiendo $ENTORNO: $(basename "$ACTUAL") → $(basename "$ANTERIOR")"
   echo "AVISO: el código vuelve atrás; la base NO (si hubo migraciones, restaurar el volcado previo de $RESPALDOS)."
-  activar "$ANTERIOR"; systemctl restart "$SERVICIO"; salud; exit $?
+  if trae_0018 "$ACTUAL" && ! trae_0018 "$ANTERIOR"; then
+    # Solo aquí --revertir toca la base. Si el archivo de roles no sirve, no se deshace (se avisa) y la vuelta sigue.
+    if ! ( leer_roles ) > /dev/null 2>&1; then
+      echo "AVISO: $ENVF_MIGRACIONES no sirve: contabilidad $MENU_0018 no se deshace; hazlo a mano con el código de"
+      echo "  $(basename "$ACTUAL") (migrate contabilidad $ANTES_0018)"
+    else
+      leer_roles
+      if aplicada_0018 "$ACTUAL"; then deshacer_0018 "$ACTUAL"
+      elif [ $? -eq 2 ]; then echo "AVISO: no se pudo leer si contabilidad $MENU_0018 está aplicada: compruébalo a mano"; fi
+    fi
+  fi
+  activar "$ANTERIOR"
+  volver_estaticos "$ANTERIOR"
+  systemctl restart "$SERVICIO"; salud; exit $?
 fi
 
 PRIMERA=""; CORREO_ADMIN=""
@@ -238,6 +295,10 @@ elif [ ! -d "$REL/static/lib" ]; then
 fi
 
 echo "== 2. Entorno virtual (dependencias con hashes)"
+# Copias, nunca enlaces duros desde la caché de uv: el chown y el chmod de abajo cambiarían también el dueño y los permisos
+# de cualquier .venv que comparta esos inodos (17/11/2026: un ensayo dejó 5.581 archivos del .venv publicado en
+# root:root 640 y los temporizadores del SRI y de la importación fallaron 15 horas).
+export UV_LINK_MODE=copy
 "$UV" venv -q --python /usr/bin/python3.12 "$REL/.venv"
 VIRTUAL_ENV="$REL/.venv" "$UV" pip sync -q --require-hashes "$REL/requirements/base.txt"
 chown -R root:"$USUARIO" "$REL"; chmod -R g+rX,o-rwx "$REL"
@@ -255,11 +316,17 @@ echo "== 4. Migraciones, caché, estáticos y comprobación"
 install -d -m 700 "$REGISTROS"
 REGISTRO="$REGISTROS/migrate-$TS-$CORTO.log"; : > "$REGISTRO"
 ls -1t "$REGISTROS"/migrate-*.log | tail -n +31 | xargs -r rm -f   # conserva 30
+# ¿Estaba contabilidad 0018 aplicada antes de este despliegue? Solo si no lo estaba se deshace al volver por la salud.
+YA_0018=""
+if trae_0018 "$REL"; then
+  if aplicada_0018 "$REL"; then YA_0018=1
+  elif [ $? -eq 1 ]; then YA_0018=0
+  else echo "FALLO: no se pudo leer qué migraciones de contabilidad están aplicadas; no se migra"; exit 1; fi
+fi
 migrar
 django_dueno "$REL" createcachetable
 privilegios
-django "$REL" collectstatic --noinput --clear -v 0
-chmod -R a+rX "$STATIC_ROOT"   # nginx (www-data) lee los estáticos
+estaticos "$REL"
 django "$REL" check --deploy --fail-level ERROR
 PGOPTIONS="-c app.platform=on" django "$REL" claves_firma   # las claves de firma se descifran con FPA_CLAVES_CIFRADO
 
@@ -279,7 +346,12 @@ systemctl restart "$SERVICIO"
 if ! salud; then
   echo "FALLO de salud: se restaura la versión anterior"
   journalctl -u "$SERVICIO" -n 30 --no-pager || true
-  if [ -n "$ANTES" ] && [ -d "$ANTES" ]; then activar "$ANTES"; systemctl restart "$SERVICIO"; salud || true; fi
+  if [ -n "$ANTES" ] && [ -d "$ANTES" ]; then
+    if [ "$YA_0018" = 0 ] && ! trae_0018 "$ANTES"; then deshacer_0018 "$REL"; fi
+    activar "$ANTES"
+    volver_estaticos "$ANTES"
+    systemctl restart "$SERVICIO"; salud || true
+  fi
   exit 1
 fi
 
