@@ -14,7 +14,8 @@ archivos. Guardianes con listas exactas; un paquete que necesite cambiar una de 
 - Fábricas compartidas de tests/ayudas_contables.py.
 - El cliente JavaScript común (static/contabilidad/js/api.js) con `node --test`.
 
-Las páginas van en tests/test_paginas_contables.py; la migración 0017 (PostgreSQL), en tests/test_zz_libro_search_path_pg.py."""
+Las páginas van en tests/test_paginas_contables.py; las tres migraciones en PostgreSQL (0017 frente a la tabla
+temporal y su coste por fila, y los bloqueos de las tres), en tests/test_zz_recorrido_migraciones_pg.py."""
 import importlib
 import json
 import re
