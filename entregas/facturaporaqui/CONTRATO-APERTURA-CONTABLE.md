@@ -1733,7 +1733,7 @@ con el error de `descripcion` si lo hay; no queda respaldo, ni archivo guardado,
 | WEBP | «Las imágenes WEBP no se admiten como respaldo contable: guárdala como JPG o PNG. Formatos admitidos: PDF, JPG, PNG, XLSX o CSV.» |
 | JPG sin su final (la marca de fin del JPEG): la foto que se cortó al descargarla o al subirla, con casi toda la imagen o con casi nada. No se decodifica: se recorren sus segmentos hasta esa marca; lo que venga detrás de ella no cuenta (la foto en movimiento de un celular) | «La imagen está incompleta o dañada (no trae su final): vuelve a descargarla o a tomarla y súbela de nuevo.» |
 | JPG o PNG que no se puede leer (también el PNG cortado y el JPG del que no llega ni la cabecera) | «La imagen no se puede leer: vuelve a tomarla o expórtala como JPG, PNG o PDF.» |
-| Imagen de más de 50 megapíxeles | «La imagen es demasiado grande: reduce su resolución antes de subirla.» |
+| Imagen de más de 50 megapíxeles, tenga los que tenga (con más de unos 179, que es donde la biblioteca de imágenes se niega a abrirla, respondía «La imagen no se puede leer…») | «La imagen es demasiado grande: reduce su resolución antes de subirla.» |
 | Vacío | «El archivo está vacío.» |
 | Cualquier otro: página web, XML, un ZIP que no es un libro (también DOCX), XLSX dañado, texto con caracteres de control | «Solo se admiten respaldos en PDF, JPG, PNG, XLSX o CSV: este archivo no es ninguno de ellos o está dañado.» |
 | Más de 8 MB (se rechaza sin leerlo) | 400 `archivo_grande`, «El archivo pesa más de 8 MB.», en `error` y en `errores.archivo` |

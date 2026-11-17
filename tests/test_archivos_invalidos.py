@@ -16,11 +16,13 @@ subido como tabla. Además, los topes de peso y de filas del lector se piden por
 auxiliares). Las defensas del lector las prueba enteras tests/test_cuentas_importacion.py.
 
 Y lo que encontró la revisión de este paquete (P9-R1 a P9-R7), cada caso con su prueba: el importe de 27 cifras o más, que
-respondía 500 en vez de un error de su fila, y el JPG cortado a medias, que se aceptaba como respaldo. Datos ficticios."""
+respondía 500 en vez de un error de su fila; el JPG cortado a medias, que se aceptaba como respaldo; y la imagen de cientos
+de megapíxeles, que respondía «no se puede leer» en vez de «demasiado grande». Datos ficticios."""
 import functools
 import io
 import os
 import random
+import struct
 import zipfile
 from decimal import Decimal
 from types import SimpleNamespace
@@ -30,12 +32,14 @@ import pytest
 from django.conf import settings as configuracion
 from PIL import Image
 
+from core.adjuntos import archivos as adjuntos
 from core.contabilidad import api, apertura as servicio, apertura_importar, importar_cuentas, lectura_tabular, respaldos
 from core.contabilidad.models import Cuenta, ImportacionApertura, ImportacionCuentas, LineaApertura, RespaldoApertura
 from core.tenancy.models import AuditLog
 from tests import ayudas_contables as ayudas
 from tests import helpers
-from tests.test_apertura_importar import PDF, imagen, saldos_con_entidad, subir as subir_saldos, subir_respaldo
+from tests.test_apertura_importar import (PDF, imagen, png_por_trozos, png_sin_imagen, saldos_con_entidad,
+                                          subir as subir_saldos, subir_respaldo)
 from tests.test_apertura_preparar import (creada, en, enviar, errores, eventos, leer, linea, mapear,
                                           API as API_APERTURA)
 from tests.test_cuentas_importacion import csv_de, subir as subir_plan, xlsx_con, xlsx_de
@@ -111,6 +115,20 @@ def fotos_enteras():
         'con_tablas_que_terminan_en_ff': foto(900, quality=1),     # el segmento acaba en FF y la marca siguiente empieza por FF
         'con_algo_detras': foto() + b'MotionPhoto_Data' + b'\x00\xff\xda\x12' * 5000,   # la foto en movimiento de un celular
     }
+
+
+def png_que_declara(ancho, alto):
+    """Un PNG de pocos bytes cuya cabecera declara `ancho` × `alto` píxeles (lo demás es el PNG de 4×4 de siempre)."""
+    return png_por_trozos(lambda trozos: [(tipo, struct.pack('>II', ancho, alto) + datos[8:] if tipo == b'IHDR' else datos)
+                                          for tipo, datos in trozos])
+
+
+def jpg_que_declara(ancho, alto):
+    """Lo mismo con un JPG: las medidas van en su segmento de marco (SOF0), detrás de la precisión."""
+    datos = bytearray(foto(64))
+    marco = datos.index(b'\xff\xc0')
+    datos[marco + 5:marco + 9] = struct.pack('>HH', alto, ancho)
+    return bytes(datos)
 
 
 NO_ES_UN_LIBRO = {'saldos.csv': EN_TEXTO.encode()}                                       # un ZIP cualquiera
@@ -350,6 +368,9 @@ RESPALDOS = {
     'jpg_cortado_al_90': lambda: (cortado(foto(600), 90), 'imagen_incompleta'),
     'jpg_cortado_a_la_mitad': lambda: (cortado(foto(600), 50), 'imagen_incompleta'),
     'jpg_cortado_al_5': lambda: (cortado(foto(600), 5), 'imagen_incompleta'),
+    # tantos megapíxeles que Pillow se niega a abrirla (respondía «La imagen no se puede leer»)
+    'png_de_400_megapixeles': lambda: (png_que_declara(20000, 20000), 'imagen_grande'),
+    'jpg_de_4295_megapixeles': lambda: (jpg_que_declara(65535, 65535), 'imagen_grande'),
 }
 
 
@@ -429,6 +450,30 @@ class TestRespaldoInvalido:
         with pytest.raises(respaldos.ArchivoInvalido) as error:
             respaldos.validar('foto.jpg', cortado(foto(), 50), admitidos=(respaldos.PDF, respaldos.PNG))
         assert str(error.value).startswith('Solo se admiten respaldos en PDF o PNG')
+
+    def test_una_imagen_de_mas_de_50_megapixeles_es_demasiado_grande(self):
+        """Con más de 50 megapíxeles la imagen es «demasiado grande», tenga los que tenga: desde unos 179, Pillow se niega
+        a abrirla (DecompressionBombError) y eso se decía «no se puede leer». El texto es el de los comprobantes de pago."""
+        for ancho, alto in ((7200, 7100), (13000, 13000), (13400, 13400), (20000, 20000), (65535, 65535)):
+            for contenido in (png_que_declara(ancho, alto), jpg_que_declara(ancho, alto)):
+                with pytest.raises(respaldos.ArchivoInvalido) as error:
+                    respaldos.validar('foto.png', contenido)
+                assert str(error.value) == respaldos.TEXTOS['imagen_grande'], (ancho, alto, contenido[:4])
+        with pytest.raises(adjuntos.ArchivoInvalido) as error:
+            adjuntos.validar('foto.png', png_que_declara(7200, 7100))
+        assert str(error.value) == respaldos.TEXTOS['imagen_grande']
+        # hasta 50 megapíxeles vale, y la que no se abre sigue siendo «no se puede leer»
+        assert adjuntos.MAX_PIXELES == 50_000_000
+        assert respaldos.validar('foto.png', png_que_declara(7000, 7000))[1] == 'image/png'
+        assert respaldos.validar('foto.jpg', foto())[1] == 'image/jpeg'
+        for contenido in (png_sin_imagen(), b'\x89PNG\r\n\x1a\n' + b'\x00' * 20, b'\xff\xd8\xff' + bytes(range(64))):
+            with pytest.raises(respaldos.ArchivoInvalido) as error:
+                respaldos.validar('foto.png', contenido)
+            assert str(error.value) == respaldos.IMAGEN_ILEGIBLE
+        # si las imágenes no están entre los admitidos, se dice eso
+        with pytest.raises(respaldos.ArchivoInvalido) as error:
+            respaldos.validar('foto.png', png_que_declara(20000, 20000), admitidos=(respaldos.PDF,))
+        assert str(error.value).startswith('Solo se admiten respaldos en PDF')
 
     def test_el_lector_dice_por_que_un_xlsx_no_vale(self):
         assert lectura_tabular.falla_de_xlsx(xlsx_de(*TABLA)) is None and lectura_tabular.es_xlsx(xlsx_de(*TABLA))

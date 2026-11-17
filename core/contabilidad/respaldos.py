@@ -8,7 +8,9 @@ usuario. El tipo se decide por lo que el archivo trae, nunca por su nombre ni po
   comprobantes de pago: `archivos.validar`, que además limita su resolución). Cualquier error de Pillow con una imagen
   dañada es también «La imagen no se puede leer» (`archivos.validar` traduce solo algunos). El PDF no se abre, pero debe
   traer su final (`%%EOF` en el último KB): el que se cortó al descargarlo o al subirlo no respalda nada. Lo mismo el
-  JPG, que Pillow no comprueba: debe traer su marca de fin (`_jpg_entero`);
+  JPG, que Pillow no comprueba: debe traer su marca de fin (`_jpg_entero`). La resolución se mira antes de dárselas a
+  `archivos.validar` (`_demasiados_pixeles`): la imagen que Pillow se niega a abrir por sus megapíxeles es «demasiado
+  grande», no «no se puede leer»;
 - WEBP se reconoce para rechazarlo con su propio texto: `archivos.validar` lo admite para los comprobantes, pero un
   respaldo contable se guarda en un formato que cualquier programa de contabilidad abre;
 - XLSX por la firma ZIP y abriéndolo en solo lectura, con las mismas defensas que la importación del plan de cuentas
@@ -23,8 +25,11 @@ formato está entre los admitidos: a quien solo admite PDF e imágenes no se le 
 
 Tope de 8 MB por archivo: nginx admite 10 MB por petición y cada archivo viaja en la suya."""
 import hashlib
+import io
 import os
 import re
+
+from PIL import Image
 
 from core.adjuntos import archivos
 from core.contabilidad import lectura_tabular
@@ -53,6 +58,8 @@ TEXTOS = {
                       'nuevo.',
     'imagen_incompleta': 'La imagen está incompleta o dañada (no trae su final): vuelve a descargarla o a tomarla y súbela '
                          'de nuevo.',
+    # El mismo texto que da core.adjuntos.archivos a la imagen que pasa de su tope (archivos.MAX_PIXELES).
+    'imagen_grande': 'La imagen es demasiado grande: reduce su resolución antes de subirla.',
 }
 # Un PDF termina con la marca %%EOF. Los lectores la buscan en el último KB del archivo (es lo que tolera detrás de ella
 # el más estricto); el relleno de espacios o de NUL que algunos programas dejan al final no cuenta.
@@ -127,6 +134,20 @@ def _jpg_entero(contenido):
             i += largo
 
 
+def _demasiados_pixeles(contenido):
+    """True si la imagen pasa de los megapíxeles que se admiten (archivos.MAX_PIXELES), tenga los que tenga. Con más del
+    doble de su propio tope (unos 179 megapíxeles), Pillow se niega a abrirla (DecompressionBombError) y `archivos.validar`
+    lo traduce como «La imagen no se puede leer»: el texto de «demasiado grande» solo salía entre 50 y 179. Solo se lee
+    la cabecera. La que no se puede abrir por otra causa no es de aquí: lo dice `archivos.validar`."""
+    try:
+        with Image.open(io.BytesIO(contenido)) as imagen:
+            return imagen.size[0] * imagen.size[1] > archivos.MAX_PIXELES
+    except (Image.DecompressionBombError, Image.DecompressionBombWarning):   # el aviso, donde los avisos son errores
+        return True
+    except Exception:   # noqa: BLE001 - ilegible
+        return False
+
+
 def _tipo(contenido):
     """`(tipo, falla)` por el contenido. `tipo`: una de las claves de TIPOS, 'webp' o None si no se reconoce. `falla`: None
     si el archivo vale; si es de ese tipo pero no se puede aceptar, la clave de TEXTOS que dice por qué."""
@@ -164,9 +185,11 @@ def validar(nombre, contenido, admitidos=(PDF, JPG, PNG, XLSX, CSV)):
                               'está dañado.')
     if falla is not None:
         raise ArchivoInvalido(TEXTOS[falla])
+    if tipo in (JPG, PNG) and _demasiados_pixeles(contenido):
+        raise ArchivoInvalido(TEXTOS['imagen_grande'])
     if tipo in (PDF, JPG, PNG):
         try:
-            archivos.validar(nombre, contenido)   # abre la imagen y limita su resolución
+            archivos.validar(nombre, contenido)   # abre la imagen y la verifica
         except archivos.ArchivoInvalido as e:
             raise ArchivoInvalido(str(e)) from None
         except Exception:   # noqa: BLE001 - lo que Pillow lanza con una imagen dañada y archivos.validar no traduce
