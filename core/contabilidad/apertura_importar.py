@@ -431,7 +431,7 @@ def subir(request, pk, archivo, datos):
         errores.agregar('archivo', TEXTOS['archivo'])
         contenido = b''
     elif archivo.size > lectura_tabular.MAX_BYTES:   # antes de leerlo: no se carga en memoria lo que no se va a aceptar
-        raise api.ErrorApi('archivo_grande', TEXTOS_LECTOR['archivo_grande'])
+        raise lectura_tabular.error_de_archivo('archivo_grande', TEXTOS_LECTOR['archivo_grande'], 'archivo_grande')
     else:
         contenido = archivo.read()
     sha256 = hashlib.sha256(contenido).hexdigest()

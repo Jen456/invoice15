@@ -190,6 +190,9 @@ Son las de `CONTRATO-CONTABLE-V9.md` («Reglas comunes» y «Rutas nuevas de `/c
   que cero; si no lo conoces, déjalo vacío.»), y `1e-05` da «Usa dos decimales.», como antes. Los números de un envío
   JSON no cambian.
   Antes, `1e3`, `1_000` y `１２３` se leían como importes.
+  Un importe de un billón o más (13 cifras enteras) es «El importe es demasiado grande.», tenga las cifras que tenga y
+  venga como texto o como número JSON (`1e30`); en el PATCH, el texto de `resultado_acumulado`. Con 27 cifras enteras o
+  más respondía 500, en la subida de los saldos, en mapear y en el PATCH (entrega «recorrido», 17/11/2026).
 - **Textos libres** (desde `72a68ee`): `fuente_detalle` (al crear y en el PATCH), `ambitos_no_aplican.<i>.nota`,
   `lineas.<i>.rubro` en la captura directa de mapear, `decisiones.<i>.motivo` al mapear desde un lote, `motivo` de
   descartar, devolver y anular un respaldo, `nota` de confirmar y `descripcion` de un respaldo; y, desde `7a5c567`, el
@@ -1345,10 +1348,48 @@ POST /contabilidad/api/apertura/2/importar/?empresa=1
 Content-Type: multipart/form-data
 empresa=1 · clave=importar-saldos-0002 · tipo=saldos · archivo=<balance.pdf, 77 bytes>
 
-400 {"error": "No se pudo leer el archivo: debe ser un CSV (UTF-8, separado por punto y coma o por coma) o un XLSX.", "codigo": "formato"}
+400 {"error": "No se pudo leer el archivo: debe ser un CSV (UTF-8, separado por punto y coma o por coma) o un XLSX.",
+     "codigo": "formato",
+     "errores": {"archivo": ["No se pudo leer el archivo: debe ser un CSV (UTF-8, separado por punto y coma o por coma) o un XLSX."]}}
 ```
 
 Otros: 400 con `codigo` `archivo_grande` o `demasiadas_filas` (códigos propios del lector, como `formato` arriba); 400 `validacion` con `errores.tipo` si `tipo` no es `saldos` y con `errores.archivo` si falta el archivo (no son códigos: van dentro de `errores`); 409 `estado` fuera del borrador. `GET apertura/importar/<lote>/` responde `{"lote": {…}}` con la vista previa recalculada contra las cuentas de ahora (404 `no_existe` si es de otra empresa).
+
+**El error del archivo, siempre en `errores.archivo`** (entrega «recorrido», 17/11/2026; antes solo venía en `error`). Los
+tres códigos del lector traen su texto en `error` y, además, en `errores.archivo`, como el 400 `validacion` de «falta el
+archivo»: la pantalla lo pinta junto al campo y conserva lo demás. Es aditivo: `error` y `codigo` no cambian. Con un
+archivo rechazado no queda lote, ni archivo guardado, ni evento, ni auditoría, la versión de la apertura no sube y la
+misma `clave` sirve para reintentar con otro archivo. El orden de las negativas no cambia: `clave`, el peso (400
+`archivo_grande`, sin leer el archivo), la clave repetida, 409 `estado` (fuera del borrador), 400 `validacion` (`tipo`, o
+falta el archivo) y, al final, la lectura del archivo. Qué responde cada clase de archivo
+(`tests/test_archivos_invalidos.py` las sube una por una a esta ruta y a la del plan de cuentas):
+
+| Archivo | `codigo` | `error` y `errores.archivo` |
+|---|---|---|
+| Vacío, o solo saltos de línea | `formato` | «El archivo está vacío.» |
+| Solo la fila de encabezados | `formato` | «El archivo solo tiene la fila de encabezados: no trae ningún saldo.» |
+| Otro tipo de archivo: PDF, imagen, página web, XML, JSON (también uno por línea), DOCX, un ZIP que no es un libro, un texto con un NUL | `formato` | «No se pudo leer el archivo: debe ser un CSV (UTF-8, separado por punto y coma o por coma) o un XLSX.» |
+| XLS de antes de 2007 o libro con contraseña | `formato` | «Es un XLS antiguo o un libro protegido con contraseña: guárdalo como XLSX sin contraseña o como CSV UTF-8.» |
+| XLSX dañado (cortado, sin hojas, una parte con la suma rota, cifrada o en bzip2 o lzma) | `formato` | el texto general de «otro tipo de archivo» |
+| XLSX con entidades XML (DOCTYPE) | `formato` | «El XLSX trae declaraciones que una hoja de cálculo no escribe (DOCTYPE): ábrelo y guárdalo de nuevo como XLSX, o súbelo como CSV UTF-8.» |
+| CSV en otra codificación: Windows-1252, ISO-8859-1 o UTF-16 con o sin BOM («Texto Unicode») | `formato` | «El CSV no está en UTF-8: en la hoja de cálculo, guárdalo como «CSV UTF-8» o sube el XLSX.» |
+| CSV separado por tabuladores o por barras (antes, 200 con un lote de una sola columna), aunque un encabezado traiga una coma. Un tabulador o una barra dentro de un encabezado de una tabla bien separada no lo es: se lee | `formato` | «El archivo separa sus columnas con tabuladores: sepáralas con punto y coma o con coma (en la hoja de cálculo, guárdalo como «CSV UTF-8») o sube el XLSX.» (o «…con barras verticales (\|)…») |
+| Un título encima de la tabla: la primera fila con contenido tiene una sola celda y alguna de las veinte siguientes trae más (en CSV o en XLSX, también con el título en celdas combinadas y con varias filas de título), o la línea `sep=;` que escribe la hoja de cálculo (antes, 200 con un lote de una sola columna) | `formato` | «La primera fila del archivo («Balance de comprobación») tiene una sola celda y debajo hay filas con más: parece un título. Deja la fila de encabezados como primera fila y súbelo de nuevo.» |
+| CSV con las comillas mal cerradas | `formato` | «El CSV no se pudo leer a partir de la fila 2: revisa sus comillas (unas que no se cierran o texto pegado después de cerrarlas) o guarda el archivo de nuevo desde la hoja de cálculo.» |
+| CSV con una celda de más de 131 072 caracteres (casi siempre, unas comillas sin cerrar con mucho archivo detrás) | `formato` | «El CSV trae una celda con demasiado texto en la fila 3: acórtala o, si no es un texto tan largo, revisa que sus comillas se cierren (o guarda el archivo de nuevo desde la hoja de cálculo).» |
+| Más de 40 columnas | `formato` | «El archivo tiene demasiadas columnas: deja solo las de los saldos (código, rubro, debe y haber).» |
+| Más de 2 MB (se rechaza sin leerlo) | `archivo_grande` | «El archivo pesa más de 2 MB: deja solo la hoja de los saldos o divídelo.» |
+| XLSX que ocupa más de 20 MB al abrirlo | `archivo_grande` | «El XLSX ocupa demasiado al abrirlo: copia los saldos a un libro nuevo y sube ese.» |
+| Demasiado texto en la tabla, o demasiadas celdas fuera de ella | `archivo_grande` | «El archivo trae demasiado texto para una tabla de saldos: deja solo sus columnas (código, rubro, debe y haber) y súbelo de nuevo.» / «El archivo tiene demasiadas celdas fuera de la tabla de saldos: copia solo la tabla a un archivo nuevo y sube ese.» |
+| Más de 5 000 filas | `demasiadas_filas` | «El archivo tiene más de 5 000 filas de saldos: una apertura admite hasta esa cantidad de cuentas.» |
+
+De un XLSX se lee la primera hoja visible: si la primera del libro está oculta, la siguiente que se ve (antes se leía
+la oculta, y la subida respondía 200 con sus encabezados). Siguen respondiendo 200 con una sola columna, porque no se
+reconocen: un título sin celdas vacías detrás sobre un CSV separado por comas o por tabuladores, y un título que trae
+el propio separador («Balance, 2025» sobre un CSV de comas).
+
+No llegan a esta tabla, porque no son JSON (la página las trata sin perder lo escrito): el 413 de nginx (más de 10 MB
+por petición), el 400 de Django por un envío cortado a medias, el 403 de CSRF y el 302 de una sesión vencida.
 
 #### `POST apertura/<id>/mapear/`
 
@@ -1682,6 +1723,28 @@ comprobantes de pago; antes era un 500 en HTML. (`72a68ee`, PNG con la suma de I
      "codigo": "validacion",
      "errores": {"archivo": ["La imagen no se puede leer: vuelve a tomarla o expórtala como JPG, PNG o PDF."]}}
 ```
+
+**Qué dice `errores.archivo` con cada archivo que no se acepta** (entrega «recorrido», 17/11/2026: las cuatro primeras
+filas respondían el texto de «no es ninguno de ellos» y el PDF y el JPG sin su final se aceptaban). Siempre 400 `validacion`, junto
+con el error de `descripcion` si lo hay; no queda respaldo, ni archivo guardado, ni evento, ni auditoría, y la misma
+`clave` sirve para reintentar:
+
+| Archivo | `errores.archivo` |
+|---|---|
+| XLSX que es un libro pero ocupa más de 20 MB al abrirlo | «El XLSX ocupa demasiado al abrirlo: súbelo como PDF o reparte la hoja en varios libros.» |
+| XLSX con entidades XML (DOCTYPE) | «El XLSX trae declaraciones que una hoja de cálculo no escribe (DOCTYPE): ábrelo y guárdalo de nuevo como XLSX, o súbelo como PDF.» |
+| XLS o DOC de antes de 2007, o libro con contraseña | «Es un archivo de Office anterior a 2007 (XLS, DOC) o un libro protegido con contraseña: guárdalo como XLSX sin contraseña o como PDF.» |
+| Texto en UTF-16, con o sin BOM («Texto Unicode» de la hoja de cálculo) | «El archivo de texto está en UTF-16 («Texto Unicode»): en la hoja de cálculo, guárdalo como «CSV UTF-8» o como XLSX, o súbelo como PDF.» |
+| PDF sin su final (la marca `%%EOF` en el último KB, sin contar espacios ni NUL de relleno): cortado al descargarlo o al subirlo, o solo la firma. El PDF no se abre: uno con contraseña o con páginas dañadas se sigue aceptando | «El PDF está incompleto o dañado (no trae su final): vuelve a descargarlo o a generarlo y súbelo de nuevo.» |
+| WEBP | «Las imágenes WEBP no se admiten como respaldo contable: guárdala como JPG o PNG. Formatos admitidos: PDF, JPG, PNG, XLSX o CSV.» |
+| JPG sin su final (la marca de fin del JPEG): la foto que se cortó al descargarla o al subirla, con casi toda la imagen o con casi nada. No se decodifica: se recorren sus segmentos hasta esa marca; lo que venga detrás de ella no cuenta (la foto en movimiento de un celular) | «La imagen está incompleta o dañada (no trae su final): vuelve a descargarla o a tomarla y súbela de nuevo.» |
+| JPG o PNG que no se puede leer (también el PNG cortado y el JPG del que no llega ni la cabecera) | «La imagen no se puede leer: vuelve a tomarla o expórtala como JPG, PNG o PDF.» |
+| Imagen de más de 50 megapíxeles, tenga los que tenga (con más de unos 179, que es donde la biblioteca de imágenes se niega a abrirla, respondía «La imagen no se puede leer…») | «La imagen es demasiado grande: reduce su resolución antes de subirla.» |
+| Vacío | «El archivo está vacío.» |
+| Cualquier otro: página web, XML, un ZIP que no es un libro (también DOCX), XLSX dañado, texto con caracteres de control | «Solo se admiten respaldos en PDF, JPG, PNG, XLSX o CSV: este archivo no es ninguno de ellos o está dañado.» |
+| Más de 8 MB (se rechaza sin leerlo) | 400 `archivo_grande`, «El archivo pesa más de 8 MB.», en `error` y en `errores.archivo` |
+
+Un CSV en Windows-1252 o separado por tabuladores se sigue aceptando como respaldo: respalda, no alimenta líneas.
 
 `descripcion` y el `motivo` de anular rechazan los caracteres de control (§6.1, «Textos libres»). Una descripción con
 controles y una clave ya usada da 409 `clave_usada`: no es la misma descripción.

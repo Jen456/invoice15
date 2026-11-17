@@ -246,10 +246,14 @@ def leer_importe(valor):
         raise ValueError(TEXTOS['importe'])
     if not numero.is_finite():
         raise ValueError(TEXTOS['importe'])
+    # Antes de redondear: `quantize` de un número de 27 cifras enteras o más no cabe en la precisión de Decimal y lanza
+    # InvalidOperation, que no es ValueError (la subida de los saldos, el mapeo y el PATCH respondían 500).
+    if abs(numero) >= IMPORTE_MAX:
+        raise ValueError(TEXTOS['grande'])
     redondo = numero.quantize(CENTAVO)
     if redondo != numero and abs(redondo - numero) > RUIDO:
         raise ValueError(TEXTOS['decimales'])
-    if abs(redondo) >= IMPORTE_MAX:
+    if abs(redondo) >= IMPORTE_MAX:   # y después: 999 999 999 999,9999999 redondea al tope
         raise ValueError(TEXTOS['grande'])
     return redondo
 
