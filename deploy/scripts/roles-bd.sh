@@ -162,8 +162,8 @@ salud() {
   done
   echo "  salud: /login/ → ${codigo:-sin respuesta}"; return 1
 }
-reiniciar() {
-  if [ -n "${FPA_ROLES_REINICIAR:-}" ]; then bash -c "$FPA_ROLES_REINICIAR"; else systemctl restart "facturaporaqui@$ENTORNO.service"; fi
+reiniciar() {  # 9>&-: lo que arranque el reinicio no hereda el candado de este guion
+  if [ -n "${FPA_ROLES_REINICIAR:-}" ]; then bash -c "$FPA_ROLES_REINICIAR" 9>&-; else systemctl restart "facturaporaqui@$ENTORNO.service" 9>&-; fi
 }
 poner_url() {  # poner_url <origen de la URL>: copia 0600 del .env, sustituye DATABASE_URL, reinicia y comprueba; si falla, repone
   local copia="$ENVF.antes-de-roles-$TS" antes
@@ -172,11 +172,13 @@ poner_url() {  # poner_url <origen de la URL>: copia 0600 del .env, sustituye DA
   ayuda sustituir "$ENVF" "$1"
   [ "$(modo_de "$ENVF")" = "$antes" ] || { echo "FALLO: $ENVF cambió de dueño o permisos ($antes → $(modo_de "$ENVF"))"; exit 1; }
   echo "  DATABASE_URL de $ENVF sustituida (copia anterior: $copia, 0600); $ENVF sigue $antes"
-  reiniciar
+  reiniciar || echo "  AVISO: la orden de reinicio terminó con error"
   if ! salud; then
     echo "FALLO de salud: se repone $ENVF y se reinicia"
     cp --preserve=mode,ownership "$ENVF" "$ENVF.repuesto.tmp" && cat "$copia" > "$ENVF.repuesto.tmp" && mv -f "$ENVF.repuesto.tmp" "$ENVF"
-    reiniciar; salud || true
+    rm -f "$copia"
+    reiniciar || true
+    salud && echo "  repuesto: el servicio atiende otra vez como antes" || echo "  ATENCIÓN: el servicio tampoco responde con el $ENVF repuesto; revísalo (journalctl -u facturaporaqui@$ENTORNO)"
     exit 1
   fi
 }

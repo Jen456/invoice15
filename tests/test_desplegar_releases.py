@@ -17,7 +17,14 @@ commit trae `salud-falla` responde 500 a /login/.
 C2E-3 (cierre del corte 1 del bloque 2): `migrate` va con `lock_timeout=5s` y se repite, hasta 3 intentos, solo si acaba
 por lock_timeout (55P03) o por un interbloqueo (40P01). Las marcas `migrate-bloqueo-luego-bien` (falla la primera vez),
 `migrate-bloqueo-siempre` y `migrate-otro-error` hacen que el `manage.py` simulado imprima la salida de un `migrate`
-real cortado (Django 5.2 con psycopg 3 y PostgreSQL 16, recortada a sus primeros marcos): la del archivo de la marca."""
+real cortado (Django 5.2 con psycopg 3 y PostgreSQL 16, recortada a sus primeros marcos): la del archivo de la marca.
+
+Roles de la base (C2E-4, deploy/scripts/roles-bd.sh): si junto al .env existe `<entorno>.migraciones.env` con la URL del
+rol dueño, `migrate` y `createcachetable` van con ese rol y todo lo demás con el `DATABASE_URL` del .env (el rol de la
+aplicación); después, como postgres, se aplican y se comprueban los privilegios (deploy/sql) y con alguna falta la versión
+no se activa. Sin ese archivo, o si nombra al mismo rol, todo va con un solo rol como antes. El `manage.py` y el `pg_dump`
+simulados anotan el rol de la URL con que corren; `psql` está simulado (anota qué .sql recibe y con qué argumentos, falla
+con `privilegios-falla` y devuelve las faltas de `privilegios-faltas`) y `runuser` anota el usuario y su línea de órdenes."""
 import os
 import shutil
 import stat
@@ -30,6 +37,9 @@ import pytest
 
 RAIZ = Path(__file__).resolve().parent.parent
 SCRIPT = RAIZ / 'deploy' / 'scripts' / 'desplegar.sh'
+# Roles de la base y contraseñas ficticias de las pruebas con dos roles
+ROL_APP, ROL_DUENO = 'facturas_app', 'facturas'
+CLAVE_APP, CLAVE_DUENO = 'clave-ficticia-de-la-app', 'clave-ficticia-del-dueno'
 
 pytestmark = [
     pytest.mark.skipif(shutil.which('bash') is None or shutil.which('git') is None, reason='Hacen falta bash y git'),
@@ -54,8 +64,18 @@ SIMULADAS = {
     # /login/ responde 200 salvo que el código de la versión que se ejecuta traiga salud-falla
     'curl': 'v=$(cat "$SIM/ejecutando" 2>/dev/null || true)\n'
             'if [ -n "$v" ] && [ ! -e "$v/salud-falla" ]; then printf 200; else printf 500; fi',
-    'pg_dump': 'for a; do case "$a" in --file=*) echo volcado > "${a#--file=}";; esac; done',
-    'runuser': '[ "$1" = -u ] && shift 2\n[ "$1" = -- ] && shift\nexec "$@"',
+    # el último argumento es la URL: anota su rol
+    'pg_dump': 'for a; do case "$a" in --file=*) echo volcado > "${a#--file=}";; esac; done\n'
+               'u=${@: -1}; u=${u#*://}; echo "rol pg_dump=${u%%[:@/]*}" >> "$SIM/registro"',
+    # anota el usuario y la línea de órdenes (lo que vería cualquiera en la lista de procesos)
+    'runuser': 'if [ "$1" = -u ]; then echo "$2 :: $*" >> "$SIM/runuser"; shift 2; fi\n[ "$1" = -- ] && shift\nexec "$@"',
+    # los .sql llegan por la entrada estándar: anota cuál y con qué argumentos; la comprobación devuelve las faltas
+    'psql': 'sql=$(cat)\n'
+            'case "$sql" in *"comprobar-privilegios.sql:"*) cual=comprobar;; *"privilegios.sql:"*) cual=privilegios;; *) cual=otro;; esac\n'
+            'echo "psql $cual: $*" >> "$SIM/registro"\n'
+            'if [ "$cual" = privilegios ] && [ -e "$SIM/privilegios-falla" ]; then\n'
+            '  echo "psql:<stdin>:31: ERROR:  canceling statement due to lock timeout" >&2; exit 3\nfi\n'
+            'if [ "$cual" = comprobar ] && [ -e "$SIM/privilegios-faltas" ]; then cat "$SIM/privilegios-faltas"; fi\nexit 0',
     'install': 'args=()\nwhile [ $# -gt 0 ]; do case "$1" in -o|-g) shift 2;; *) args+=("$1"); shift;; esac; done\n'
                'exec {install} "${{args[@]}}"',
     # la fecha que nombra cada carpeta avanza un segundo por despliegue; las demás, la real
@@ -109,6 +129,10 @@ PYTHON = '''#!/bin/bash
 [ "$1" = manage.py ] || exit 2
 shift
 echo "$(basename "$PWD") $*" >> "$SIM/registro"
+u=${DATABASE_URL#*://}; echo "rol $1=${u%%[:@/]*}" >> "$SIM/registro"   # el rol de la base con que corre esta orden
+if [ -n "${FPA_URL_DUENO+x}" ] || [ -n "${FPA_DATABASE_URL_MIGRACIONES+x}" ]; then
+  echo "la URL del dueño llega a $1 con otro nombre" >> "$SIM/registro"
+fi
 ''' + TRAZA + '''case "$1" in
   migrate) echo "migrate con PGOPTIONS=$PGOPTIONS" >> "$SIM/registro"
            if [ -e "$SIM/migrate-bloqueo-luego-bien" ] && [ ! -e "$SIM/migrate-bloqueo-hecho" ]; then
@@ -147,8 +171,9 @@ class Entorno:
         self.raiz = raiz
         self.base = raiz / 'instalacion' / 'pruebas'
         self.sim = raiz / 'sim'
-        for carpeta in ('bin', 'config', 'sim', 'static', 'repo', 'tmp', 'instalacion'):
+        for carpeta in ('bin', 'config', 'sim', 'static', 'repo', 'tmp', 'instalacion', 'deploy', 'deploy/scripts'):
             (raiz / carpeta).mkdir(exist_ok=True)
+        shutil.copytree(script.parent.parent / 'sql', raiz / 'deploy' / 'sql')   # el script los busca en ../sql
         reales = {'install': shutil.which('install'), 'date': shutil.which('date')}
         for nombre, cuerpo in SIMULADAS.items():
             cuerpo = cuerpo.format(**reales) if nombre in reales else cuerpo
@@ -166,7 +191,7 @@ class Entorno:
         assert '/opt/' not in resto and '/etc/' not in resto and '/home/' not in resto
         assert [linea for linea in resto.splitlines() if '/root/' in linea and not linea.startswith('#')] == [
             'REPO="${FPA_REPO:-/root/invoice15/src}"', 'STATIC_LIB="${FPA_STATIC_LIB:-/root/invoice15/static-lib}"']
-        self.script = raiz / 'desplegar.sh'
+        self.script = raiz / 'deploy' / 'scripts' / 'desplegar.sh'
         self.script.write_text(texto)
 
         self.env = {
@@ -228,6 +253,45 @@ class Entorno:
     def pausas(self):
         pausas = self.sim / 'pausas'
         return pausas.read_text().split() if pausas.exists() else []
+
+    def dos_roles(self, app=ROL_APP, dueno=ROL_DUENO, base='base_sim', comilla=''):
+        """Como deja el entorno roles-bd.sh: el .env con la URL del rol de la aplicación y, aparte, la del dueño."""
+        env = self.raiz / 'config' / 'pruebas.env'
+        env.write_text(env.read_text().replace('DATABASE_URL=postgresql://simulada/simulada',
+                                               f'DATABASE_URL=postgresql://{app}:{CLAVE_APP}@127.0.0.1:5432/base_sim'))
+        self.migraciones = self.raiz / 'config' / 'pruebas.migraciones.env'
+        self.migraciones.write_text(
+            f'FPA_DATABASE_URL_MIGRACIONES={comilla}postgresql://{dueno}:{CLAVE_DUENO}@127.0.0.1:5432/{base}{comilla}\n')
+
+    def lineas(self, archivo='registro'):
+        ruta = self.sim / archivo
+        return ruta.read_text().splitlines() if ruta.exists() else []
+
+    def marca(self):
+        """Cuántas líneas lleva el registro: lo que venga después es del despliegue siguiente."""
+        return len(self.lineas())
+
+    def roles(self, desde=0):
+        """El rol de la base con que corrió cada orden de manage.py (y pg_dump) desde la marca: {orden: {roles}}."""
+        roles = {}
+        for linea in self.lineas()[desde:]:
+            if linea.startswith('rol '):
+                orden, rol = linea[4:].split('=', 1)
+                roles.setdefault(orden, set()).add(rol)
+        return roles
+
+    def pasos(self, desde=0):
+        """Órdenes de manage.py y .sql de psql desde la marca, en orden."""
+        pasos = []
+        for linea in self.lineas()[desde:]:
+            if linea.startswith('rol ') and not linea.startswith('rol pg_dump='):
+                pasos.append(linea[4:].split('=', 1)[0])
+            elif linea.startswith('psql '):
+                pasos.append(linea.split(':', 1)[0])
+        return pasos
+
+    def psql(self, desde=0):
+        return [linea for linea in self.lineas()[desde:] if linea.startswith('psql ')]
 
     def registro_de_migrate(self):
         """La salida de `migrate` del último despliegue, en registros/ (fuera de releases/: queda aunque la versión se
@@ -459,3 +523,147 @@ def test_migrate_con_otro_error_no_se_repite(entorno, error):
              '0009': 'RuntimeError: contabilidad 0009: en 8 intentos'}[error]
     assert final in hecho.salida and final in registro.read_text()
     assert registro.read_text().count('== intento ') == 1
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Roles de la base (C2E-4): con <entorno>.migraciones.env, migrate y createcachetable van con el rol dueño y el resto con
+# el de la aplicación; después se aplican y se comprueban los privilegios. Sin el archivo, un solo rol.
+
+ORDENES = {'migrate', 'createcachetable', 'collectstatic', 'check', 'claves_firma', 'pg_dump'}
+
+
+def test_sin_archivo_de_migraciones_todo_va_con_un_solo_rol(entorno):
+    """Como siempre: todas las órdenes con el rol del .env, ningún psql, nada como postgres, y lo dice."""
+    hecho = bien(entorno, 'publicada')
+    assert entorno.roles() == {orden: {'simulada'} for orden in ORDENES}
+    assert entorno.psql() == [] and not any(linea.startswith('postgres ::') for linea in entorno.lineas('runuser'))
+    assert '  un solo rol de base de datos: sin paso de privilegios' in hecho.salida
+    assert entorno.pasos() == ['migrate', 'createcachetable', 'collectstatic', 'check', 'claves_firma']
+
+
+@pytest.mark.parametrize('comilla', ['', "'", '"'])
+def test_con_dos_roles_solo_migrate_y_la_cache_van_con_el_dueno(entorno, comilla):
+    """El dueño solo hace migrate y createcachetable; el volcado previo, los estáticos, check y claves_firma van con el
+    rol de la aplicación. Después de la caché y antes de los estáticos, como postgres, privilegios.sql y su comprobación
+    con los dos roles y la base. La URL del dueño no pasa por ninguna línea de órdenes, no sale por pantalla ni queda en el
+    registro de migrate, y a Python solo le llega como DATABASE_URL. --revertir no toca la base."""
+    bien(entorno, 'publicada')
+    entorno.dos_roles(comilla=comilla)
+    desde = entorno.marca()
+    hecho = bien(entorno, 'nueva')
+    assert entorno.roles(desde) == {'pg_dump': {ROL_APP}, 'migrate': {ROL_DUENO}, 'createcachetable': {ROL_DUENO},
+                                    'collectstatic': {ROL_APP}, 'check': {ROL_APP}, 'claves_firma': {ROL_APP}}
+    assert entorno.pasos(desde) == ['migrate', 'createcachetable', 'psql privilegios', 'psql comprobar', 'collectstatic',
+                                    'check', 'claves_firma']
+    assert entorno.migrates()[-1] == CON_LOCK_TIMEOUT
+    for linea in entorno.psql(desde):
+        assert f'-v dueno={ROL_DUENO} -v app={ROL_APP} -d base_sim' in linea and '-p 5432' in linea, linea
+        assert 'ON_ERROR_STOP=1' in linea
+    como_postgres = [linea for linea in entorno.lineas('runuser') if linea.startswith('postgres ::')]
+    assert len(como_postgres) == 2 and all(' psql ' in linea for linea in como_postgres)
+    assert f'privilegios: migrate con {ROL_DUENO} (dueño); la aplicación, como {ROL_APP}: aplicados y comprobados, 0 faltas' in hecho.salida
+    for texto in (hecho.salida, '\n'.join(entorno.lineas('runuser')), entorno.registro_de_migrate().read_text()):
+        assert CLAVE_DUENO not in texto and 'postgresql://' not in texto
+    assert not any('con otro nombre' in linea for linea in entorno.lineas())
+    assert entorno.releases() == ['publicada', 'nueva'] and entorno.activa == entorno.ejecutando == 'nueva'
+
+    desde = entorno.marca()
+    assert entorno.desplegar('--revertir').returncode == 0
+    assert entorno.activa == entorno.ejecutando == 'publicada' and entorno.lineas()[desde:] == []
+
+
+def test_migrate_con_el_dueno_conserva_los_intentos(entorno):
+    """Con dos roles, migrate sigue con lock_timeout=5s y se repite igual ante un lock_timeout: los dos intentos, con
+    el dueño."""
+    bien(entorno, 'publicada')
+    entorno.dos_roles()
+    desde, antes = entorno.marca(), len(entorno.migrates())
+    (entorno.sim / 'migrate-bloqueo-luego-bien').write_text('LockNotAvailable')
+    hecho = entorno.desplegar(entorno.commits['nueva'])
+    assert hecho.returncode == 0, hecho.salida
+    assert entorno.migrates()[antes:] == [CON_LOCK_TIMEOUT] * 2 and entorno.pausas() == ['10']
+    assert entorno.pasos(desde)[:3] == ['migrate', 'migrate', 'createcachetable'] and entorno.roles(desde)['migrate'] == {ROL_DUENO}
+    assert 'migrate: bien en el intento 2 de 3' in hecho.salida and entorno.activa == 'nueva'
+
+
+def test_privilegios_con_faltas_no_publica(entorno):
+    """Si la comprobación devuelve alguna falta, el despliegue las muestra, sale con 1 antes de los estáticos y de activar,
+    y la versión nueva se borra; corregido, publica."""
+    bien(entorno, 'publicada')
+    entorno.dos_roles()
+    faltas = ['tabla pos_sale: el rol de la aplicación tiene TRUNCATE', 'base base_sim: PUBLIC tiene TEMPORARY']
+    (entorno.sim / 'privilegios-faltas').write_text('\n'.join(faltas) + '\n')
+    desde = entorno.marca()
+    hecho = entorno.desplegar(entorno.commits['nueva'])
+    assert hecho.returncode == 1, hecho.salida
+    assert f'FALLO de privilegios: 2 falta(s) en la separación entre {ROL_DUENO} (dueño) y {ROL_APP}' in hecho.salida
+    assert all(f'    {falta}' in hecho.salida for falta in faltas) and 'la versión nueva no se activa' in hecho.salida
+    assert entorno.pasos(desde) == ['migrate', 'createcachetable', 'psql privilegios', 'psql comprobar']
+    assert 'no quedó activa' in hecho.salida
+    assert entorno.releases() == ['publicada'] and entorno.activa == entorno.ejecutando == 'publicada'
+
+    (entorno.sim / 'privilegios-faltas').unlink()
+    bien(entorno, 'nueva')
+    assert entorno.releases() == ['publicada', 'nueva'] and entorno.activa == entorno.ejecutando == 'nueva'
+
+
+def test_privilegios_que_no_se_pueden_aplicar_no_publica(entorno):
+    """Si privilegios.sql falla (p. ej. su lock_timeout), no se comprueba ni se activa nada."""
+    bien(entorno, 'publicada')
+    entorno.dos_roles()
+    (entorno.sim / 'privilegios-falla').touch()
+    desde = entorno.marca()
+    hecho = entorno.desplegar(entorno.commits['nueva'])
+    assert hecho.returncode == 1, hecho.salida
+    assert 'FALLO de privilegios: no se pudo aplicar privilegios.sql; la versión nueva no se activa' in hecho.salida
+    assert entorno.pasos(desde) == ['migrate', 'createcachetable', 'psql privilegios']
+    assert entorno.releases() == ['publicada'] and entorno.activa == entorno.ejecutando == 'publicada'
+
+
+@pytest.mark.parametrize('contenido, mensaje', [
+    ('', 'no trae FPA_DATABASE_URL_MIGRACIONES'),
+    ('FPA_DATABASE_URL_MIGRACIONES=\n', 'no trae FPA_DATABASE_URL_MIGRACIONES'),
+    (f'FPA_DATABASE_URL_MIGRACIONES=postgresql://{ROL_DUENO}:{CLAVE_DUENO}@127.0.0.1:5432/otra_base\n', 'la misma base'),
+    (f'FPA_DATABASE_URL_MIGRACIONES=postgresql://:{CLAVE_DUENO}@127.0.0.1:5432/base_sim\n', 'no nombran un rol cada uno'),
+])
+def test_archivo_de_migraciones_que_no_sirve_no_empieza(entorno, contenido, mensaje):
+    """Si el archivo existe y no trae la URL, o es de otra base, o no nombra un rol, el despliegue no empieza: ni
+    volcado, ni migrate, ni carpeta de versión; no muestra la URL. --revertir, que no toca la base, sigue funcionando."""
+    bien(entorno, 'anterior')
+    bien(entorno, 'publicada')
+    entorno.dos_roles()
+    entorno.migraciones.write_text(contenido)
+    desde = entorno.marca()
+    hecho = entorno.desplegar(entorno.commits['nueva'])
+    assert hecho.returncode == 1, hecho.salida
+    assert 'FALLO: ' in hecho.salida and mensaje in hecho.salida and 'No se despliega.' in hecho.salida
+    assert CLAVE_DUENO not in hecho.salida and 'postgresql://' not in hecho.salida
+    assert entorno.lineas()[desde:] == [] and entorno.releases() == ['anterior', 'publicada']
+    assert entorno.activa == entorno.ejecutando == 'publicada'
+
+    assert entorno.desplegar('--revertir').returncode == 0
+    assert entorno.activa == entorno.ejecutando == 'anterior'
+
+
+def test_preparado_sin_cambiar_es_un_solo_rol(entorno):
+    """Entre `roles-bd.sh --preparar` y `--cambiar` las dos URL nombran al mismo rol (el dueño): todo va con él, sin
+    paso de privilegios, y lo dice."""
+    bien(entorno, 'publicada')
+    entorno.dos_roles(app=ROL_DUENO)
+    desde = entorno.marca()
+    hecho = bien(entorno, 'nueva')
+    assert entorno.roles(desde) == {orden: {ROL_DUENO} for orden in ORDENES}
+    assert entorno.psql(desde) == [] and not any(linea.startswith('postgres ::') for linea in entorno.lineas('runuser'))
+    assert '  un solo rol de base de datos (preparado, sin cambiar): sin paso de privilegios' in hecho.salida
+
+
+def test_primera_instalacion_con_dos_roles(entorno):
+    """La instalación base (start_installation) solo escribe datos: va con el rol de la aplicación, después de que el
+    dueño migre y de comprobar los privilegios."""
+    entorno.dos_roles()
+    hecho = entorno.desplegar(entorno.commits['publicada'], '--primera-instalacion', 'admin@example.test')
+    assert hecho.returncode == 0, hecho.salida
+    assert entorno.pasos() == ['migrate', 'createcachetable', 'psql privilegios', 'psql comprobar', 'collectstatic', 'check',
+                               'claves_firma', 'start_installation']
+    assert entorno.roles()['start_installation'] == {ROL_APP} and entorno.roles()['migrate'] == {ROL_DUENO}
+    assert entorno.activa == entorno.ejecutando == 'publicada'
