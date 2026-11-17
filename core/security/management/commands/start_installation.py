@@ -448,7 +448,8 @@ class Command(BaseCommand):
 
         # Roles de empresa sobre los módulos recién creados; los de la plataforma
         # (grupos, módulos, configuración global) solo para superusuarios.
-        organizar_menu(ModuleType, Module, Permission)   # grupos, nombres y orden del menú; módulos de importación
+        # grupos, nombres y orden del menú; módulos de importación y, en una instalación nueva, los del recorrido contable
+        organizar_menu(ModuleType, Module, Permission, recorrido=True)
         sync_roles(Group, Module, GroupModule)
         strip_platform_modules(Group, GroupModule)
         print('roles de empresa sincronizados')

@@ -165,12 +165,20 @@ class TestPermisos:
         assert funcion['acciones'] == {'ver': ve, 'crear': escribe, 'editar': escribe}
 
     def test_reparto_exacto_por_rol_sin_modulo_nuevo(self):
-        """Los tres permisos viajan con el módulo del kardex: ningún módulo ni entrada de menú nuevos."""
+        """Los tres permisos viajan con el módulo del kardex (así los repartió contabilidad 0006, sin módulo ni entrada de
+        menú nuevos). Desde el recorrido contable cuelgan además de los módulos de sus pantallas: «Plan de cuentas», con
+        los tres, e «Inicio contable», con el de ver."""
         kardex = Module.objects.get(url='/contabilidad/kardex/')
         assert set(kardex.permissions.filter(**DEL_KARDEX_Y_PLAN).values_list('codename', flat=True)) == DEL_KARDEX | DEL_PLAN
         assert set(Module.objects.filter(url__startswith='/contabilidad/').values_list('url', flat=True)) == {
-            '/contabilidad/kardex/', '/contabilidad/inventario/'}
-        assert list(Module.objects.filter(permissions__codename__in=DEL_PLAN).distinct()) == [kardex]
+            '/contabilidad/kardex/', '/contabilidad/inventario/',
+            # Módulos del recorrido contable (core/security/menu.py, MODULOS_DEL_RECORRIDO).
+            '/contabilidad/inicio/', '/contabilidad/cuentas/', '/contabilidad/apertura/', '/contabilidad/diario/',
+            '/contabilidad/mayor/', '/contabilidad/balance/'}
+        con_el_plan = {m.url: set(m.permissions.filter(codename__in=DEL_PLAN).values_list('codename', flat=True))
+                       for m in Module.objects.filter(permissions__codename__in=DEL_PLAN).distinct()}
+        assert con_el_plan == {'/contabilidad/kardex/': DEL_PLAN, '/contabilidad/cuentas/': DEL_PLAN,
+                               '/contabilidad/inicio/': {'view_cuenta'}}
 
         def del_plan(rol):
             return set(Group.objects.get(name=rol).permissions.filter(content_type__app_label='contabilidad',

@@ -192,6 +192,14 @@ class TestMenu:
             ('tributario', '/tributario/formularios/'), ('contabilidad', '/contabilidad/kardex/'),
            ('contabilidad', '/contabilidad/inventario/'),
            ('configuracion', '/configuracion/diseno-factura/')]   # diseño de factura (piloto, configuracion 0005)
+        # Los módulos del recorrido contable no van aquí: van en MODULOS_DEL_RECORRIDO, que organizar_menu solo crea con
+        # `recorrido=True` (start_installation y contabilidad 0018). Lista exacta en tests/test_andamiaje_recorrido.py.
+        assert [m[:2] for m in menu.MODULOS_DEL_RECORRIDO] == [
+            ('contabilidad', '/contabilidad/inicio/'), ('contabilidad', '/contabilidad/cuentas/'),
+            ('contabilidad', '/contabilidad/apertura/'), ('contabilidad', '/contabilidad/diario/'),
+            ('contabilidad', '/contabilidad/mayor/'), ('contabilidad', '/contabilidad/balance/')]
+        declarados = {url for _, _, _, modulos in menu.ESTRUCTURA for url, _, _ in modulos}
+        assert {m[1] for m in menu.MODULOS_NUEVOS + menu.MODULOS_DEL_RECORRIDO} <= declarados   # sin nombre, KeyError
 
     def test_importacion_queda_igual_y_se_recrea_igual(self):
         antes = estado_menu()

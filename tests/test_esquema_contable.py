@@ -703,26 +703,34 @@ def test_vocabularios_que_crecen_sin_choices_ni_check_cerrado():
 
 DEL_BLOQUE = {'view_asiento', 'view_apertura', 'add_apertura', 'change_confirmacion_apertura', 'add_aplicacionauxiliar',
               'change_aplicacionauxiliar'}
-DECLARADOS = {'add_asiento', 'change_asiento', 'change_reverso_asiento', 'view_periodocontable', 'change_periodocontable',
-              'change_reapertura_periodocontable', 'change_ejerciciocontable', 'change_reapertura_ejerciciocontable'}
+# Los tres de escritura del asiento, que el recorrido contable reparte por el módulo «Libro diario» (contabilidad 0018).
+DEL_ASIENTO = {'add_asiento', 'change_asiento', 'change_reverso_asiento'}
+DECLARADOS = {'view_periodocontable', 'change_periodocontable', 'change_reapertura_periodocontable',
+              'change_ejerciciocontable', 'change_reapertura_ejerciciocontable'}
 
 
 def test_permisos_declarados_y_repartidos_por_rol():
-    """Los seis que el bloque reparte cuelgan del módulo del kardex y llegan a cada rol según el reparto de la
-    especificación; los declarados para bloques posteriores existen pero no cuelgan de ningún módulo ni los tiene nadie.
-    Los codenames de escritura empiezan por add_ o change_ (así no llegan a Consulta) y no se repiten en otra app."""
+    """Los seis que el bloque reparte cuelgan del módulo del kardex (y, desde el recorrido contable, también de los
+    módulos de sus pantallas) y llegan a cada rol según el reparto de la especificación; los tres de escritura del asiento
+    cuelgan solo del módulo «Libro diario»; los declarados para bloques posteriores (período y ejercicio) existen pero no
+    cuelgan de ningún módulo ni los tiene nadie. Los codenames de escritura empiezan por add_ o change_ (así no llegan a
+    Consulta) y no se repiten en otra app."""
     existentes = set(Permission.objects.filter(content_type__app_label='contabilidad').values_list('codename', flat=True))
-    assert DEL_BLOQUE | DECLARADOS <= existentes
-    assert all(c.startswith(('view_', 'add_', 'change_')) for c in DEL_BLOQUE | DECLARADOS)
-    assert not Permission.objects.filter(codename__in=DEL_BLOQUE | DECLARADOS).exclude(content_type__app_label='contabilidad').exists()
-    assert list(Module.objects.filter(permissions__codename__in=DEL_BLOQUE).distinct().values_list('url', flat=True)) == [
-        '/contabilidad/kardex/']
+    todos = DEL_BLOQUE | DEL_ASIENTO | DECLARADOS
+    assert todos <= existentes
+    assert all(c.startswith(('view_', 'add_', 'change_')) for c in todos)
+    assert not Permission.objects.filter(codename__in=todos).exclude(content_type__app_label='contabilidad').exists()
+    assert sorted(Module.objects.filter(permissions__codename__in=DEL_BLOQUE).distinct().values_list('url', flat=True)) == [
+        '/contabilidad/apertura/', '/contabilidad/balance/', '/contabilidad/diario/', '/contabilidad/kardex/',
+        '/contabilidad/mayor/']
+    assert DEL_BLOQUE <= set(Module.objects.get(url='/contabilidad/kardex/').permissions.values_list('codename', flat=True))
+    assert list(Module.objects.filter(permissions__codename__in=DEL_ASIENTO).distinct().values_list('url', flat=True)) == [
+        '/contabilidad/diario/']
     assert not Module.objects.filter(permissions__codename__in=DECLARADOS).exists()
 
     def del_bloque(rol):
-        return set(Group.objects.get(name=rol).permissions.filter(codename__in=DEL_BLOQUE | DECLARADOS)
-                   .values_list('codename', flat=True))
-    assert del_bloque(ROLE_OWNER) == del_bloque(ROLE_ADMIN) == del_bloque(ROLE_ACCOUNTANT) == DEL_BLOQUE
+        return set(Group.objects.get(name=rol).permissions.filter(codename__in=todos).values_list('codename', flat=True))
+    assert del_bloque(ROLE_OWNER) == del_bloque(ROLE_ADMIN) == del_bloque(ROLE_ACCOUNTANT) == DEL_BLOQUE | DEL_ASIENTO
     assert del_bloque(ROLE_READONLY) == {'view_asiento', 'view_apertura'}
     assert del_bloque(ROLE_SELLER) == del_bloque(ROLE_CLIENT) == set()
 

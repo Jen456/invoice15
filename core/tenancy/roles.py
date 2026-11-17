@@ -23,7 +23,10 @@ ACCOUNTANT_URLS = REPORT_URLS | {'/pos/sale/admin/', '/pos/credit/note/admin/', 
                                  '/proformas/', '/comprobantes/retenciones-recibidas/', '/adjuntos/',
                                  '/adjuntos/capturas/', '/tributario/libros/',
                                  '/tributario/revision/', '/tributario/empresas/', '/tributario/ats/',
-                                 '/tributario/formularios/', '/contabilidad/kardex/', '/contabilidad/inventario/'} | PROFILE_URLS
+                                 '/tributario/formularios/', '/contabilidad/kardex/', '/contabilidad/inventario/',
+                                 # Recorrido contable (core/security/menu.py, MODULOS_DEL_RECORRIDO)
+                                 '/contabilidad/inicio/', '/contabilidad/cuentas/', '/contabilidad/apertura/',
+                                 '/contabilidad/diario/', '/contabilidad/mayor/', '/contabilidad/balance/'} | PROFILE_URLS
 # Permisos que un rol de solo lectura nunca recibe aunque el módulo esté en su menú.
 WRITE_PREFIXES = ('add_', 'change_', 'delete_', 'adjust_')
 SELLER_WRITE = {'add_client', 'change_client', 'add_sale', 'add_credit_note', 'add_proforma', 'change_proforma',
@@ -37,7 +40,9 @@ ACCOUNTANT_WRITE = {'add_adjunto', 'delete_adjunto', 'add_captura', 'change_capt
                     # Apertura contable (bloque 2): prepararla, confirmarla (y ajustarla, sustituirla o reversarla) y
                     # registrar cobros, pagos y descargos sobre sus saldos iniciales. Ningún permiso de compras ni de
                     # importación: las rutas contables se diseñan con lo que el rol ya tiene.
-                    'add_apertura', 'change_confirmacion_apertura', 'add_aplicacionauxiliar', 'change_aplicacionauxiliar'}
+                    'add_apertura', 'change_confirmacion_apertura', 'add_aplicacionauxiliar', 'change_aplicacionauxiliar',
+                    # Asientos manuales (módulo «Libro diario»): registrar el borrador, confirmarlo y reversarlo.
+                    'add_asiento', 'change_asiento', 'change_reverso_asiento'}
 
 
 def role_modules(role, modules):

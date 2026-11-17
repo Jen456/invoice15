@@ -149,6 +149,11 @@ class AuditLog(models.Model):
         ('historico_destinado', 'Documento histórico destinado'),
         ('historico_vinculo_anulado', 'Documento histórico: destino anulado'),
         ('cobertura_declarada', 'Cobertura de un mes declarada'),
+        # Asientos manuales y reverso desde el diario (recorrido contable; lo mínimo del bloque 3). Solo las tres que se
+        # usan: `asiento_manual_guardado` cubre el alta, la edición y el descarte del borrador (con `accion` en el detalle).
+        ('asiento_manual_guardado', 'Asiento manual: borrador guardado o descartado'),
+        ('asiento_confirmado', 'Asiento manual confirmado'),
+        ('asiento_reversado', 'Asiento reversado desde el diario'),
     )
     created_at = models.DateTimeField(default=timezone.now, db_index=True, verbose_name='Fecha')
     user = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,

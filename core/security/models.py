@@ -235,15 +235,32 @@ class UserAccess(models.Model):
 
 def urls_ocultas(request):
     """Módulos que la empresa de la petición no ve en ningún menú (sidebar, cabecera, tablero) aunque su rol los tenga:
-    «Diseño de factura» si la empresa no está habilitada (FPA_DISENO_FACTURA_PILOTO). Sus URL tampoco abren (core/configuracion/views.py)."""
+    «Diseño de factura» si la empresa no está habilitada (FPA_DISENO_FACTURA_PILOTO; sus URL tampoco abren,
+    core/configuracion/views.py) y los módulos del recorrido contable (menu.URLS_DEL_RECORRIDO) si la empresa no tiene
+    el Complemento Contable (sus URL las cierra PlanMiddleware). El kardex y el inventario valorizado no se ocultan:
+    siguen en el menú con su candado, como estaban publicados."""
     from core.configuracion.diseno import URL, diseno_habilitado
     company = getattr(request, 'company', None)
     memo = getattr(request, '_fpa_urls_ocultas', None)   # el menú lo pregunta una vez por grupo: una consulta por petición
     if memo is None or memo[0] != getattr(company, 'pk', None):
-        memo = (getattr(company, 'pk', None), [] if diseno_habilitado(company) else [URL])
+        ocultas = [] if diseno_habilitado(company) else [URL]
+        if not _con_complemento(request, company):
+            from core.security.menu import URLS_DEL_RECORRIDO
+            ocultas += URLS_DEL_RECORRIDO
+        memo = (getattr(company, 'pk', None), ocultas)
         if request is not None:
             request._fpa_urls_ocultas = memo
     return memo[1]
+
+
+def _con_complemento(request, company):
+    """La empresa abre el Complemento Contable (la misma regla que PlanMiddleware). Si la petición ya calculó el estado
+    del plan (el aviso de la cabecera lo hace en cada página), se lee de ahí y no se consulta otra vez."""
+    estado = getattr(request, '_fpa_estado_plan', None)
+    if estado is not None and hasattr(estado, 'complemento'):
+        return bool(estado.complemento)
+    from core.suscripciones.reglas import complemento_habilitado
+    return complemento_habilitado(company)
 
 
 def get_session_module_types(self):
