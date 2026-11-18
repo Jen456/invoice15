@@ -594,6 +594,8 @@ class TestCartera:
         apertura, lineas = aa.confirmada(demo, cuentas)
         uno, dos = aa.agregados(web, demo, apertura, lineas['clientes'], dos_facturas())['ids']
         cobrar = lambda: {a['id']: a['capacidades']['cobrar'] for a in aa.lista(web, demo, apertura)['auxiliares']}  # noqa: E731
+        # P4 ya está unido y deja encendido su interruptor: se apaga aquí para comprobar el caso sin su ruta
+        monkeypatch.setattr(vistas_cartera_inicial, 'CONSTRUIDO', ())
         assert cobrar() == {uno: False, dos: False}   # sin la ruta de la cartera inicial (P4), nada se anuncia
         monkeypatch.setattr(vistas_cartera_inicial, 'CONSTRUIDO', ('cartera_inicial', 'cobrar'))
         assert cobrar() == {uno: True, dos: True}
