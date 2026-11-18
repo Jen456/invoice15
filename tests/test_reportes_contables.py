@@ -8,9 +8,9 @@ exportaciones ni `mayor/terceros/`). Datos ficticios: la apertura didáctica de 
 - mayor: forma exacta; saldo anterior con la apertura antes del rango; rango que incluye el corte (`apertura.en_rango` y
   su línea entre los movimientos); rango anterior al corte (`apertura` en cero y `en_rango` falso); apertura sustituida
   (reverso y otra apertura: `apertura` bruta, saldo inicial = debe − haber, igual en el balance); rango que empieza a
-  mitad de mes; saldo corrido que sigue en la página siguiente; filtro por tercero (sin el saldo inicial, con su aviso);
-  cuenta sin movimientos; cuenta desactivada; sin inicio contable; sin fechas, el mes en curso; 400 por campo, todos a la
-  vez;
+  mitad de mes; saldo corrido que sigue en la página siguiente; filtro por tercero (sin el saldo inicial, con su aviso, y
+  `en_rango` falso aunque el corte caiga en el rango); cuenta sin movimientos; cuenta desactivada; sin inicio contable;
+  sin fechas, el mes en curso; 400 por campo, todos a la vez;
 - balance: forma exacta y cuadre tras la operación posterior; apertura en columna propia cuando el rango incluye el corte
   y dentro del saldo anterior cuando no; corte a mitad de mes (la apertura en un mes de borde); grupos = suma de sus
   hijas y totales solo de las cuentas de movimiento; orden de árbol; `nivel`; `solo_con_saldo`; rango a mitad de mes;
@@ -230,6 +230,12 @@ class TestMayor:
             '0.00', {'debe': '0.00', 'haber': '0.00', 'en_rango': False}, '-500.00')
         assert [(m['haber'], m['saldo']) for m in datos['movimientos']] == [('500.00', '-500.00')]
         assert [a['codigo'] for a in datos['avisos']] == ['tercero_sin_apertura']
+        # Con el corte en el rango, tampoco: la línea de la apertura no lleva tercero y no está entre los movimientos.
+        con_el_corte = del_mayor(api, 'clientes', tercero_tipo='cliente', tercero_identificacion=primera.tercero_identificacion,
+                                 desde='2025-12-01', hasta='2026-01-31')
+        assert (con_el_corte['apertura'], [m['asiento']['tipo'] for m in con_el_corte['movimientos']]) == (
+            {'debe': '0.00', 'haber': '0.00', 'en_rango': False}, ['origen'])
+        assert [a['codigo'] for a in con_el_corte['avisos']] == ['tercero_sin_apertura']
         otra = del_mayor(api, 'clientes', tercero_tipo='cliente', tercero_identificacion=segunda.tercero_identificacion, **ENERO)
         assert (otra['movimientos'], otra['saldo_final']) == ([], '0.00')
         por_id = del_mayor(api, 'clientes', tercero_tipo='cliente', tercero_id=77, desde='2026-02-01', hasta='2026-02-28')

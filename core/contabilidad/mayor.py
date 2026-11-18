@@ -9,8 +9,11 @@ acreedor); todo es de la empresa activa (TenantManager y, en PostgreSQL, la segu
   es día 1, las líneas de la cuenta desde el día 1 de ese mes. Los movimientos son las líneas de la cuenta en
   [desde, hasta] por (fecha, id), el orden del índice `linea_asiento_mayor`, con su saldo corrido: el de antes de la
   página (saldo anterior + las líneas del rango anteriores a su primera fila, una suma) y, dentro de la página, acumulado
-  aquí con Decimal. Con filtro de tercero todo sale de las líneas de ese tercero: el asiento de apertura no lleva tercero
-  (el detalle vive en los auxiliares), así que su saldo inicial no está y la respuesta lo avisa.
+  aquí con Decimal. `apertura` es bruta: lo que los asientos de apertura y sus reversos pusieron en la cuenta hasta
+  `hasta` (con una apertura sustituida, las dos y el reverso); el saldo inicial es su debe menos su haber. `en_rango`:
+  la línea de la apertura está entre los movimientos (el corte cae en el rango y no hay filtro de tercero). Con filtro de
+  tercero todo sale de las líneas de ese tercero: el asiento de apertura no lleva tercero (el detalle vive en los
+  auxiliares), así que su saldo inicial no está (`apertura` en cero, `en_rango` falso) y la respuesta lo avisa.
 - Balance (`balance`): una consulta de cuentas, una de SaldoCuentaMes agrupada por cuenta (meses anteriores → saldo
   anterior; meses enteros del rango → debe, haber y apertura) y, solo si el rango empieza o termina a mitad de mes, una de
   las líneas de esos meses de borde (por la fecha del asiento: índice `asiento_por_fecha`). `debe` y `haber` de cada fila
@@ -221,7 +224,7 @@ def mayor(cuenta, desde, hasta, *, tercero=None, pagina=1, por_pagina=paginacion
         'fecha_corte': _corte(inicio),
         'saldo_anterior': importe(anterior),
         'apertura': {'debe': importe(centavos(apertura['debe'])), 'haber': importe(centavos(apertura['haber'])),
-                     'en_rango': inicio is not None and desde <= inicio.fecha_corte <= hasta},
+                     'en_rango': tercero is None and inicio is not None and desde <= inicio.fecha_corte <= hasta},
         'movimientos': movimientos,
         'totales': {'debe': importe(debe), 'haber': importe(haber)},
         'saldo_final': importe(anterior + debe - haber),
