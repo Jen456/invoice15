@@ -83,6 +83,7 @@ def ventas(monkeypatch):
 
 
 def en(empresa, funcion, *args, **kwargs):
+    """Dentro de la empresa activa, como en una petición (en PostgreSQL la seguridad por filas no deja leer nada fuera)."""
     with company_context(empresa):
         return funcion(*args, **kwargs)
 
@@ -276,8 +277,8 @@ class TestFichaDeLaCompra:
         p = propuesta(empresa, posterior)
         assert (p['apertura'], p['confirmaciones'], p['bloqueos']) == (None, [], [])
         assert crear(empresa, posterior, dueno).pk
-        assert historico.guarda_incorporacion(empresa, del_corte) == 'anterior_al_corte'
-        assert historico.guarda_incorporacion(empresa, posterior) is None
+        assert en(empresa, historico.guarda_incorporacion, empresa, del_corte) == 'anterior_al_corte'
+        assert en(empresa, historico.guarda_incorporacion, empresa, posterior) is None
 
     def test_un_documento_que_respalda_la_apertura_queda_bloqueado(self, empresa, dueno, proveedor):
         ag.inicio(empresa)
@@ -291,7 +292,7 @@ class TestFichaDeLaCompra:
         assert p['confirmaciones'] == [] and (p['apertura']['codigo'], p['apertura']['marca']) == ('vinculado',
                                                                                                   'Respalda la apertura')
         assert p['apertura']['vinculo'] == {'id': vinculo.pk, 'destino': 'consulta'} and p['apertura']['confirmacion'] is None
-        assert historico.guarda_incorporacion(empresa, documento) == 'vinculado'
+        assert en(empresa, historico.guarda_incorporacion, empresa, documento) == 'vinculado'
         with pytest.raises(sv.ErrorImportacion) as e:
             crear(empresa, documento, dueno, confirmar_anterior_al_corte='si')
         assert (e.value.codigo, str(e.value)) == ('vinculado_a_la_apertura', texto)
@@ -544,7 +545,7 @@ class TestFallo:
             p = propuesta(empresa, documento)
             compra = crear(empresa, documento, dueno)
         assert p['apertura'] is None and p['confirmaciones'] == [] and compra.pk
-        assert historico.guarda_incorporacion(empresa, documento) is None
+        assert en(empresa, historico.guarda_incorporacion, empresa, documento) is None
         assert sum('Guarda de la importación' in m for m in caplog.messages) >= 2
 
 
