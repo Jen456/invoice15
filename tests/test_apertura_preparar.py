@@ -224,7 +224,8 @@ class TestConsulta:
                 return AuxiliarApertura.objects.create(
                     apertura_id=apertura['id'], linea_id=clientes['id'], cuenta=cuentas['clientes'], naturaleza='cliente',
                     saldo_inicial=Decimal(importe), tercero_identificacion=f'09{importe[:3]}', tercero_nombre='CLIENTE FICTICIO',
-                    documento_tipo='01', documento_numero=f'001-001-{importe[:3]}', creado_por_nombre=ayudas.AUTOR[1])
+                    documento_tipo='01', documento_numero=f'001-001-{importe[:3]}', creado_por_nombre=ayudas.AUTOR[1],
+                    vencimiento=date(2026, 1, 31))   # sin vencimiento la cartera queda parcial (Parte C, regla 8; P3)
         detallar('100.00')
         datos = leer(web, API, empresa)
         assert datos['cobertura']['cartera']['clientes'] == {'estado': 'parcial', 'cuenta': '300.00', 'detallado': '100.00',
