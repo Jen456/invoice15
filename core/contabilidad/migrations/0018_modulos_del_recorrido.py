@@ -14,8 +14,10 @@ empresas: solo filas del menú (`security_module`, sus permisos, `security_group
 (`auth_group_permissions`). Quien no tiene el Complemento Contable no ve los módulos nuevos (urls_ocultas), pero solo con
 el código de esta entrega: la versión publicada (f2f4e92, como antes e0f2902) no los oculta, así que con 0018 aplicada y
 ese código atendiendo (entre migrate y el reinicio, o tras una vuelta de solo código) todas las empresas los ven en el
-menú. Por eso una vuelta de solo código la deshace antes (abajo); deploy/scripts/desplegar.sh lo hace solo al volver
-por la salud fallida (si la aplicó ese despliegue) y con --revertir (si la versión de destino no la trae).
+menú. Por eso una vuelta de solo código la deshace antes (abajo); deploy/scripts/desplegar.sh lo hace por su cuenta siempre
+que queda atendiendo una versión que no la trae: al volver por la salud fallida y también cuando el despliegue sale sin
+activarse (un fallo después de migrate o una señal), la haya aplicado ese despliegue o no, y con --revertir; y --revertir
+a una versión que la trae desde una que no la vuelve a aplicar.
 
 La vuelta borra esos seis módulos por URL (sus filas de rol y de permisos caen en cascada) y quita de los roles los tres
 permisos que solo colgaban de ellos, por ids en la tabla intermedia (como 0006 y 0015); el módulo del kardex queda con los

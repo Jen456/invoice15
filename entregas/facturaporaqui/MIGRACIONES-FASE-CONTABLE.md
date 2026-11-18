@@ -1294,10 +1294,16 @@ La rama `fase/contable-3-recorrido` lo une con `git merge --no-ff f2f4e92`, con 
   recorrido. La vuelta del diseño (tenancy 0011) deshace también pos 0036–0037 y tenancy 0013–0016.
 - Vueltas a lo publicado (`f2f4e92`), siempre con el código nuevo:
   - solo el menú del recorrido, antes de una vuelta de solo código: `migrate contabilidad 0017_funciones_libro_search_path`
-    (deshace 0018). `deploy/scripts/desplegar.sh` lo hace solo cuando vuelve por la salud fallida (si 0018 la aplicó ese
-    despliegue) y con `--revertir` (si la versión de destino no trae 0018);
+    (deshace 0018). `deploy/scripts/desplegar.sh` lo hace por su cuenta siempre que queda atendiendo una versión que no
+    trae 0018, la haya aplicado ese despliegue o no: cuando vuelve por la salud fallida, cuando el despliegue sale sin
+    activarse (un fallo después de `migrate`, como `createcachetable`, los privilegios, `collectstatic`, `check --deploy`
+    o `claves_firma`, o una señal) y con `--revertir` a una versión que no la trae. Al revés, `--revertir` a una versión
+    que la trae desde una que no la vuelve a aplicar con el código de destino, ya atendiendo (solo si 0017 está aplicada:
+    si a la base le falta más, lo avisa y no migra);
   - los bloques enteros: `migrate contabilidad 0003_modulo_kardex` y `migrate tenancy 0013_acciones_borrador_factura`.
     Nunca `migrate tenancy 0012_accion_diseno_factura`: deshace la 0013 publicada (acciones del borrador de factura).
   Con datos registrados vale lo de siempre: la vuelta de solo código o restaurar.
 - Al volver (salud fallida o `--revertir`), la versión de destino vuelve a recoger los estáticos antes del reinicio
-  (`STATIC_ROOT` es una sola carpeta) y cada versión crea su entorno con `UV_LINK_MODE=copy`.
+  (`STATIC_ROOT` es una sola carpeta) y cada versión crea su entorno con `UV_LINK_MODE=copy`. Si el despliegue sale sin
+  activarse después de recoger los suyos (`collectstatic --clear` ya borró los de la versión que atiende), al salir la
+  versión que sigue atendiendo los recoge otra vez, sin reinicio (REV-INTEG-1, 18/11/2026).
