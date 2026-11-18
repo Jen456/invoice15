@@ -62,8 +62,7 @@ TEXTOS_LECTOR = {
 }
 TEXTOS = {
     'archivo': 'Elige el archivo de los saldos (CSV o XLSX).',
-    'tipo': 'Elige qué se importa: los saldos de la apertura.',
-    'tipo_auxiliares': 'La importación del detalle (auxiliares) todavía no está disponible: por ahora se importan los saldos.',
+    'tipo': 'Elige qué se importa: los saldos de la apertura o el detalle (auxiliares) de una de sus líneas.',
     'clave_usada': 'Esta clave ya se usó para subir otro archivo: vuelve a cargar la página e inténtalo de nuevo.',
     'lote': 'El lote no existe o es de otra apertura.',
     'columnas': 'Envía las columnas como un objeto {codigo, rubro, debe, haber, saldo}.',
@@ -310,7 +309,11 @@ def _mapeo_guardado(lote):
 
 
 def dict_lote(lote, cuentas=None):
-    """El lote como lo devuelve la API, con su vista previa de ahora (contra las cuentas de la empresa de este momento)."""
+    """El lote como lo devuelve la API, con su vista previa de ahora (contra las cuentas de la empresa de este momento). Un
+    lote de auxiliares tiene su propia forma (auxiliares_importar.dict_lote)."""
+    if lote.tipo == AUXILIARES:
+        from core.contabilidad import auxiliares_importar
+        return auxiliares_importar.dict_lote(lote)
     columnas, decisiones = _mapeo_guardado(lote)
     filas = evaluar(lote, columnas, decisiones, cuentas if cuentas is not None else servicio.cuentas_de_la_empresa())
     return {'id': lote.pk, 'apertura_id': lote.apertura_id, 'estado': lote.estado, 'tipo': lote.tipo, 'archivo': lote.nombre,
@@ -420,12 +423,12 @@ def subir(request, pk, archivo, datos):
     """POST /contabilidad/api/apertura/<id>/importar/ (multipart `archivo`, `clave`, `tipo`): lee el archivo y deja el lote
     en vista previa. Devuelve `(lote, repetido)`. No escribe ninguna línea."""
     api.exigir_permiso(request, servicio.PREPARAR)
+    if datos.get('tipo') == AUXILIARES:   # el detalle de una línea (Parte C): su lote, sus columnas y sus topes
+        from core.contabilidad import auxiliares_importar
+        return auxiliares_importar.subir(request, pk, archivo, datos)
     clave = api.clave_de(datos)
     errores = api.Errores()
-    tipo = datos.get('tipo')
-    if tipo == AUXILIARES:   # Parte C (corte 2)
-        errores.agregar('tipo', TEXTOS['tipo_auxiliares'])
-    elif tipo != SALDOS:
+    if datos.get('tipo') != SALDOS:
         errores.agregar('tipo', TEXTOS['tipo'])
     if archivo is None:
         errores.agregar('archivo', TEXTOS['archivo'])
