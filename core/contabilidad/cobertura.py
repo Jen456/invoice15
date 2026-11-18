@@ -26,7 +26,8 @@ GET /contabilidad/api/apertura/cobertura/):
   inicial del kardex anulado o reemplazado por otro posterior; `conciliada` cuando el detalle explica el saldo de cada
   línea y no le falta nada;
 - `tributario`: `saldos_anteriores` es la suma de los auxiliares tributarios vigentes o `null` si no hay ninguno (nunca
-  `"0.00"`); `conciliada` la decide el bloque 5;
+  `"0.00"`); `conciliada` la decide el bloque 5. Sus líneas son cuentas de control como las demás (`cuentas[]`, `falta`,
+  `sobra`) y lo que validar bloquea en ellas suma las causas `detalle_excede` y `detalle_otra_naturaleza`;
 - `periodos` (solo en GET apertura/): lo declarado en cada mes del año en curso desde `contabilidad_desde`
   (`sin_cobertura` si no hay fila), en su forma corta. La completa, con hechos y versión, es la de GET apertura/cobertura/.
 
@@ -289,7 +290,8 @@ def _vinculos_que_no_concilian(apertura):
 
 def _kardex_reemplazado(apertura):
     """`{linea_id: n}`: productos del inventario inicial cuyo saldo inicial del kardex (`movimiento_kardex`) está anulado o
-    tiene otro saldo inicial vigente posterior (el kardex usa el último: kardex.calcular). Una consulta."""
+    tiene otro saldo inicial vigente posterior (el kardex usa el último: kardex.calcular). Cuenta productos, no auxiliares:
+    un producto en dos almacenes comparte su único saldo inicial (inventario_inicial). Una consulta."""
     from core.contabilidad.models import MovimientoManual
     posterior = MovimientoManual.objects.filter(
         producto_id=OuterRef('movimiento_kardex__producto_id'), tipo='saldo_inicial', anulado_en__isnull=True).filter(
@@ -297,7 +299,8 @@ def _kardex_reemplazado(apertura):
         | Q(fecha=OuterRef('movimiento_kardex__fecha'), pk__gt=OuterRef('movimiento_kardex_id')))
     return dict(AuxiliarApertura.objects.filter(apertura=apertura, estado=VIGENTE, movimiento_kardex__isnull=False)
                 .filter(Q(movimiento_kardex__anulado_en__isnull=False) | Exists(posterior))
-                .values('linea').annotate(n=Count('id')).order_by().values_list('linea', 'n'))
+                .values('linea').annotate(n=Count('movimiento_kardex__producto_id', distinct=True)).order_by()
+                .values_list('linea', 'n'))
 
 
 def _lineas_con_detalle(apertura):
@@ -372,30 +375,41 @@ def _sin_lineas(estado, causas):
     return _ambito(estado, causas, cuenta=None, detallado=None, filas=0, ajustes=None, falta=None, sobra=None, cuentas=[])
 
 
+def _no_concilian(nombre, lineas):
+    """Las causas de las líneas que validar bloquea con `auxiliar_no_concilia`: el detalle que suma más que I + J y el de
+    otra naturaleza."""
+    causas = []
+    excede = sum(1 for linea in lineas if linea.excede)
+    otra = sum(1 for linea in lineas if linea.otra_naturaleza)
+    if excede:
+        causas.append(_causa('detalle_excede', excede, n=excede, nombre=nombre))
+    if otra:
+        causas.append(_causa('detalle_otra_naturaleza', otra, n=otra, nombre=nombre))
+    return causas
+
+
 def _de_detalle(ambito, lineas):
-    """Estado de un ámbito con detalle a partir de sus líneas (`Linea`)."""
+    """Estado de un ámbito con detalle a partir de sus líneas (`Linea`). `pendiente` (`sin_detalle`) si no tiene ningún
+    detalle y alguna línea lo espera (I + J > 0, o el importe desconocido): una línea con I + J = 0 concilia sin auxiliares,
+    como en apertura.evaluar."""
     nombre = NOMBRE[ambito]
     if not lineas:
         return _sin_lineas(PENDIENTE, [_causa('sin_cuenta_declarada', nombre=nombre)])
     conocidas = [linea for linea in lineas if linea.importe is not None]
     pendientes = len(lineas) - len(conocidas)
-    excede = sum(1 for linea in conocidas if linea.excede)
     incompletas = sum(1 for linea in conocidas if linea.detallado < linea.objetivo)
-    otra = sum(1 for linea in lineas if linea.otra_naturaleza)
     detallado = sum((linea.detallado for linea in lineas), CERO)
+    por_detallar = [linea for linea in lineas if linea.importe is None or linea.objetivo > 0]
     causas = []
     if pendientes:
         causas.append(_causa('importe_pendiente', pendientes, n=pendientes, nombre=nombre))
-    if not detallado:
-        causas.append(_causa('sin_detalle', len(lineas), nombre=nombre))
+    if not detallado and por_detallar:
+        causas.append(_causa('sin_detalle', len(por_detallar), nombre=nombre))
         estado = PENDIENTE
     else:
         if incompletas:
             causas.append(_causa('detalle_incompleto', incompletas, n=incompletas, nombre=nombre))
-        if excede:
-            causas.append(_causa('detalle_excede', excede, n=excede, nombre=nombre))
-        if otra:
-            causas.append(_causa('detalle_otra_naturaleza', otra, n=otra, nombre=nombre))
+        causas.extend(_no_concilian(nombre, lineas))
         for codigo in DATOS_DE[ambito]:
             n = sum(linea.datos.get(codigo, 0) for linea in lineas)
             if n:
@@ -451,14 +465,6 @@ def ambitos_de(inicio, vigente, en_preparacion, base=None):
 
     de_cartera = sorted(lineas_de('clientes') + lineas_de('proveedores'), key=lambda linea: linea.orden)
     falta, sobra = _faltas(de_cartera)
-    tributario = AuxiliarApertura.objects.filter(apertura=base, naturaleza='tributario', estado=VIGENTE).aggregate(
-        total=Sum('saldo_inicial'))['total'] if base is not None and 'tributario' not in no_aplican else None
-    if 'tributario' in no_aplican:
-        tributario_ambito = _ambito(NO_APLICA, [], saldos_anteriores=None)
-    elif tributario is None:
-        tributario_ambito = _ambito(PENDIENTE, [_causa('tributario_sin_saldos')], saldos_anteriores=None)
-    else:
-        tributario_ambito = _ambito(PARCIAL, [_causa('tributario_por_revisar')], saldos_anteriores=_importe(tributario))
     return {
         'contabilidad': _contabilidad(inicio, vigente, aceptadas),
         'cartera': {**_ambito(cartera_estado, cartera_causas), 'clientes': cartera_de(clientes),
@@ -467,8 +473,27 @@ def ambitos_de(inicio, vigente, en_preparacion, base=None):
         'inventario': ambito('inventario'),
         'bancos': ambito('bancos'),
         'activos': ambito('activos'),
-        'tributario': tributario_ambito,
+        'tributario': _tributario(base, no_aplican, lineas_de('tributario')),
     }
+
+
+def _tributario(base, no_aplican, lineas):
+    """El ámbito tributario: `saldos_anteriores` (Σ de los auxiliares tributarios vigentes, o null sin ninguno) con su
+    estado (`pendiente` sin saldos; `parcial` por revisar: `conciliada` la decide el bloque 5) y, como en los demás
+    ámbitos con detalle, sus líneas en `cuentas[]` con `falta` y `sobra` (apertura.evaluar les aplica la misma regla
+    A ≤ I + J). Lo que validar bloquea (`detalle_excede`, `detalle_otra_naturaleza`) se añade a las causas."""
+    if 'tributario' in no_aplican:
+        return _ambito(NO_APLICA, [], saldos_anteriores=None, falta=None, sobra=None, cuentas=[])
+    tributario = AuxiliarApertura.objects.filter(apertura=base, naturaleza='tributario', estado=VIGENTE).aggregate(
+        total=Sum('saldo_inicial'))['total'] if base is not None else None
+    if tributario is None:
+        estado, causas = PENDIENTE, [_causa('tributario_sin_saldos')]
+    else:
+        estado, causas = PARCIAL, [_causa('tributario_por_revisar')]
+    causas.extend(_no_concilian(NOMBRE['tributario'], lineas))
+    falta, sobra = _faltas(lineas)
+    return _ambito(estado, causas, saldos_anteriores=_importe(tributario), falta=falta, sobra=sobra,
+                   cuentas=[linea.salida('tributario') for linea in lineas])
 
 
 def de_la_empresa(inicio, vigente, en_preparacion, hoy, base=None):

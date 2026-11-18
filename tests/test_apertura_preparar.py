@@ -208,7 +208,8 @@ class TestConsulta:
         assert datos['tributario'] == {'estado': 'pendiente', 'causas': [cobertura.TEXTOS['tributario_sin_saldos']],
                                        'causas_detalle': [{'codigo': 'tributario_sin_saldos',
                                                            'texto': cobertura.TEXTOS['tributario_sin_saldos']}],
-                                       'saldos_anteriores': None}   # nunca "0.00"
+                                       'saldos_anteriores': None,   # nunca "0.00"
+                                       'falta': None, 'sobra': None, 'cuentas': []}   # sin líneas tributarias (P3)
         meses = [p['mes'] for p in datos['periodos']]   # del año en curso, desde contabilidad_desde (01/01/2026)
         assert meses == [f'{hoy().year}-{m:02d}' for m in range(1, hoy().month + 1)]
         assert datos['periodos'][0]['ambitos']['contabilidad'] == {'estado': 'sin_cobertura', 'fuente_tipo': None,

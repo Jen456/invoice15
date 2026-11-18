@@ -81,9 +81,12 @@ def ambitos(client, empresa):
     return leer(client, COBERTURA, empresa)['ambitos']
 
 
+CON_CUENTAS = ('cartera', 'inventario', 'bancos', 'activos', 'tributario')
+
+
 def de_la_cuenta(datos, linea_id):
     """La entrada de `cuentas[]` de esa línea en cualquier ámbito de una cobertura."""
-    for ambito in ('cartera', 'inventario', 'bancos', 'activos'):
+    for ambito in CON_CUENTAS:
         for entrada in datos[ambito]['cuentas']:
             if entrada['linea_id'] == linea_id:
                 return entrada
@@ -129,6 +132,12 @@ def cobro(empresa, cxc, valor, fecha):
                                                  medio_pago='efectivo')
 
 
+def saldo_inicial_del_kardex(empresa, producto, fecha, cantidad=10):
+    with company_context(empresa):
+        return MovimientoManual.objects.create(clave=ac.clave('kardex'), producto=producto, tipo='saldo_inicial', fecha=fecha,
+                                               cantidad=cantidad, costo_unitario=Decimal('200'),
+                                               documento='Apertura (ficticia)')
+
 
 DIDACTICA = [('bancos', '5000.00', None), ('clientes', '3000.00', None), ('inventario', '2000.00', None),
              ('proveedores', None, '2500.00'), ('capital', None, '7500.00')]
@@ -171,7 +180,7 @@ class TestCuentasDeControl:
         assert (stock['estado'], stock['falta'], stock['sobra']) == ('conciliada', '0.00', '0.00')
         assert (stock['cuentas'][0]['diferencia'], stock['cuentas'][0]['efecto']) == ('0.00', None)
         # lo que la cobertura dice que bloquea o advierte es lo que validar bloquea y advierte
-        todas = [e for ambito in ('cartera', 'inventario', 'bancos', 'activos') for e in datos['cobertura'][ambito]['cuentas']]
+        todas = [e for ambito in CON_CUENTAS for e in datos['cobertura'][ambito]['cuentas']]
         no_concilia = next(b for b in datos['bloqueos'] if b['codigo'] == 'auxiliar_no_concilia')
         assert codigos(datos['bloqueos']) == ['auxiliar_no_concilia'] and no_concilia['lineas'] == [bancos]
         assert {e['linea_id'] for e in todas if e['efecto'] == 'bloqueo'} == {bancos}
@@ -272,6 +281,69 @@ class TestCuentasDeControl:
             '500.00', '0.00', 'conciliada', None)
         assert datos['cobertura']['cartera']['clientes']['estado'] == 'conciliada' and datos['bloqueos'] == []
         assert datos['cobertura']['cartera']['falta'] == datos['cobertura']['cartera']['sobra'] == '0.00'
+
+    def test_un_ajuste_que_deja_la_cuenta_en_cero_no_pide_detalle(self, web, empresa, cuentas, monkeypatch):
+        """I + J = 0 sin detalle: la línea concilia y validar no advierte nada; el ámbito tampoco queda `pendiente` por un
+        detalle que no hace falta. `sin_detalle` cuenta solo las líneas que esperan detalle (I + J > 0)."""
+        from core.contabilidad import apertura_cambios
+        from core.contabilidad.models import Cuenta
+        with company_context(empresa):
+            relacionados = Cuenta.objects.create(codigo='1.1.06', nombre='Clientes relacionados', tipo='movimiento',
+                                                 clase='activo', auxiliar='cliente', padre=cuentas['activo'])
+        apertura = borrador(empresa, {**cuentas, 'relacionados': relacionados}, [
+            ('clientes', '3000.00', None), ('relacionados', '500.00', None), ('capital', None, '3500.00')])
+        clientes = linea(empresa, apertura, cuentas, 'clientes')
+        monkeypatch.setattr(apertura_cambios, 'ajustes_por_cuenta', lambda apertura: {
+            cuentas['clientes'].pk: Decimal('-3000.00'), relacionados.pk: Decimal('-500.00')})
+        datos = validar(web, empresa, apertura)
+        entrada = de_la_cuenta(datos['cobertura'], clientes.pk)
+        assert (entrada['ajustes'], entrada['diferencia'], entrada['estado'], entrada['efecto']) == (
+            '-3000.00', '0.00', 'conciliada', None)
+        assert 'auxiliar_incompleto' not in codigos(datos['advertencias'])
+        cartera = datos['cobertura']['cartera']
+        assert cartera['clientes'] == {'estado': 'conciliada', 'cuenta': '3500.00', 'detallado': '0.00', 'documentos': 0}
+        assert 'sin_detalle' not in codigos(cartera['causas_detalle'])
+        # sin el ajuste de la otra cuenta, solo ella espera su detalle
+        monkeypatch.setattr(apertura_cambios, 'ajustes_por_cuenta', lambda apertura: {
+            cuentas['clientes'].pk: Decimal('-3000.00')})
+        cartera = ambitos(web, empresa)['cartera']
+        assert cartera['clientes']['estado'] == 'pendiente'
+        assert cartera['causas_detalle'][0] == {'codigo': 'sin_detalle', 'cantidad': 1,
+                                                'texto': 'El saldo de clientes en la apertura todavía no tiene su detalle.'}
+
+    def test_las_lineas_tributarias_son_cuentas_de_control(self, web, empresa, cuentas):
+        """Crédito tributario 300 con 500 de detalle: validar bloquea `auxiliar_no_concilia` y la cobertura tributaria lo
+        dice (su `cuentas[]`, `falta`, `sobra` y la causa `detalle_excede`), sin perder `saldos_anteriores`; con 100, la
+        advertencia `auxiliar_incompleto` de validar es la de su `cuentas[]`."""
+        apertura = borrador(empresa, cuentas, [('credito_iva', '300.00', None), ('capital', None, '300.00')])
+        credito = linea(empresa, apertura, cuentas, 'credito_iva')
+        with company_context(empresa):
+            aux = AuxiliarApertura.objects.create(
+                apertura=apertura, linea=credito, cuenta=cuentas['credito_iva'], naturaleza='tributario',
+                saldo_inicial=Decimal('500.00'), concepto='credito_iva_adquisiciones', periodo=date(2025, 12, 1),
+                creado_por_nombre='x')
+        datos = validar(web, empresa, apertura)
+        assert codigos(datos['bloqueos']) == ['auxiliar_no_concilia'] and datos['bloqueos'][0]['lineas'] == [credito.pk]
+        tributario = datos['cobertura']['tributario']
+        assert tributario['cuentas'] == [de_la_entrada(
+            empresa, cuentas, linea_id=credito.pk, cuenta=cuenta_de(cuentas, 'credito_iva'), ambito='tributario',
+            naturaleza='tributario', importe='300.00', detallado='500.00', diferencia='-200.00', filas=1,
+            estado='no_concilia', efecto='bloqueo', codigo='auxiliar_no_concilia')]
+        assert (tributario['estado'], tributario['saldos_anteriores'], tributario['falta'], tributario['sobra']) == (
+            'parcial', '500.00', '0.00', '200.00')
+        assert codigos(tributario['causas_detalle']) == ['tributario_por_revisar', 'detalle_excede']
+        assert tributario['causas_detalle'][1]['texto'] == 'El detalle de saldos tributarios suma más que el saldo de 1 cuenta(s).'
+        todas = [e for ambito in CON_CUENTAS for e in datos['cobertura'][ambito]['cuentas']]
+        assert {e['linea_id'] for e in todas if e['efecto'] == 'bloqueo'} == {credito.pk}
+        en(empresa, lambda: AuxiliarApertura.objects.filter(pk=aux.pk).update(saldo_inicial=Decimal('100.00')))
+        datos = validar(web, empresa, apertura)
+        tributario = datos['cobertura']['tributario']
+        assert (tributario['cuentas'][0]['diferencia'], tributario['cuentas'][0]['efecto']) == ('200.00', 'advertencia')
+        assert (codigos(tributario['causas_detalle']), tributario['falta'], tributario['sobra']) == (
+            ['tributario_por_revisar'], '200.00', '0.00')
+        todas = [e for ambito in CON_CUENTAS for e in datos['cobertura'][ambito]['cuentas']]
+        assert {e['linea_id'] for e in todas if e['efecto'] == 'advertencia'} == {
+            a['linea_id'] for a in datos['advertencias'] if a['codigo'] == 'auxiliar_incompleto'} == {credito.pk}
 
     def test_despues_de_confirmar_sin_tocar_el_libro(self, web, empresa, cuentas):
         """La apertura didáctica confirmada aceptando bancos y proveedores incompletos: la diferencia se sigue viendo
@@ -437,6 +509,23 @@ class TestDatosQueFaltan:
         en(empresa, lambda: MovimientoManual.objects.filter(pk=del_kardex.pk).update(anulado_en=timezone.now(),
                                                                                     motivo_anulacion='Prueba'))
         assert codigos(inventario()[1]) == ['kardex_reemplazado']   # anulado
+
+    def test_kardex_reemplazado_cuenta_productos_y_no_almacenes(self, web, empresa, cuentas):
+        """Un producto en dos almacenes (6 + 4) comparte su único saldo inicial del kardex (así lo deja el inventario
+        inicial al confirmar): si otro posterior lo reemplaza, es un producto, no dos."""
+        producto = helpers.crear_producto(empresa, 'COB06')
+        apertura = borrador(empresa, cuentas, [('inventario', '2000.00', None), ('capital', None, '2000.00')])
+        inventario = linea(empresa, apertura, cuentas, 'inventario')
+        del_kardex = saldo_inicial_del_kardex(empresa, producto, date(2026, 1, 1))
+        for almacen, cantidad in (('principal', 6), ('bodega norte', 4)):
+            ac.auxiliar_de_inventario(empresa, inventario, producto, cantidad, '200', almacen=almacen,
+                                      movimiento_kardex=del_kardex)
+        assert ambitos(web, empresa)['inventario']['estado'] == 'conciliada'
+        saldo_inicial_del_kardex(empresa, producto, date(2026, 3, 1))
+        datos = ambitos(web, empresa)['inventario']
+        assert datos['causas_detalle'] == [{'codigo': 'kardex_reemplazado', 'cantidad': 1, 'texto': cobertura.TEXTOS[
+            'kardex_reemplazado'].format(n=1, nombre='inventario')}]
+        assert datos['cuentas'][0]['causas'] == [{'codigo': 'kardex_reemplazado', 'cantidad': 1}]
 
     def test_sin_consultas_por_auxiliar(self, web, empresa, cuentas):
         """La cobertura no crece con los auxiliares: las mismas consultas con 3 que con 150 (con vínculos, extractos y
