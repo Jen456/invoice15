@@ -375,9 +375,9 @@ class TestPrefijoDeLaApertura:
         assert otra.status_code == 201 and otra.json()['movimiento']['de_apertura'] is False
 
     def test_el_saldo_inicial_de_la_apertura_no_se_anula_desde_el_kardex(self, client, empresa, admin, producto):
-        with company_context(empresa):
+        with company_context(empresa):   # la clave que escribe la apertura: apertura-<apertura>-<producto>
             movimiento = MovimientoManual.objects.create(
-                clave='apertura-7-1', producto=producto, tipo='saldo_inicial', fecha=D1, cantidad=10,
+                clave=f'apertura-7-{producto.pk}', producto=producto, tipo='saldo_inicial', fecha=D1, cantidad=10,
                 costo_unitario=Decimal('2.000000'), documento='Apertura contable al 31/12/2025')
         helpers.iniciar_sesion(client, admin, empresa=empresa)
         respuesta = client.post(f'/contabilidad/api/kardex/movimientos/{movimiento.pk}/anular/', {'motivo': 'No va'})
@@ -390,3 +390,22 @@ class TestPrefijoDeLaApertura:
         assert ver(empresa, producto)['movimientos'][0]['tipo'] == 'saldo_inicial'   # el kardex lo sigue contando
         listado = client.get(f'/contabilidad/api/kardex/movimientos/?producto={producto.pk}').json()['movimientos']
         assert [m['de_apertura'] for m in listado] == [True]
+
+    def test_una_clave_antigua_con_el_prefijo_se_anula_desde_el_kardex(self, client, empresa, admin, producto):
+        """Antes de reservar el prefijo la API aceptaba claves como «apertura-conteo-marzo». De la apertura es solo la
+        forma exacta que escribe ella (`apertura-<apertura>-<producto>`, con el producto del movimiento): lo demás es un
+        movimiento manual más, que se anula desde el kardex (el bloqueo `saldo_inicial_posterior` dice «anúlalo en el
+        kardex»). Registrar sigue rechazando cualquier clave nueva con el prefijo."""
+        claves = ['apertura-conteo-marzo', 'APERTURA-7-1', f'apertura-7-{producto.pk + 1}', f'apertura-7-{producto.pk}-b']
+        with company_context(empresa):
+            antiguos = [MovimientoManual.objects.create(
+                clave=clave, producto=producto, tipo='saldo_inicial', fecha=D1 + timedelta(days=n), cantidad=7,
+                costo_unitario=Decimal('1.500000'), documento='Conteo de marzo') for n, clave in enumerate(claves)]
+        helpers.iniciar_sesion(client, admin, empresa=empresa)
+        listado = client.get(f'/contabilidad/api/kardex/movimientos/?producto={producto.pk}').json()['movimientos']
+        assert {m['clave']: m['de_apertura'] for m in listado} == dict.fromkeys(claves, False)
+        for antiguo in antiguos:
+            respuesta = client.post(f'/contabilidad/api/kardex/movimientos/{antiguo.pk}/anular/',
+                                    {'motivo': 'Era el conteo del inventario inicial'})
+            assert (respuesta.status_code, respuesta.json()['movimiento']['anulado']) == (200, True), respuesta.content
+        assert ver(empresa, producto)['movimientos'] == []

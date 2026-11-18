@@ -4,9 +4,12 @@ ajustes de stock. Los movimientos manuales no cambian el stock: completan la his
 - Sin duplicados: cada envío lleva su `clave`. Repetirlo con el mismo contenido devuelve el mismo movimiento; con otro
   contenido, 409 `clave_usada`. Anular bloquea la fila (`select_for_update`): dos anulaciones a la vez dejan una sola.
 - Nada se borra: anular conserva el movimiento con quién, cuándo y por qué, y el kardex deja de contarlo.
-- Las claves que empiezan por `apertura-` son de la apertura contable (core/contabilidad/inventario_inicial.py: el saldo
-  inicial del kardex de cada producto al confirmarla con «reiniciar el kardex»). Una clave de usuario así se rechaza (400
-  `clave`) y esos movimientos no se anulan desde aquí (409 `movimiento_de_apertura`): los anula el flujo de la apertura.
+- El prefijo de clave `apertura-` es de la apertura contable (core/contabilidad/inventario_inicial.py: el saldo inicial
+  del kardex de cada producto al confirmarla con «reiniciar el kardex»). Una clave nueva que empiece así se rechaza (400
+  `clave`, sin distinguir mayúsculas). De la apertura es solo la clave con la forma exacta que escribe ella,
+  `apertura-<apertura>-<producto>` con el producto del movimiento (`apertura_de`): esos no se anulan desde aquí (409
+  `movimiento_de_apertura`), los anula el flujo de la apertura. Una clave antigua que solo empieza por `apertura-` (la API
+  las aceptaba antes de reservar el prefijo: `apertura-conteo-marzo`) es un movimiento manual más.
 - Un saldo inicial manual se registra con el candado del libro de la empresa (si tiene inicio contable): confirmar una
   apertura que reinicia el kardex comprueba con ese candado que ningún producto tenga un saldo inicial posterior
   (`saldo_inicial_posterior`), y así ninguno entra entre esa comprobación y sus movimientos.
@@ -26,6 +29,7 @@ from core.tenancy.models import audit
 VER, REGISTRAR, ANULAR = 'view_kardex', 'add_movimientomanual', 'change_movimientomanual'
 CLAVE = re.compile(r'^[A-Za-z0-9_-]{8,40}$')
 PREFIJO_APERTURA = 'apertura-'   # reservado: inventario_inicial.PREFIJO
+CLAVE_DE_APERTURA = re.compile(r'^apertura-(\d+)-(\d+)$')   # inventario_inicial.clave_de: apertura-<apertura>-<producto>
 COSTO_MAX = Decimal('100000000')
 CANTIDAD_MAX = 1000000000
 MENSAJES = {
@@ -57,9 +61,23 @@ class ErrorKardex(Exception):
         self.codigo, self.estado, self.movimiento, self.errores = codigo, estado, movimiento, errores or {}
 
 
-def es_de_apertura(clave):
-    """La clave es de un movimiento de la apertura contable (prefijo reservado, sin distinguir mayúsculas)."""
+def es_reservada(clave):
+    """La clave empieza por el prefijo reservado de la apertura (sin distinguir mayúsculas): registrar no la acepta."""
     return str(clave or '').lower().startswith(PREFIJO_APERTURA)
+
+
+def apertura_de(clave, producto_id):
+    """El id de la apertura contable que registró el movimiento de esa clave y ese producto, o None: solo la forma exacta
+    que escribe la apertura (`apertura-<apertura>-<producto>`, con el producto del movimiento). Sin consultas."""
+    encontrada = CLAVE_DE_APERTURA.match(str(clave or ''))
+    if encontrada is None or int(encontrada.group(2)) != producto_id:
+        return None
+    return int(encontrada.group(1))
+
+
+def es_de_apertura(movimiento):
+    """El movimiento lo registró la apertura contable (`apertura_de`): no se anula desde el kardex."""
+    return apertura_de(movimiento.clave, movimiento.producto_id) is not None
 
 
 def codigos(request):
@@ -115,7 +133,7 @@ def dict_movimiento(m):
             'creado_en': timezone.localtime(m.creado_en).strftime('%Y-%m-%d %H:%M'), 'anulado': m.anulado_en is not None,
             'anulado_en': timezone.localtime(m.anulado_en).strftime('%Y-%m-%d %H:%M') if m.anulado_en else '',
             'anulado_por': m.anulado_por.username if m.anulado_por_id else '', 'motivo_anulacion': m.motivo_anulacion,
-            'de_apertura': es_de_apertura(m.clave)}
+            'de_apertura': es_de_apertura(m)}
 
 
 def _validar(datos):
@@ -178,7 +196,7 @@ def registrar(request, datos):
     clave = str(datos.get('clave') or '').strip()
     if not CLAVE.match(clave):
         raise ErrorKardex('clave')
-    if es_de_apertura(clave):
+    if es_reservada(clave):
         raise ErrorKardex('clave', MENSAJES['clave_reservada'])
     limpios = _validar(datos)
     existente = MovimientoManual.objects.filter(clave=clave).select_related('producto').first()
@@ -213,7 +231,7 @@ def anular(request, pk, motivo):
         movimiento = MovimientoManual.objects.select_for_update(of=('self',)).filter(pk=pk).first()
         if movimiento is None:
             raise ErrorKardex('movimiento', estado=404)
-        if es_de_apertura(movimiento.clave):
+        if es_de_apertura(movimiento):
             raise ErrorKardex('movimiento_de_apertura', estado=409, movimiento=movimiento)
         if movimiento.anulado_en is not None:
             raise ErrorKardex('ya_anulado', estado=409, movimiento=movimiento)

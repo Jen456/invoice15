@@ -4,7 +4,8 @@ cómo se cruza con el kardex y con el stock, y qué sale si no cuadran, sin regi
 - Validar (y enviar y confirmar, que revalidan): `kardex_difiere` (cantidad y valor iniciales frente al kardex al corte),
   `stock_no_concilia` (el stock de hoy frente a lo inicial más los movimientos desde el corte: una venta posterior no
   avisa; una compra anterior al corte registrada otra vez, sí, con sus tres cifras), `un_solo_almacen` y
-  `producto_no_inventariado`; con `reiniciar_kardex`, los bloqueos `saldo_inicial_posterior` y `producto_no_inventariado`.
+  `producto_no_inventariado`; con `reiniciar_kardex`, los bloqueos `saldo_inicial_posterior` (manual o de otra apertura,
+  cada uno con su texto; una clave antigua que solo empieza por «apertura-» es manual) y `producto_no_inventariado`.
 - Confirmar: con `solo_conciliar` nada en el kardex; con `reiniciar_kardex` un saldo inicial por producto (Σ almacenes) con
   fecha `contabilidad_desde` y clave reservada; repetir no añade; `Product.stock` no cambia en ningún modo.
 - Después: los saldos de la apertura se anulan solo por su camino (`anular_del_kardex`) y se sabe cuándo otro saldo
@@ -218,6 +219,7 @@ class TestSaldoInicialPosterior:
         bloqueos, _ = ai.evaluar(empresa, apertura)
         assert bloqueos['saldo_inicial_posterior'] == {
             'codigo': 'saldo_inicial_posterior', 'productos': [producto.pk], 'movimientos': [manual.pk],
+            'de_otra_apertura': [],
             'texto': '1 producto(s) del inventario inicial tienen en el kardex un saldo inicial registrado a mano desde el '
                      '01/01/2026: el kardex cuenta desde el último, así que el de la apertura no tendría efecto. Anúlalo en '
                      'el kardex o elige «solo conciliar».'}
@@ -270,6 +272,47 @@ class TestSaldoInicialPosterior:
         assert 'saldo_inicial_posterior' not in ai.evaluar(empresa, sustituta)[0]
         ai.saldo_manual(empresa, producto, 7, '150', date(2026, 3, 1))    # uno manual, sí
         assert ai.evaluar(empresa, sustituta)[0]['saldo_inicial_posterior']['productos'] == [producto.pk]
+
+    def test_una_clave_antigua_con_el_prefijo_es_un_saldo_manual(self, client, empresa, cuentas, producto):
+        """Antes de reservar el prefijo la API aceptaba claves como «apertura-conteo-marzo»: ese saldo es manual. El
+        bloqueo dice «anúlalo en el kardex», el kardex lo anula y entonces se confirma."""
+        manual = ai.saldo_manual(empresa, producto, 7, '150', date(2026, 3, 1), clave='apertura-conteo-marzo')
+        apertura, _ = ai.apertura_con_inventario(empresa, cuentas, [(producto, 10, '200')], modo='reiniciar_kardex')
+        bloqueo = ai.evaluar(empresa, apertura)[0]['saldo_inicial_posterior']
+        assert (bloqueo['movimientos'], bloqueo['de_otra_apertura']) == ([manual.pk], [])
+        assert bloqueo['texto'].endswith('Anúlalo en el kardex o elige «solo conciliar».')
+        helpers.iniciar_sesion(client, ac.confirmador(empresa), empresa=empresa)
+        respuesta = client.post(f'/contabilidad/api/kardex/movimientos/{manual.pk}/anular/',
+                                {'motivo': 'Era el conteo del inventario inicial'})
+        assert respuesta.status_code == 200, respuesta.content
+        assert 'saldo_inicial_posterior' not in ai.evaluar(empresa, apertura)[0]
+        apertura, _ = ac.confirmar(empresa, apertura)
+        assert apertura.estado == 'confirmada' and len(ai.movimientos(empresa, apertura)) == 1
+
+    def test_un_saldo_de_otra_apertura_tiene_su_propio_texto(self, empresa, cuentas, producto):
+        """Un saldo inicial vigente que registró otra apertura (ni esta ni la que sustituye) no se anula desde el kardex:
+        el bloqueo lo separa (`de_otra_apertura`) y no dice «anúlalo en el kardex»."""
+        otra, _ = ai.apertura_con_inventario(empresa, cuentas, [(producto, 10, '200')], modo='reiniciar_kardex')
+        otra, _ = ac.confirmar(empresa, otra)
+        suyo, = ai.movimientos(empresa, otra)
+        nueva = ac.apertura_directa(empresa, inventario_modo='reiniciar_kardex')
+        with company_context(empresa):
+            linea = LineaApertura.objects.create(apertura=nueva, orden=1, cuenta=cuentas['inventario'],
+                                                 debe=Decimal('1800.00'), haber=Decimal('0'), detalle='inventario')
+        ac.auxiliar_de_inventario(empresa, linea, producto, 9, '200')
+        bloqueo = ai.evaluar(empresa, nueva)[0]['saldo_inicial_posterior']
+        assert bloqueo == {
+            'codigo': 'saldo_inicial_posterior', 'productos': [producto.pk], 'movimientos': [suyo.pk],
+            'de_otra_apertura': [suyo.pk],
+            'texto': '1 producto(s) del inventario inicial tienen en el kardex un saldo inicial de otra apertura contable '
+                     'desde el 01/01/2026: el kardex cuenta desde el último, así que el de esta no tendría efecto. Ese '
+                     'saldo no se anula desde el kardex, sino reversando o sustituyendo la apertura que lo registró; o '
+                     'elige «solo conciliar».'}
+        manual = ai.saldo_manual(empresa, producto, 7, '150', date(2026, 3, 1))   # y uno manual: los dos textos
+        bloqueo = ai.evaluar(empresa, nueva)[0]['saldo_inicial_posterior']
+        assert (bloqueo['movimientos'], bloqueo['de_otra_apertura']) == (sorted([suyo.pk, manual.pk]), [suyo.pk])
+        assert bloqueo['texto'].startswith('1 producto(s) del inventario inicial tienen en el kardex un saldo inicial '
+                                           'registrado a mano') and 'de otra apertura contable' in bloqueo['texto']
 
 
 class TestConfirmar:
@@ -386,11 +429,15 @@ class TestDespuesDeConfirmar:
 
     def test_anular_del_kardex_es_el_unico_camino(self, empresa, cuentas, producto, otro):
         apertura = self.confirmada(empresa, cuentas, [(producto, 10, '200'), (otro, 5, '10')])
+        # un movimiento antiguo cuya clave solo empieza como las de esta apertura no es de ella: no se anula con ella
+        antiguo = ai.saldo_manual(empresa, producto, 1, '1', CORTE, tipo='entrada', clave=f'apertura-{apertura.pk}-conteo')
         with company_context(empresa):
             anulados = inventario_inicial.anular_del_kardex(ac.peticion(ac.confirmador(empresa), empresa), apertura,
                                                             'Apertura reversada (prueba)')
             otra_vez = inventario_inicial.anular_del_kardex(ac.peticion(ac.confirmador(empresa), empresa), apertura, 'Otra')
         assert sorted(anulados) == sorted(m.pk for m in ai.movimientos(empresa, apertura)) and otra_vez == []
+        assert len(anulados) == 2 and antiguo.pk not in anulados
+        assert en(empresa, lambda: MovimientoManual.objects.get(pk=antiguo.pk).anulado_en) is None
         assert all(m.anulado_en is not None and m.motivo_anulacion == 'Apertura reversada (prueba)'
                    for m in ai.movimientos(empresa, apertura))
         assert kardex_de(empresa, producto, desde=DESDE)['movimientos'] == []   # el kardex ya no los cuenta
@@ -405,6 +452,9 @@ class TestDespuesDeConfirmar:
         ai.saldo_manual(empresa, producto, 3, '100', DESDE)   # el mismo día, registrado después: el kardex usa este
         ai.saldo_manual(empresa, otro, 3, '100', CORTE)        # anterior: no lo reemplaza
         assert sin_efecto() == {'anulados': [], 'reemplazados': [producto.pk], 'desfasados': []}
+        # una clave antigua que solo empieza como las de esta apertura es un saldo manual más: también lo reemplaza
+        ai.saldo_manual(empresa, otro, 3, '100', date(2026, 1, 2), clave=f'apertura-{apertura.pk}-conteo')
+        assert sin_efecto() == {'anulados': [], 'reemplazados': sorted([producto.pk, otro.pk]), 'desfasados': []}
         with company_context(empresa):
             inventario_inicial.anular_del_kardex(ac.peticion(ac.confirmador(empresa), empresa), apertura, 'Prueba')
         assert sin_efecto() == {'anulados': sorted([producto.pk, otro.pk]), 'reemplazados': [], 'desfasados': []}

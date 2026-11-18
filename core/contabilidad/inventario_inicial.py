@@ -21,12 +21,15 @@ Cómo se carga y cómo se cruza («inventario sin duplicación»):
   Σ almacenes; costo = Σ saldo / cantidad, seis decimales) con fecha `contabilidad_desde` y la clave reservada
   `apertura-<apertura>-<producto>`. El kardex cuenta desde el último saldo inicial (kardex.calcular): por eso un saldo
   inicial manual vigente con fecha ≥ `contabilidad_desde` bloquea (`saldo_inicial_posterior`): el de la apertura no
-  tendría efecto. Repetir no añade: la clave es única por empresa y `AuxiliarApertura.movimiento_kardex` queda con el
-  movimiento creado. Un saldo inicial manual del kardex se registra con el candado del libro (servicios.registrar), así
-  que no entra entre la validación de confirmar y estos movimientos.
-- El prefijo `apertura-` es de este flujo: servicios.registrar rechaza una clave de usuario que empiece así (400 `clave`)
-  y servicios.anular responde 409 `movimiento_de_apertura`; los anula `anular_del_kardex` (reversar o sustituir la
-  apertura, Parte E).
+  tendría efecto (con su propio texto si ese saldo lo registró otra apertura, que no se anula desde el kardex). Repetir
+  no añade: la clave es única por empresa y `AuxiliarApertura.movimiento_kardex` queda con el movimiento creado. Un saldo
+  inicial manual del kardex se registra con el candado del libro (servicios.registrar), así que no entra entre la
+  validación de confirmar y estos movimientos.
+- El prefijo `apertura-` es de este flujo: servicios.registrar rechaza una clave nueva que empiece así (400 `clave`). De
+  una apertura es solo la forma exacta `apertura-<apertura>-<producto>` con el producto del movimiento
+  (servicios.apertura_de; `movimientos_de` con la misma regla): servicios.anular responde 409 `movimiento_de_apertura` y
+  los anula `anular_del_kardex` (reversar o sustituir la apertura, Parte E). Una clave antigua que solo empieza por
+  `apertura-` (la API las aceptaba antes: `apertura-conteo-marzo`) es un saldo manual, que se anula desde el kardex.
 
 Funciones para otros paquetes: `saldo_inicial` (P1, al crear un auxiliar de inventario), `conciliacion` (la misma
 comparación después de confirmar: cobertura y reconciliación), `movimientos_de`, `anular_del_kardex` (P12: reversar y
@@ -37,14 +40,14 @@ from datetime import timedelta
 from decimal import ROUND_HALF_UP, Decimal
 
 from django.db import transaction
-from django.db.models import CharField, OuterRef, Subquery, Value
+from django.db.models import CharField, F, OuterRef, Subquery, Value
 from django.db.models.functions import Cast, Concat
 from django.utils import timezone
 
 from core.contabilidad import api, kardex, lotes
 from core.contabilidad.modelos_apertura import VIGENTE
 from core.contabilidad.models import MOTIVO_MAX, NOTA_MAX, AuxiliarApertura, MovimientoManual
-from core.contabilidad.servicios import PREFIJO_APERTURA
+from core.contabilidad.servicios import PREFIJO_APERTURA, apertura_de
 from core.tenancy.models import audit
 
 INVENTARIO = 'inventario'
@@ -57,6 +60,11 @@ TEXTOS = {
     'saldo_inicial_posterior': '{n} producto(s) del inventario inicial tienen en el kardex un saldo inicial registrado a mano '
                                'desde el {desde:%d/%m/%Y}: el kardex cuenta desde el último, así que el de la apertura no '
                                'tendría efecto. Anúlalo en el kardex o elige «solo conciliar».',
+    'saldo_inicial_posterior_de_otra_apertura': '{n} producto(s) del inventario inicial tienen en el kardex un saldo inicial '
+                                                'de otra apertura contable desde el {desde:%d/%m/%Y}: el kardex cuenta '
+                                                'desde el último, así que el de esta no tendría efecto. Ese saldo no se '
+                                                'anula desde el kardex, sino reversando o sustituyendo la apertura que lo '
+                                                'registró; o elige «solo conciliar».',
     'producto_no_inventariado_bloqueo': '{n} producto(s) del inventario inicial ya no existen en la empresa o no son '
                                         'inventariados: con «reiniciar el kardex» no se puede registrar su saldo inicial. '
                                         'Corrige el detalle o elige «solo conciliar».',
@@ -111,9 +119,17 @@ def clave_de(apertura, producto_id):
     return f'{prefijo_de(apertura)}{producto_id}'
 
 
+def _clave_exacta(prefijo, producto):
+    """La clave `apertura-<apertura>-<producto>` como expresión: `producto` es la columna del producto (F u OuterRef)."""
+    return Concat(Value(prefijo), Cast(producto, output_field=CharField()))
+
+
 def movimientos_de(apertura):
-    """Los MovimientoManual que creó la apertura (vigentes y anulados), por su clave reservada, en la empresa activa."""
-    return MovimientoManual.objects.filter(clave__startswith=prefijo_de(apertura))
+    """Los MovimientoManual que creó la apertura (vigentes y anulados) en la empresa activa: los de su clave reservada
+    exacta, `apertura-<apertura>-<producto>` con el producto del movimiento (la regla de servicios.apertura_de). Una
+    clave antigua que solo empieza igual (`apertura-<id>-conteo`) no es de ella."""
+    prefijo = prefijo_de(apertura)
+    return MovimientoManual.objects.filter(clave__startswith=prefijo, clave=_clave_exacta(prefijo, F('producto_id')))
 
 
 def _desde(apertura):
@@ -210,22 +226,24 @@ def conciliacion(apertura, productos=None, hoy=None):
     return resultado
 
 
-def _saldos_manuales_posteriores(apertura):
-    """`{producto_id: [movimiento_id]}`: saldos iniciales vigentes del kardex con fecha ≥ `contabilidad_desde` de los
-    productos del detalle, sin contar los que creó esta apertura ni la que sustituye (esos los crea y los anula el flujo
-    de la apertura). Una consulta."""
-    excluir = [prefijo_de(apertura)]
-    if apertura.sustituye_id is not None:
-        excluir.append(f'{PREFIJO}{apertura.sustituye_id}-')
+def _saldos_iniciales_posteriores(apertura):
+    """`(manuales, de_otra_apertura)`, cada uno `{producto_id: [movimiento_id]}`: saldos iniciales vigentes del kardex con
+    fecha ≥ `contabilidad_desde` de los productos del detalle, sin contar los que creó esta apertura ni la que sustituye
+    (esos los crea y los anula el flujo de la apertura). Los de otra apertura (servicios.apertura_de: la clave exacta que
+    escribe una apertura) van aparte, porque no se anulan desde el kardex; una clave antigua que solo empieza por
+    «apertura-» es un saldo manual. Una consulta."""
+    propias = {apertura.pk, apertura.sustituye_id} - {None}
     consulta = MovimientoManual.objects.filter(
         tipo='saldo_inicial', anulado_en__isnull=True, fecha__gte=_desde(apertura),
         producto_id__in=Subquery(_vigentes(apertura).values('producto_id')))
-    for prefijo in excluir:
-        consulta = consulta.exclude(clave__startswith=prefijo)
-    posteriores = defaultdict(list)
-    for pk, producto_id in consulta.order_by('producto_id', 'id').values_list('pk', 'producto_id'):
-        posteriores[producto_id].append(pk)
-    return posteriores
+    manuales, de_otra = defaultdict(list), defaultdict(list)
+    for pk, producto_id, clave in consulta.order_by('producto_id', 'id').values_list('pk', 'producto_id', 'clave'):
+        origen = apertura_de(clave, producto_id)
+        if origen is None:
+            manuales[producto_id].append(pk)
+        elif origen not in propias:
+            de_otra[producto_id].append(pk)
+    return manuales, de_otra
 
 
 # ---------------------------------------------------------------- ganchos
@@ -234,8 +252,10 @@ def evaluar(ev):
     """Gancho de apertura.evaluar (ganchos.EVALUAR; `ev` es un ganchos.Evaluando). Solo lee; sin auxiliares de inventario
     no consulta nada.
 
-    - Bloqueos (con `reiniciar_kardex`): `saldo_inicial_posterior` `{productos, movimientos}` (ya tiene su lugar en
-      apertura.ORDEN_BLOQUEOS) y `producto_no_inventariado` `{productos}` (el saldo inicial no se podría registrar).
+    - Bloqueos (con `reiniciar_kardex`): `saldo_inicial_posterior` `{productos, movimientos, de_otra_apertura}` (ya
+      tiene su lugar en apertura.ORDEN_BLOQUEOS; `de_otra_apertura`: los movimientos de `movimientos` que registró otra
+      apertura, con su propio texto, porque no se anulan desde el kardex) y `producto_no_inventariado` `{productos}` (el
+      saldo inicial no se podría registrar).
     - Advertencias: `producto_no_inventariado` (en `solo_conciliar`), `kardex_difiere`, `stock_no_concilia` y
       `un_solo_almacen`, cada una con `productos: [{producto: {id, codigo, nombre}, …, texto}]` (sus cifras por producto,
       por código)."""
@@ -256,10 +276,13 @@ def evaluar(ev):
             ev.advertencia('producto_no_inventariado', TEXTOS['producto_no_inventariado'].format(n=len(ids)),
                            productos=[p.dict() for p in faltan])
     if reiniciar:
-        posteriores = _saldos_manuales_posteriores(apertura)
-        if posteriores:
-            ev.bloqueo('saldo_inicial_posterior', TEXTOS['saldo_inicial_posterior'].format(n=len(posteriores), desde=desde),
-                       productos=sorted(posteriores), movimientos=sorted(m for ms in posteriores.values() for m in ms))
+        manuales, de_otra = _saldos_iniciales_posteriores(apertura)
+        if manuales or de_otra:
+            textos = [TEXTOS[clave].format(n=len(grupo), desde=desde) for clave, grupo in (
+                ('saldo_inicial_posterior', manuales), ('saldo_inicial_posterior_de_otra_apertura', de_otra)) if grupo]
+            ev.bloqueo('saldo_inicial_posterior', ' '.join(textos), productos=sorted(set(manuales) | set(de_otra)),
+                       movimientos=sorted(m for grupo in (manuales, de_otra) for ms in grupo.values() for m in ms),
+                       de_otra_apertura=sorted(m for ms in de_otra.values() for m in ms))
 
     existentes = sorted((p for p in productos.values() if p.existe), key=_orden)
     cruce = conciliacion(apertura, productos, ev.hoy)
@@ -316,7 +339,9 @@ def al_confirmar(paso):
                            productos=faltan)
     desde = paso.inicio.contabilidad_desde
     prefijo = prefijo_de(apertura)
-    existentes = {m.clave: m for m in movimientos_de(apertura)}
+    # Las claves ya ocupadas con el prefijo de esta apertura, sean o no de ella (movimientos_de exige el producto): una
+    # ocupada por otro producto o por otro tipo de movimiento es kardex_clave_ocupada, no un 500 por la clave única.
+    existentes = {m.clave: m for m in MovimientoManual.objects.filter(clave__startswith=prefijo)}
     usuario = getattr(paso.request, 'user', None)
     usuario = usuario if getattr(usuario, 'is_authenticated', False) else None
     nuevos = []
@@ -335,7 +360,7 @@ def al_confirmar(paso):
     MovimientoManual.objects.bulk_create(nuevos, batch_size=lotes.TAMANO_LOTE)
     # Cada auxiliar con el movimiento de su producto, por su clave exacta: una sentencia (idempotente: el mismo valor).
     _vigentes(apertura).update(movimiento_kardex=Subquery(MovimientoManual.objects.filter(
-        clave=Concat(Value(prefijo), Cast(OuterRef('producto_id'), output_field=CharField()))).values('pk')[:1]))
+        clave=_clave_exacta(prefijo, OuterRef('producto_id'))).values('pk')[:1]))
     unidades = sum(p.cantidad for p in productos.values())
     valor = sum((p.valor for p in productos.values()), CERO)
     if nuevos:
@@ -389,7 +414,7 @@ def saldos_sin_efecto(apertura):
         for pk, producto_id, fecha in (MovimientoManual.objects.filter(
                 tipo='saldo_inicial', anulado_en__isnull=True,
                 producto_id__in=Subquery(movimientos_de(apertura).filter(anulado_en__isnull=True).values('producto_id')))
-                .exclude(clave__startswith=prefijo_de(apertura)).values_list('pk', 'producto_id', 'fecha')):
+                .exclude(pk__in=Subquery(movimientos_de(apertura).values('pk'))).values_list('pk', 'producto_id', 'fecha')):
             propio = vigentes[producto_id]
             if (fecha, pk) > (propio['fecha'], propio['pk']):
                 reemplazados.add(producto_id)
