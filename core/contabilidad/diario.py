@@ -237,7 +237,20 @@ def _documento(datos):
 
 def _lineas(lineas, admite_inactivas):
     """Las líneas limpias (`[{orden, cuenta_id, debe, haber, concepto, tercero_*, documento_*, componente,
-    concepto_tributario}]`) o el ErrorDiario con todos los errores por posición (`lineas.N.campo`, base 0)."""
+    concepto_tributario}]`) y su total, o el ErrorDiario con todos los errores por posición (`lineas.N.campo`, base 0) o
+    con el descuadre."""
+    limpias, debe, haber = limpiar_lineas(lineas, admite_inactivas=admite_inactivas)
+    if debe != haber:
+        raise ErrorDiario('asiento_descuadrado', TEXTOS['asiento_descuadrado'].format(debe=importe(debe), haber=importe(haber)),
+                          debe=importe(debe), haber=importe(haber), diferencia=importe(abs(debe - haber)))
+    return limpias, debe
+
+
+def limpiar_lineas(lineas, *, admite_inactivas=False):
+    """La validación de las líneas de `contabilizar` sin exigir el cuadre: `(limpias, debe, haber)` o el ErrorDiario con
+    todos los errores por posición (`lineas.N.campo`, base 0). La usa quien guarda un borrador que todavía puede no
+    cuadrar (core/contabilidad/asientos_manuales.py): así el borrador y el asiento validan sus líneas con las mismas
+    reglas y los mismos textos. No escribe nada."""
     if not isinstance(lineas, (list, tuple)) or len(lineas) < 2:
         raise ErrorDiario('lineas_insuficientes', errores={'lineas': [TEXTOS['lineas_insuficientes']]})
     errores, codigos, limpias, posiciones = api.Errores(), set(), [], []
@@ -299,10 +312,7 @@ def _lineas(lineas, admite_inactivas):
     debe, haber = sum(linea['debe'] for linea in limpias), sum(linea['haber'] for linea in limpias)
     if debe >= TOTAL_MAX or haber >= TOTAL_MAX:
         raise ErrorDiario('importe', errores={'lineas': [LINEA['total']]})
-    if debe != haber:
-        raise ErrorDiario('asiento_descuadrado', TEXTOS['asiento_descuadrado'].format(debe=importe(debe), haber=importe(haber)),
-                          debe=importe(debe), haber=importe(haber), diferencia=importe(abs(debe - haber)))
-    return limpias, debe
+    return limpias, debe, haber
 
 
 def _origen(origen):
