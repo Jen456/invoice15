@@ -1,5 +1,5 @@
 """Respaldo exigido (respuesta 3 de la propietaria, 17/11/2026: «trata de respaldar todo»; paquete P14 del recorrido):
-core/contabilidad/respaldo_exigido.py y su uso en apertura.confirmar (C6-A §6.6, confirmar).
+core/contabilidad/respaldo_exigido.py y su uso en apertura.confirmar (C6-A §6.6, confirmar, y §6.10).
 
 - confirmar una apertura con saldos sin respaldo vigente ni excepción: 400 `validacion` con `errores.excepcion_respaldo`,
   y nada cambia (ni la versión: el mismo envío, completado, confirma);
@@ -12,7 +12,9 @@ core/contabilidad/respaldo_exigido.py y su uso en apertura.confirmar (C6-A §6.6
   cuenta; la excepción que no hace falta (con respaldo vigente o sin saldos) también es 400; los bloqueos (409) van antes
   que el respaldo;
 - la reconstrucción histórica sigue la misma regla; una apertura sin saldos no tiene qué respaldar; validar lo avisa;
-- las ayudas compartidas confirman con un PDF ficticio que respaldos.validar acepta.
+- las ayudas compartidas confirman con un PDF ficticio que respaldos.validar acepta;
+- la marca «sin respaldo» del cobro de cartera inicial y del asiento manual: funciones, expresiones de lista (coinciden
+  con las funciones) y la lectura de la referencia.
 
 La carrera entre confirmar y anular el último respaldo va en tests/test_zz_respaldo_exigido_pg.py. Datos ficticios."""
 import json
@@ -22,7 +24,8 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 
 from core.contabilidad import api, respaldo_exigido
 from core.contabilidad import apertura as servicio
-from core.contabilidad.models import Apertura, Asiento, EventoApertura, ImportacionApertura, RespaldoApertura
+from core.contabilidad.models import (AplicacionAuxiliar, Apertura, Asiento, Contabilizacion, EventoApertura,
+                                      ImportacionApertura, RespaldoApertura)
 from core.tenancy.context import company_context
 from core.tenancy.models import AuditLog
 from tests import ayudas_contables as ayudas
@@ -285,3 +288,76 @@ class TestAyudas:
         apertura, _ = ayudas.confirmar(empresa, en_revision, excepcion=MOTIVO)
         assert en(empresa, RespaldoApertura.objects.count) == 0
         assert en(empresa, lambda: respaldo_exigido.excepcion_de(Apertura.objects.get(pk=apertura.pk)))['motivo'] == MOTIVO
+
+
+# ---------------------------------------------------------------- marca «sin respaldo» de cobros y asientos manuales
+
+@pytest.fixture
+def cartera(empresa, cuentas):
+    return ayudas.apertura_con_cartera(empresa, cuentas)
+
+
+class TestMarcaDeCobros:
+
+    def test_sin_archivo_ni_referencia(self, empresa, cartera):
+        factura = cartera['facturas'][0]
+        casos = {
+            'nada': ayudas.aplicacion(empresa, factura, '10.00'),
+            'nota': ayudas.aplicacion(empresa, factura, '10.00', nota='Lo cobró el vendedor en efectivo'),
+            'espacios': ayudas.aplicacion(empresa, factura, '10.00', referencia='   '),
+            'referencia': ayudas.aplicacion(empresa, factura, '10.00', referencia='TRF-0001'),
+            'archivo': ayudas.aplicacion(empresa, factura, '10.00', archivo='privado/empresas/prueba/apertura/cobro.pdf',
+                                         archivo_nombre='cobro.pdf', archivo_tipo='application/pdf', archivo_bytes=10,
+                                         archivo_sha256='4' * 64),
+        }
+        marcas = {caso: respaldo_exigido.aplicacion_sin_respaldo(a) for caso, a in casos.items()}
+        assert marcas == {'nada': True, 'nota': True, 'espacios': True, 'referencia': False, 'archivo': False}
+        # La expresión de lista dice lo mismo que la función para lo que se guarda con leer_referencia (que nunca deja una
+        # referencia de solo espacios: la deja vacía).
+        with company_context(empresa):
+            listadas = set(AplicacionAuxiliar.objects.filter(respaldo_exigido.SIN_RESPALDO_APLICACION)
+                           .values_list('pk', flat=True))
+        assert listadas == {casos['nada'].pk, casos['nota'].pk}
+
+
+class TestMarcaDeAsientosManuales:
+
+    def test_la_referencia_respalda_el_asiento_manual(self, empresa, cartera, cuentas):
+        filas = [(cuentas['caja'], '25.00', 0), (cuentas['capital'], 0, '25.00')]
+        sin, vacia, con = (ayudas.asiento_manual(empresa, filas) for _ in range(3))
+        confirmado = ayudas.asiento_manual(empresa, filas, confirmado=True)   # sin referencia, también confirmado
+        with company_context(empresa):   # la referencia del borrador (P6 la guarda en `hecho` al escribirlo)
+            Contabilizacion.objects.filter(pk=vacia.pk).update(hecho={'concepto': 'Asiento manual de prueba', 'referencia': ''})
+            Contabilizacion.objects.filter(pk=con.pk).update(hecho={'concepto': 'Asiento manual de prueba',
+                                                                    'referencia': 'Acta 12/2026'})
+            vacia.refresh_from_db()
+            con.refresh_from_db()
+        del_cobro = ayudas.expediente_de(empresa, ayudas.aplicacion(empresa, cartera['facturas'][0], '10.00'))
+        marcas = [respaldo_exigido.expediente_sin_respaldo(e) for e in (sin, vacia, con, confirmado, del_cobro)]
+        assert marcas == [True, True, False, True, None]
+        with company_context(empresa):
+            listadas = set(Contabilizacion.objects.filter(respaldo_exigido.SIN_RESPALDO_MANUAL).values_list('pk', flat=True))
+        assert listadas == {sin.pk, vacia.pk, confirmado.pk}
+
+
+class TestLeerReferencia:
+
+    @pytest.mark.parametrize('escrita, leida, error', [
+        (None, '', None),
+        ('', '', None),
+        ('  TRF   0001  ', 'TRF 0001', None),
+        ('R' * 100, 'R' * 100, None),
+        ('R' * 101, '', T['referencia']),
+        (123, '', T['referencia']),
+        ('TRF\x000001', '', servicio.TEXTOS['caracteres_de_control']),
+    ])
+    def test_la_referencia(self, escrita, leida, error):
+        errores_ = api.Errores()
+        datos = {} if escrita is None else {'referencia': escrita}
+        assert respaldo_exigido.leer_referencia(datos, errores_) == leida
+        assert dict(errores_) == ({} if error is None else {'referencia': [error]})
+
+    def test_en_otro_campo(self):
+        errores_ = api.Errores()
+        assert respaldo_exigido.leer_referencia({'numero': 'X' * 101}, errores_, campo='numero') == ''
+        assert dict(errores_) == {'numero': [T['referencia']]}
