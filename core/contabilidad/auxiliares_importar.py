@@ -8,7 +8,9 @@ hasta aplicarlo.
   `ImportacionApertura(tipo='auxiliares')` con su línea, su naturaleza, los encabezados, las filas leídas y las columnas
   elegidas por su encabezado. En borrador y en la apertura confirmada (donde se agrega detalle); no en revisión;
 - `dict_lote` (la respuesta de subir y de `GET apertura/importar/<lote>/`): la vista previa de cada fila contra la apertura y
-  el catálogo de ese momento: `valida`, `error` (con los textos de cada campo) u `omitida`;
+  el catálogo de ese momento: `valida`, `error` (con los textos de cada campo; si la línea ya no admite el detalle del
+  lote, ese texto en cada fila y en `errores_generales`) u `omitida`. Un lote aplicado no se recalcula: trae lo que se
+  aplicó;
 - aplicar es `POST apertura/<id>/auxiliares/` con `lote_id` (auxiliares.agregar): las filas pasan por las mismas reglas que
   una lista enviada, con sus errores en `filas.<n>.<campo>` (la fila de encabezados es la 1); con cualquier error no se
   escribe nada. `columnas` y `decisiones` (`[{fila, omitir: true, motivo}]`, para dejar fuera, por ejemplo, la fila del
@@ -220,8 +222,9 @@ def _tipo_documento(texto):
 
 def _items(lote, columnas, decisiones, errores):
     """`(items, omitidas, celdas)`: cada fila no omitida como un auxiliar con la forma de POST apertura/<id>/auxiliares/
-    (`[(fila, "filas.<fila>", dict)]`), los números de las omitidas y lo que dice cada fila en las columnas elegidas (para
-    mostrarlo). Los errores de forma de la fila van a `errores` con su fila. Una consulta: el catálogo por código."""
+    (`[(fila, "filas.<fila>", dict)]`, con la naturaleza del lote: si la línea declara ahora otro detalle, la fila no es
+    suya y auxiliares.preparar la aparta), los números de las omitidas y lo que dice cada fila en las columnas elegidas
+    (para mostrarlo). Los errores de forma de la fila van a `errores` con su fila. Una consulta: el catálogo por código."""
     from core.pos.models import Product
     grupo = grupo_de(lote.naturaleza)
     posicion = {campo: lote.encabezados.index(columnas[campo]) if columnas.get(campo) in lote.encabezados else None
@@ -249,7 +252,7 @@ def _items(lote, columnas, decisiones, errores):
             if posicion.get(campo) is not None and posicion[campo] in alteradas:
                 errores.agregar(f'{prefijo}.{campo}', TEXTOS['alterada'])
         if grupo == 'cartera':
-            item = {'linea_id': lote.linea_id,
+            item = {'linea_id': lote.linea_id, 'naturaleza': lote.naturaleza,
                     'tercero': {'identificacion': celda('identificacion'), 'nombre': celda('nombre'),
                                 'tipo_identificacion': _tipo_identificacion(celda('tipo_identificacion'))},
                     'documento': {'tipo': _tipo_documento(celda('documento_tipo')), 'numero': celda('numero'),
@@ -266,9 +269,9 @@ def _items(lote, columnas, decisiones, errores):
                 errores.agregar(f'{prefijo}.codigo', TEXTOS['codigo_repetido'].format(n=len(encontrados), codigo=codigo)
                                 if encontrados else TEXTOS['codigo_no_existe'].format(codigo=codigo))
                 continue
-            item = {'linea_id': lote.linea_id, 'inventario': {'producto_id': encontrados[0], 'almacen': celda('almacen'),
-                                                               'cantidad': celda('cantidad'),
-                                                               'costo_unitario': celda('costo')}}
+            item = {'linea_id': lote.linea_id, 'naturaleza': lote.naturaleza,
+                    'inventario': {'producto_id': encontrados[0], 'almacen': celda('almacen'), 'cantidad': celda('cantidad'),
+                                   'costo_unitario': celda('costo')}}
         items.append((n, prefijo, item))
     return items, omitidas, celdas_
 
@@ -292,20 +295,46 @@ def items_del_lote(lote, datos, errores):
     return items, {'columnas': columnas, 'decisiones': [decisiones[f] for f in sorted(decisiones)]}
 
 
-def aplicado(request, lote, mapeo, ahora):
-    """El lote, aplicado: con las columnas y las decisiones con que se aplicó, quién y cuándo."""
+def aplicado(request, lote, mapeo, ahora, *, creados, anulados, modo, linea):
+    """El lote, aplicado: con las columnas y las decisiones con que se aplicó, quién, cuándo y el resumen de lo que se
+    escribió (`creados`: los AuxiliarApertura; `anulados`: cuántos anuló el reemplazo; `linea`: la conciliación de la línea
+    después de aplicar). dict_lote devuelve ese resumen tal cual: las filas de un lote aplicado ya están en la apertura y
+    compararlas otra vez con ella las daría todas por repetidas."""
+    omitidas = [d['fila'] for d in mapeo.get('decisiones') or [] if d.get('omitir')]
     lote.estado, lote.mapeo = APLICADO, mapeo
+    lote.resumen = {'filas': len(lote.filas), 'validas': len(creados), 'con_error': 0, 'omitidas': len(omitidas),
+                    'saldo': auxiliares.texto_importe(sum((a.saldo_inicial for a in creados), auxiliares.CERO)),
+                    'faltan_columnas': [], 'linea': linea, 'errores_generales': [], 'creados': len(creados),
+                    'anulados': anulados, 'modo': modo}
     lote.aplicado_por_id, lote.aplicado_por_nombre = inicio_contable.autor(request)
     lote.aplicado_en = ahora
-    lote.save(update_fields=['estado', 'mapeo', 'aplicado_por_id', 'aplicado_por_nombre', 'aplicado_en'])
+    lote.save(update_fields=['estado', 'mapeo', 'resumen', 'aplicado_por_id', 'aplicado_por_nombre', 'aplicado_en'])
 
 
 # ---------------------------------------------------------------- vista previa
 
+def _problema_de_la_linea(apertura, linea, naturaleza):
+    """Por qué las filas del lote ya no valen para su línea, o None: la línea se retiró, o su cuenta dejó de declarar el
+    auxiliar del lote (en preparación la cuenta puede cambiarlo: Parte A). Es el texto de cada fila y de
+    `errores_generales`; al aplicar, auxiliares.agregar responde lo mismo como 400 en `linea_id` o 409
+    `auxiliar_no_concilia`."""
+    if linea is None:
+        return auxiliares.TEXTOS['linea_no_existe']
+    ahora = auxiliares.naturaleza_de(apertura, linea)
+    if not ahora:
+        return auxiliares.TEXTOS['sin_detalle'].format(codigo=linea.cuenta.codigo)
+    if ahora != naturaleza:
+        nombres = dict(auxiliares.NATURALEZAS)
+        return auxiliares.TEXTOS['naturaleza'].format(nombre=nombres[naturaleza].lower(), detalle=nombres[ahora].lower())
+    return None
+
+
 def vista_previa(lote, columnas, decisiones):
     """`(filas, resumen)`: cada fila del lote contra la apertura y el catálogo de ahora, con las reglas de un alta (las de
     auxiliares.preparar), sin escribir nada. Mientras la apertura está en borrador, el detalle vigente de la misma línea no
-    cuenta como repetido (`reemplazar` lo anularía); al aplicar con `agregar` sí cuenta."""
+    cuenta como repetido (`reemplazar` lo anularía); al aplicar con `agregar` sí cuenta. Si la línea ya no admite el
+    detalle del lote (retirada, o su cuenta declara ahora otro auxiliar o ninguno), cada fila lleva ese texto y también
+    `errores_generales`."""
     from core.contabilidad.models import AuxiliarApertura
     grupo = grupo_de(lote.naturaleza)
     apertura = servicio.obtener(lote.apertura_id)
@@ -316,9 +345,16 @@ def vista_previa(lote, columnas, decisiones):
                     'faltan_columnas': faltan, 'linea': None}
     errores = api.Errores()
     items, omitidas, celdas = _items(lote, columnas, decisiones, errores)
+    problema = _problema_de_la_linea(apertura, auxiliares._lineas_de(apertura, [lote.linea_id]).get(lote.linea_id),
+                                     lote.naturaleza)
     anulables = (list(AuxiliarApertura.objects.filter(linea_id=lote.linea_id, estado='vigente').values_list('id', flat=True))
-                 if apertura.estado != CONFIRMADA else [])
-    pedidos, distintas = auxiliares.preparar(apertura, items, errores, anulables=anulables, importado=True)
+                 if apertura.estado != CONFIRMADA and problema is None else [])
+    if problema is None:
+        pedidos, distintas = auxiliares.preparar(apertura, items, errores, anulables=anulables, importado=True)
+    else:
+        pedidos, distintas = [], []
+        for _, prefijo, _item in items:
+            errores.agregar(prefijo, problema)
     por_fila = {}
     for clave, textos in errores.items():
         partes = clave.split('.')
@@ -342,15 +378,30 @@ def vista_previa(lote, columnas, decisiones):
     return filas, {'filas': total_filas, 'validas': len(validas), 'con_error': sum(1 for f in filas if f['estado'] == 'error'),
                    'omitidas': len(omitidas), 'saldo': auxiliares.texto_importe(saldo), 'faltan_columnas': [],
                    'en_la_linea': len(anulables), 'linea': linea,
-                   'errores_generales': por_fila.get(None, [])}
+                   'errores_generales': por_fila.get(None, []) + ([problema] if problema else [])}
+
+
+def _filas_omitidas(lote, columnas, decisiones):
+    """Las filas que la decisión dejó fuera, con lo que decían en las columnas elegidas (la forma de las de vista_previa)."""
+    grupo = grupo_de(lote.naturaleza)
+    posicion = {campo: lote.encabezados.index(columnas[campo]) for campo in COLUMNAS[grupo]
+                if columnas.get(campo) in lote.encabezados}
+    return [{'fila': cruda['n'], 'estado': 'omitida', 'errores': [],
+             'datos': {campo: cruda['c'][i].strip() for campo, i in posicion.items()}, 'saldo_inicial': None}
+            for cruda in lote.filas if (decisiones.get(cruda['n']) or {}).get('omitir')]
 
 
 def dict_lote(lote):
     """El lote de auxiliares como lo devuelven la subida y `GET apertura/importar/<lote>/`, con su vista previa de ahora.
-    `filas` trae las filas con error y las omitidas (para corregirlas), `validas_muestra` las primeras válidas."""
+    `filas` trae las filas con error y las omitidas (para corregirlas), `validas_muestra` las primeras válidas. Un lote
+    `aplicado` no se compara otra vez con la apertura (sus filas ya son suyas y saldrían todas repetidas): trae el resumen
+    que guardó `aplicado()`, en `filas` solo las omitidas y `validas_muestra` vacía."""
     columnas, decisiones = _guardadas(lote)
     calculada = getattr(lote, 'vista_previa_calculada', None)
-    filas, resumen = calculada if calculada is not None else vista_previa(lote, columnas, decisiones)
+    if lote.estado == APLICADO:
+        filas, resumen = _filas_omitidas(lote, columnas, decisiones), lote.resumen
+    else:
+        filas, resumen = calculada if calculada is not None else vista_previa(lote, columnas, decisiones)
     grupo = grupo_de(lote.naturaleza)
     return {'id': lote.pk, 'apertura_id': lote.apertura_id, 'estado': lote.estado, 'tipo': lote.tipo,
             'linea_id': lote.linea_id, 'naturaleza': lote.naturaleza, 'archivo': lote.nombre, 'tamano': lote.tamano,

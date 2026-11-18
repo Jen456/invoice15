@@ -30,10 +30,10 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext
 
 from core.contabilidad import auxiliares, saldos_operativos
-from core.contabilidad.models import (AjusteApertura, Apertura, Asiento, AuxiliarApertura,
+from core.contabilidad.models import (AjusteApertura, Apertura, Asiento, AuxiliarApertura, Cuenta,
                                       EventoApertura, ImportacionApertura, LineaApertura, LineaAsiento, MovimientoManual,
                                       PartidaBancoApertura)
-from core.pos.models import CtasCollect, Product, Sale
+from core.pos.models import CtasCollect, DebtsPay, Product, Purchase, Sale
 from core.tenancy.context import company_context
 from core.tenancy.models import ROLE_ACCOUNTANT, ROLE_OWNER, ROLE_READONLY, ROLE_SELLER, AuditLog
 from tests import ayudas_auxiliares as aa
@@ -737,6 +737,41 @@ class TestImportacion:
         assert (lote['resumen']['validas'], lote['resumen']['en_la_linea']) == (2, 0)
         datos = aa.agregados(web, demo, apertura, lineas['clientes'], None, lote_id=lote['id'])
         assert (datos['creados'], datos['apertura']['estado']) == (2, 'confirmada')
+        # aplicado, el lote no se compara otra vez con la apertura (sus filas ya son suyas: saldrían «ya está en la
+        # apertura»): trae lo que se aplicó
+        vista = aa.leer(web, f'{aa.API}importar/{lote["id"]}/', demo)['lote']
+        assert vista['estado'] == 'aplicado'
+        assert {k: vista['resumen'][k] for k in ('filas', 'validas', 'con_error', 'omitidas', 'saldo', 'creados', 'anulados',
+                                                 'modo', 'errores_generales')} == {
+            'filas': 2, 'validas': 2, 'con_error': 0, 'omitidas': 0, 'saldo': '3000.00', 'creados': 2, 'anulados': 0,
+            'modo': 'agregar', 'errores_generales': []}
+        assert (vista['filas'], vista['validas_muestra']) == ([], [])
+        assert vista['resumen']['linea'] == datos['conciliacion']
+
+    def test_la_linea_deja_de_admitir_el_lote(self, web, demo, cuentas):
+        """En preparación la cuenta puede cambiar su auxiliar después de subir el lote (Parte A): cada fila dice por qué
+        ya no vale, y aplicar lo rechaza igual."""
+        apertura, lineas = aa.borrador(demo, cuentas)
+        lote = aa.subido(web, demo, apertura, lineas['clientes'], aa.csv_de(*aa.CARTERA))
+        ruta = f'{aa.API}importar/{lote["id"]}/'
+        en(demo, lambda: Cuenta.objects.filter(pk=cuentas['clientes'].pk).update(auxiliar=''))
+        texto = T['sin_detalle'].format(codigo='1.1.03')
+        vista = aa.leer(web, ruta, demo)['lote']
+        assert (vista['resumen']['validas'], vista['resumen']['con_error'], vista['resumen']['errores_generales']) == (
+            0, 2, [texto])
+        assert [(f['fila'], f['estado'], f['errores']) for f in vista['filas']] == [(2, 'error', [texto]),
+                                                                                  (3, 'error', [texto])]
+        assert rechazo(aa.agregar(web, demo, apertura, lineas['clientes'], None, lote_id=lote['id']), 409,
+                       'auxiliar_no_concilia')['error'] == texto
+        # declara ahora otro auxiliar: un archivo de clientes no explica una cuenta de proveedores
+        en(demo, lambda: Cuenta.objects.filter(pk=cuentas['clientes'].pk).update(auxiliar='proveedor'))
+        texto = T['naturaleza'].format(nombre='clientes', detalle='proveedores')
+        vista = aa.leer(web, ruta, demo)['lote']
+        assert (vista['resumen']['errores_generales'], [f['errores'] for f in vista['filas']]) == ([texto], [[texto], [texto]])
+        cuerpo = rechazo(aa.agregar(web, demo, apertura, lineas['clientes'], None, lote_id=lote['id']), 409,
+                         'auxiliar_no_concilia')
+        assert (cuerpo['naturaleza'], cuerpo['posiciones']) == ('proveedor', [2, 3])
+        assert aa.vigentes(demo, apertura) == []
 
 
 # ---------------------------------------------------------------- permisos y empresas

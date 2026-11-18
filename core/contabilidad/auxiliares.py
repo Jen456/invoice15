@@ -1529,7 +1529,8 @@ def agregar(request, pk, datos):
               version=apertura.version, modo=modo, creados=len(ids), anulados=len(anulables),
               lote=lote.pk if lote is not None else None)
         if lote is not None:
-            auxiliares_importar.aplicado(request, lote, decisiones, ahora)
+            auxiliares_importar.aplicado(request, lote, decisiones, ahora, creados=creados, anulados=len(anulables), modo=modo,
+                                         linea=datos_linea)
         resultado = {'apertura': apertura_corta(apertura), 'linea_id': linea.pk, 'modo': modo, 'creados': len(ids),
                      'anulados': len(anulables), 'ids': ids, 'conciliacion': datos_linea,
                      'avisos': _avisos_de_vinculo(creados, apertura.fecha_corte),
