@@ -1,0 +1,47 @@
+/* Inicio contable, libro diario y ficha del asiento (recorrido contable, paquete U3). Pantallas funcionales: el diseño lo
+   hace Codex después. Solo lo que las clases compartidas (fp-work-*, static/css/facturaporaqui.css) no traen: la cabecera
+   de cada asiento del diario, los datos de la ficha, el estado de cada paso del inicio y los totales. Todo bajo .fp-inicio,
+   .fp-diario o .fp-asiento (la raíz de cada página): nada global. */
+.fp-inicio .fp-inicio-pasos > li { padding: 1rem; margin-bottom: .6rem; border: 1px solid #dbe7ed; border-left: 4px solid #cadde5; border-radius: 10px; }
+.fp-inicio .fp-inicio-pasos > li:last-child { margin-bottom: 0; border-bottom: 1px solid #dbe7ed; }
+.fp-inicio .fp-inicio-pasos > li[data-estado=hecho] { border-left-color: #2f7d55; }
+.fp-inicio .fp-inicio-pasos > li[data-estado=siguiente] { border-left-color: #b93e26; background: #fffaf7; }
+.fp-inicio .fp-inicio-pasos > li[data-estado=no_disponible] { color: #5f6f78; }
+.fp-inicio .fp-inicio-paso-cabecera { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; }
+.fp-inicio .fp-inicio-pasos .fp-work-actions { margin-top: .75rem; }
+.fp-inicio .fp-work-tag { white-space: nowrap; }
+.fp-inicio .fp-work-stats small { margin-top: .3rem; }
+
+.fp-diario .fp-libro-asiento { padding: 1rem 0 1.2rem; border-top: 1px solid #dbe7ed; }
+.fp-diario .fp-libro-asiento:first-child { border-top: 0; padding-top: 0; }
+.fp-diario .fp-libro-asiento-cabecera { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .75rem; margin-bottom: .4rem; }
+.fp-diario .fp-libro-asiento-cabecera h3 { font-size: 1rem; }
+.fp-diario .fp-libro-fecha { font-variant-numeric: tabular-nums; color: #365563; }
+.fp-diario .fp-libro-asiento[data-estado=reversado] .fp-libro-lineas td { color: #5f6f78; }
+.fp-diario .fp-libro-asiento-total { margin: .5rem 0 0; text-align: right; }
+.fp-diario .fp-work-tag { white-space: nowrap; }
+.fp-diario .fp-libro-paginas { justify-content: center; }
+.fp-diario .fp-libro-totales, .fp-asiento .fp-libro-totales { max-width: 28rem; margin: 0 0 1rem auto; }
+.fp-diario [data-fp-comprobaciones] > li ul { padding-left: 1.2rem; font-size: .9rem; }
+.fp-diario .fp-diario-filtros .fp-work-actions { margin: 0; }
+
+.fp-asiento .fp-asiento-etiquetas { display: flex; flex-wrap: wrap; gap: .4rem; }
+.fp-asiento .fp-asiento-datos { display: grid; grid-template-columns: minmax(8rem, max-content) minmax(0, 1fr); gap: .35rem 1.2rem; margin: 0 0 1rem; }
+.fp-asiento .fp-asiento-datos dt { font-weight: 650; color: #365563; }
+.fp-asiento .fp-asiento-datos dd { margin: 0; min-width: 0; }
+.fp-asiento .fp-asiento-huella { font-size: .8rem; color: #365563; overflow-wrap: anywhere; word-break: break-all; }
+.fp-asiento [data-cuadra=false] { color: #8a1f12; font-weight: 700; }
+.fp-asiento .fp-asiento-reverso { margin-top: 1rem; padding-top: 1rem; border-top: 4px solid #b93e26; }
+.fp-asiento .fp-asiento-reverso h3 { margin: 0; }
+.fp-asiento .fp-work-tag { white-space: nowrap; }
+
+.fp-diario .fp-libro-lineas td, .fp-asiento .fp-libro-lineas td { overflow-wrap: break-word; }
+.fp-diario .fp-libro-lineas td small, .fp-asiento .fp-libro-lineas td small { color: #486574; }
+
+@media (max-width: 767.98px) {
+  .fp-asiento .fp-asiento-datos { grid-template-columns: minmax(0, 1fr); gap: .1rem; }
+  .fp-asiento .fp-asiento-datos dd { margin-bottom: .5rem; }
+  .fp-diario .fp-libro-totales, .fp-asiento .fp-libro-totales { max-width: none; }
+  .fp-diario .fp-libro-lineas td.text-right, .fp-asiento .fp-libro-lineas td.text-right { text-align: left !important; }
+  .fp-diario .fp-libro-asiento-total { text-align: left; }
+}
