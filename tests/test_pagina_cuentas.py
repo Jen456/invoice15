@@ -188,6 +188,21 @@ class TestPlanDeCuentas:
         assert opciones(campos['clase']) == [c for c in CLASES_CUENTA if c[0]]   # clasificar es declarar: vacía no vale
         assert campos['incluir_descendientes']['atributos']['type'] == 'checkbox'
 
+    def test_sin_clase_frena_la_apertura_solo_si_una_linea_va_a_esa_cuenta(self, client, empresa):
+        """Lo que dicen la ayuda de la clase y la cifra «De movimiento sin clase» es lo que hace el servidor: el bloqueo
+        `cuenta_sin_clase` de la apertura mira las cuentas de sus líneas, no todo el plan. Una cuenta de movimiento sin
+        clase que no está en la apertura no impide enviarla a revisión."""
+        plan = ac.plan_minimo(empresa)
+        with company_context(empresa):
+            Cuenta.objects.create(codigo='7.1', nombre='Otra cuenta', tipo='movimiento', clase='')
+        apertura = ac.apertura_en_revision(empresa, [(plan['bancos'], '100.00', None), (plan['capital'], None, '100.00')])
+        assert apertura.estado == 'en_revision'
+        entrar(client, empresa)
+        ayuda = re.search(r'id="fpCuentaClaseAyuda"[^>]*>([^<]*)<', pagina(client, CUENTAS)).group(1)
+        assert ayuda.endswith('Si esta cuenta lleva saldo en la apertura, sin clase la apertura no se puede enviar a revisión.')
+        assert "'Si una línea de la apertura va a una cuenta sin clase, la apertura no se envía a revisión.'" in \
+            (JS / 'cuentas.js').read_text(encoding='utf-8')   # la nota de la cifra
+
     def test_la_busqueda_va_por_la_api(self, client, empresa):
         entrar(client, empresa)
         campos = por_nombre(formularios_de(pagina(client, CUENTAS))['data-fp-buscar'])

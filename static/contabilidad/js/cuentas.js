@@ -7,7 +7,7 @@
 
    - La lista completa se lee una vez (GET cuentas/, sin paginar: el árbol y el formulario la necesitan entera) y otra
      después de cada cambio guardado. La búsqueda la hace el servidor (GET cuentas/?q=): de su respuesta se toman los ids
-     que coinciden y se pintan con sus antepasados.
+     que coinciden (sin los grupos que añade, FpCuentas.coincidencias) y se pintan con sus antepasados.
    - Alta: POST cuentas/ con su clave (la misma en cada reintento). La API no recibe la clase ni el auxiliar en el alta:
      si se eligieron, van en un PATCH con la versión de la cuenta recién creada. Si ese PATCH no se acepta, la cuenta ya
      existe y el formulario pasa a editarla, con lo elegido todavía puesto.
@@ -72,7 +72,9 @@
             return {ok: true};
         }
         const r = await fp.leer(C.ruta('cuentas'), {q: q});
-        if (r.ok) estado.coincidencias = new Set((r.datos.cuentas || []).map(function (c) { return c.id; }));
+        // Lo que coincide, sin los grupos que el servidor añade para el árbol (los vuelve a poner `seleccion` si lo que
+        // cuelga de ellos pasa el filtro).
+        if (r.ok) estado.coincidencias = C.coincidencias(r.datos.cuentas, q);
         return r;
     }
 
@@ -153,7 +155,8 @@
         const r = C.resumen(estado.cuentas);
         while (cifras.firstChild) cifras.removeChild(cifras.firstChild);
         [['Cuentas', r.total, null], ['Grupos', r.grupos, null], ['De movimiento', r.movimiento, null],
-            ['De movimiento sin clase', r.sin_clase, r.sin_clase ? 'La apertura no se envía a revisión mientras falten.' : null],
+            ['De movimiento sin clase', r.sin_clase, r.sin_clase
+                ? 'Si una línea de la apertura va a una cuenta sin clase, la apertura no se envía a revisión.' : null],
             ['Inactivas', r.inactivas, null]].forEach(function (cifra) {
             cifras.appendChild(fp.nodo('div', {'data-cifra': cifra[0]}, [
                 fp.nodo('span', {text: cifra[0]}), fp.nodo('strong', {text: String(cifra[1])}),
@@ -192,7 +195,7 @@
         vacio.hidden = hay;
         tabla.hidden = !hay || ver.size === 0;
         sinResultados.hidden = !hay || ver.size > 0;
-        // La búsqueda del servidor devuelve lo que coincide y sus antepasadas, sin distinguirlas: se dice así.
+        // Con una búsqueda se ven las que coinciden y pasan el filtro, y los grupos de los que cuelgan: se dice así.
         conteo.textContent = !hay || !ver.size ? '' : estado.coincidencias
             ? '«' + estado.q + '»: se ven ' + C.plural(ver.size, 'cuenta', 'cuentas')
                 + ', las que coinciden y los grupos de los que cuelgan.'
@@ -421,7 +424,15 @@
             return cuenta.id ? guardar(cuenta, valores) : crear(valores);
         });
     });
-    campos.tipo.addEventListener('change', alCambiarElTipo);
+    campos.tipo.addEventListener('change', function () {
+        // De grupo otra vez a movimiento: el auxiliar vuelve al que se leyó (al pasar a grupo se vació). Sin esto, guardar
+        // después otro cambio mandaría `auxiliar: ''` y el servidor se lo quitaría (o respondería cuenta_con_detalle).
+        // abrirEditor llama a alCambiarElTipo directamente: allí no hay nada que devolver.
+        if (campos.tipo.value === 'movimiento' && campos.auxiliar.disabled && estado.editando && estado.editando.id) {
+            campos.auxiliar.value = estado.editando.auxiliar || '';
+        }
+        alCambiarElTipo();
+    });
     campos.auxiliar.addEventListener('change', alCambiarElAuxiliar);
     $('[data-accion="cancelar"]').addEventListener('click', cerrarEditor);
 

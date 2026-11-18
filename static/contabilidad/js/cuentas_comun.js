@@ -99,8 +99,9 @@
 
     /* Los ids de `filas` que coinciden con el filtro, y todos sus antepasados (para que se vea dónde cuelgan):
        `activas` (las activas y las inactivas que tienen alguna activa debajo), `todas`, `sin_clase` (de movimiento,
-       activas y sin clase: sin ella la apertura no se envía), `inactivas`. `coincidencias`: los ids que devolvió la
-       búsqueda del servidor (GET cuentas/?q=), o null si no se buscó. */
+       activas y sin clase: si una línea de la apertura va a una de ellas, la apertura no se envía a revisión),
+       `inactivas`. `coincidencias`: los ids que coinciden con la búsqueda (`coincidencias()` con la respuesta de
+       GET cuentas/?q=, sin los grupos que el servidor añade), o null si no se buscó. */
     function seleccion(filas, filtro, coincidencias) {
         const elegidas = new Set();
         filas.forEach(function (f) {
@@ -116,6 +117,30 @@
             f.antepasados.forEach(function (id) { elegidas.add(id); });
         });
         return elegidas;
+    }
+
+    /* Un texto para buscar como lo compara el servidor (cuentas._plano): sin espacios sobrantes, sin tildes ni otras
+       marcas y sin distinguir mayúsculas. */
+    function plano(texto) {
+        return limpio(texto).normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase();
+    }
+
+    /* Si la cuenta `c` coincide con la búsqueda `q` por su código o por su nombre, como en cuentas.listar. */
+    function coincide(c, q) {
+        const buscado = plano(q);
+        return !!buscado && (plano(c.codigo).indexOf(buscado) !== -1 || plano(c.nombre).indexOf(buscado) !== -1);
+    }
+
+    /* Los ids de la respuesta de GET cuentas/?q= (`cuentas`) que coinciden con `q`, sin los grupos que el servidor añade
+       para dibujar el árbol: las antepasadas de cada coincidencia, que llegan sin distinguir. Así una búsqueda que solo
+       encuentra una cuenta inactiva no pinta con «Las activas» sus grupos como si coincidieran. Una cuenta de la que no
+       cuelga ninguna otra de la respuesta coincide por fuerza (el servidor solo añade antepasadas): si la normalización
+       de aquí y la del servidor difirieran en algún carácter raro, lo que se buscó no se esconde. */
+    function coincidencias(cuentas, q) {
+        const lista = Array.isArray(cuentas) ? cuentas : [];
+        const padres = new Set(lista.map(function (c) { return c.padre_id; }));
+        return new Set(lista.filter(function (c) { return !padres.has(c.id) || coincide(c, q); })
+            .map(function (c) { return c.id; }));
     }
 
     /* Qué filas se pintan: las de `seleccion` cuyo antepasado no está plegado. Con una búsqueda o un filtro que no es el
@@ -306,7 +331,7 @@
 
     return {
         RUTAS: RUTAS, CAMPOS_DEL_MAPEO: CAMPOS_DEL_MAPEO, TIPOS: TIPOS, ESTADOS_DE_FILA: ESTADOS_DE_FILA,
-        ruta: ruta, plural: plural, limpio: limpio,
+        ruta: ruta, plural: plural, limpio: limpio, plano: plano, coincide: coincide, coincidencias: coincidencias,
         arbol: arbol, seleccion: seleccion, visibles: visibles, plegadasAlEmpezar: plegadasAlEmpezar, resumen: resumen,
         opcionesDePadre: opcionesDePadre, datosDelAlta: datosDelAlta, clasificacionDelAlta: clasificacionDelAlta,
         cambios: cambios,

@@ -58,7 +58,7 @@ test('el filtro de siempre esconde las inactivas, salvo el grupo que tiene algun
     assert.ok(activas.has(5) && activas.has(12) && !activas.has(6));
     assert.equal(C.seleccion(filas, 'todas', null).size, 10);
     assert.deepEqual([...C.seleccion(filas, 'inactivas', null)].sort(), [1, 5, 6]);   // con sus antepasados
-    // De movimiento, activas y sin clase (sin ella la apertura no se envía), con sus antepasados.
+    // De movimiento, activas y sin clase (si una línea de la apertura va a una, no se envía), con sus antepasados.
     assert.deepEqual([...C.seleccion(filas, 'sin_clase', null)].sort((a, b) => a - b), [1, 5, 7, 8, 12]);
 });
 
@@ -70,6 +70,37 @@ test('la búsqueda del servidor se pinta con los antepasados de lo que coincide'
     // Con búsqueda se ve todo lo elegido aunque el grupo esté plegado.
     assert.deepEqual(C.visibles(filas, elegidas, new Set([2]), true), [1, 2, 4]);
     assert.deepEqual(C.visibles(filas, elegidas, new Set([2]), false), [1, 2]);
+});
+
+test('la búsqueda compara como el servidor: sin tildes, sin mayúsculas y sin espacios sobrantes', () => {
+    const credito = cuenta(20, '1.1.05', 2, 'movimiento', {nombre: 'Crédito tributario de IVA'});
+    assert.equal(C.plano('  Crédito   TRIBUTARIO '), 'credito tributario');
+    assert.ok(C.coincide(credito, 'CREDITO'));
+    assert.ok(C.coincide(credito, 'crédito  tributario'));
+    assert.ok(C.coincide(credito, '1.1.0'));            // también por el código
+    assert.ok(!C.coincide(credito, 'débito'));
+    assert.ok(!C.coincide(credito, '   '));             // una búsqueda vacía no coincide con nada
+});
+
+test('de la respuesta de la búsqueda solo coincide lo que se buscó, no los grupos que el servidor añade', () => {
+    // GET cuentas/?q=caja con la 1.1.01 Caja inactiva: el servidor devuelve la caja y su antepasada, sin distinguirlas.
+    const caja = cuenta(3, '1.1.01', 2, 'movimiento', {nombre: 'Caja', clase: 'activo', activa: false});
+    const plan = PLAN.map(c => (c.id === 3 ? caja : c));
+    const respuesta = [plan[0], plan[1], caja];   // 1 ACTIVO, 1.1 y 1.1.01 Caja
+    const coinciden = C.coincidencias(respuesta, 'caja');
+    assert.deepEqual([...coinciden], [3]);
+    const filas = C.arbol(plan);
+    // Con «Las activas» no se pinta nada (ni los grupos como si coincidieran): «Ninguna cuenta coincide».
+    assert.equal(C.seleccion(filas, 'activas', coinciden).size, 0);
+    // Con «Todas», la caja y los grupos de los que cuelga.
+    assert.deepEqual([...C.seleccion(filas, 'todas', coinciden)].sort(), [1, 2, 3]);
+    // Un grupo que coincide por sí mismo sí cuenta (1.1, por su código); su antepasado 1, no.
+    assert.deepEqual([...C.coincidencias(respuesta, '1.1')].sort(), [2, 3]);
+    // Lo que no tiene debajo ninguna otra devuelta coincide por fuerza (el servidor solo añade antepasadas), aunque la
+    // comparación de aquí no lo vea (casefold de Python: «ß» es «ss»).
+    const calle = cuenta(30, '9', null, 'movimiento', {nombre: 'Straße'});
+    assert.deepEqual([...C.coincidencias([calle], 'strasse')], [30]);
+    assert.deepEqual([...C.coincidencias(null, 'caja')], []);
 });
 
 test('al abrir se ven las raíces y sus hijas; plegar esconde lo de debajo', () => {
