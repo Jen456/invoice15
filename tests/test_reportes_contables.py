@@ -6,9 +6,11 @@ exportaciones ni `mayor/terceros/`). Datos ficticios: la apertura didáctica de 
 10/01/2026 y un asiento manual de 100 (Bancos / Capital social) el 15/01/2026.
 
 - mayor: forma exacta; saldo anterior con la apertura antes del rango; rango que incluye el corte (`apertura.en_rango` y
-  su línea entre los movimientos); rango que empieza a mitad de mes; saldo corrido que sigue en la página siguiente;
-  filtro por tercero (sin el saldo inicial, con su aviso); cuenta sin movimientos; cuenta desactivada; sin inicio
-  contable; sin fechas, el mes en curso; 400 por campo, todos a la vez;
+  su línea entre los movimientos); rango anterior al corte (`apertura` en cero y `en_rango` falso); apertura sustituida
+  (reverso y otra apertura: `apertura` bruta, saldo inicial = debe − haber, igual en el balance); rango que empieza a
+  mitad de mes; saldo corrido que sigue en la página siguiente; filtro por tercero (sin el saldo inicial, con su aviso);
+  cuenta sin movimientos; cuenta desactivada; sin inicio contable; sin fechas, el mes en curso; 400 por campo, todos a la
+  vez;
 - balance: forma exacta y cuadre tras la operación posterior; apertura en columna propia cuando el rango incluye el corte
   y dentro del saldo anterior cuando no; corte a mitad de mes (la apertura en un mes de borde); grupos = suma de sus
   hijas y totales solo de las cuentas de movimiento; orden de árbol; `nivel`; `solo_con_saldo`; rango a mitad de mes;
@@ -155,6 +157,40 @@ class TestMayor:
         # Solo diciembre: la apertura en el rango, nada provisional (la apertura está confirmada).
         diciembre = del_mayor(api, 'bancos', desde='2025-12-01', hasta='2025-12-31')
         assert (diciembre['saldo_final'], diciembre['apertura']['en_rango'], diciembre['provisional']) == ('5000.00', True, False)
+
+    def test_rango_anterior_al_corte(self, api):
+        # Regla 4 de M1: `apertura` suma solo hasta `hasta`, y `en_rango` es falso si el corte cae después del rango.
+        operacion_posterior(api)
+        for desde, hasta in (('2025-11-01', '2025-11-30'), ('2025-12-01', '2025-12-30')):
+            datos = del_mayor(api, 'bancos', desde=desde, hasta=hasta)
+            assert (datos['apertura'], datos['saldo_anterior'], datos['saldo_final'], datos['movimientos']) == (
+                {'debe': '0.00', 'haber': '0.00', 'en_rango': False}, '0.00', '0.00', []), (desde, hasta)
+
+    def test_apertura_sustituida_con_reverso_y_otra_apertura(self, client, empresa):
+        """Cambiar de modalidad es reverso y apertura nueva (decisiones del recorrido): `apertura` es bruta, con las dos
+        aperturas y el reverso de la primera dentro (como las columnas de SaldoCuentaMes); el saldo inicial es debe − haber."""
+        c = ac.plan_minimo(empresa)
+        ac.inicio_directo(empresa, CORTE)
+        primera = ac.contabilizar(empresa, [(c['bancos'], 5000, 0), (c['capital'], 0, 5000)], tipo='apertura', fecha=CORTE,
+                                  concepto='Apertura de prueba', motivo='', origen=('apertura', 1, 'confirmacion'))
+        reverso, _ = ac.reversar(empresa, primera, fecha=CORTE)
+        segunda = ac.contabilizar(empresa, [(c['bancos'], 5200, 0), (c['capital'], 0, 5200)], tipo='apertura', fecha=CORTE,
+                                  concepto='Apertura de prueba', motivo='', origen=('apertura', 2, 'confirmacion'))
+        entrar(client, empresa)
+        f = SimpleNamespace(client=client, empresa=empresa, c=c)
+        enero = del_mayor(f, 'bancos', **ENERO)
+        assert (enero['apertura'], enero['saldo_anterior'], enero['saldo_final']) == (
+            {'debe': '10200.00', 'haber': '5000.00', 'en_rango': False}, '5200.00', '5200.00')
+        assert Decimal(enero['apertura']['debe']) - Decimal(enero['apertura']['haber']) == Decimal(enero['saldo_anterior'])
+        diciembre = del_mayor(f, 'bancos', desde='2025-12-01', hasta='2025-12-31')
+        assert diciembre['apertura'] == {'debe': '10200.00', 'haber': '5000.00', 'en_rango': True}
+        assert [(m['asiento']['id'], m['asiento']['estado'], m['debe'], m['haber'], m['saldo'])
+                for m in diciembre['movimientos']] == [
+            (primera.pk, 'reversado', '5000.00', '0.00', '5000.00'), (reverso.pk, 'reverso', '0.00', '5000.00', '0.00'),
+            (segunda.pk, 'vigente', '5200.00', '0.00', '5200.00')]
+        fila = por_codigo(leer(f, BALANCE, desde='2025-12-01', hasta='2025-12-31'))['1.1.02']
+        assert importes(fila) == ('0.00', '10200.00', '5000.00', '0.00', '0.00', '5200.00', '0.00')
+        assert Decimal(fila['apertura_debe']) - Decimal(fila['apertura_haber']) == saldo_de(fila) == Decimal('5200')
 
     def test_rango_que_empieza_a_mitad_de_mes(self, api):
         operacion_posterior(api)
