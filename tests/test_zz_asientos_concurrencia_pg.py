@@ -145,9 +145,9 @@ def test_seis_confirmaciones_en_dos_empresas(libro):
     a, ca, usuario_a, b, cb, usuario_b = libro
     borradores = [(e, u, ac.asiento_manual(e, filas(c, f'{n + 1}.00')).pk)
                   for n in range(3) for e, c, u in ((a, ca, usuario_a), (b, cb, usuario_b))]
-    tareas = [lambda e=e, u=u, pk=pk: (e.pk, llamar(e, u, asientos_manuales.confirmar, pk, {'version': 1,
-                                                                                          'clave': f'seis-{pk}'})[0].asiento.numero)
-              for e, u, pk in borradores]
+    # La clave, de 8 a 40 caracteres sea cual sea el id (las secuencias no vuelven a empezar entre pruebas).
+    tareas = [lambda e=e, u=u, pk=pk: (e.pk, llamar(e, u, asientos_manuales.confirmar, pk, {
+        'version': 1, 'clave': f'seis-confirmar-{pk:06d}'})[0].asiento.numero) for e, u, pk in borradores]
     resultados, errores = ac.en_paralelo(tareas)
     assert not errores, errores
     for empresa in (a, b):
