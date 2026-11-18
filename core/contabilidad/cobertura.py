@@ -579,8 +579,8 @@ CONTRADICEN = {
 TEXTOS_PERIODO = {
     'anio': f'Indica el año con cuatro cifras ({ANIO_MIN} a {ANIO_MAX}).',
     'mes': 'Indica el mes como AAAA-MM.',
-    'mes_anterior_al_corte': 'El mes {mes} termina antes del corte ({corte:%d/%m/%Y}): lo anterior al corte lo cubre la '
-                             'apertura.',
+    'mes_anterior_al_corte': 'El mes {mes} termina el día del corte ({corte:%d/%m/%Y}) o antes: lo que llega hasta el corte '
+                             'lo cubre la apertura.',
     'mes_futuro': 'El mes {mes} todavía no empieza.',
     'ambito': 'Elige un ámbito: contabilidad, documentos, cartera, inventario o bancos.',
     'estado': 'Elige el estado: pendiente, parcial o conciliada.',
@@ -759,7 +759,9 @@ def _anio(valor, hoy, errores):
 
 
 def capacidades_de(request, inicio):
-    """`{"declarar", "conciliar"}`: permiso, licencia (con el plan vencido, solo consulta) e inicio configurado."""
+    """`{"declarar", "conciliar"}`: permiso, licencia (con el plan vencido, solo consulta) e inicio configurado.
+    `conciliar`: declarar `conciliada` y cambiar un mes y ámbito ya declarado `conciliada` (sin él, ese mes es de solo
+    lectura)."""
     from core.contabilidad import apertura as servicio
     declarar = (inicio is not None and not cap.licencia(request)['solo_consulta'] and cap.tiene(request, servicio.PREPARAR))
     return {'declarar': declarar, 'conciliar': declarar and cap.tiene(request, servicio.CONFIRMAR)}
@@ -859,11 +861,13 @@ def _leer_version(datos, errores):
 def declarar(request, datos):
     """POST /contabilidad/api/apertura/cobertura/ `{empresa, version, mes: "AAAA-MM", ambito, estado, fuente_tipo, fuente?,
     causas?}`: declara la cobertura de un mes y un ámbito (`add_apertura`; `conciliada` exige además
-    `change_confirmacion_apertura`). Devuelve `{"mes", "ambito", "declaracion", "periodo"}` (el mes entero, como en GET).
+    `change_confirmacion_apertura`, y también cambiar a otro estado un mes y ámbito ya declarado `conciliada`). Devuelve
+    `{"mes", "ambito", "declaracion", "periodo"}` (el mes entero, como en GET).
 
     Negativas, en el orden de la decisión común 6: permiso (403) → inicio sin configurar (409 `datos_por_completar`) → mes,
-    ámbito o estado que no se pueden leer o un mes que no se declara (400: anterior al corte, todavía sin empezar) →
-    versión (409 `version`, con el mes como está) → conflicto: `conciliada` con hechos que la contradicen (409
+    ámbito o estado que no se pueden leer o un mes que no se declara (400: el que termina el día del corte o antes, el que
+    todavía no empieza) → versión (409 `version`, con el mes como está) → permiso para deshacer una conciliación (403, con
+    la versión leída: quien la pide ve el mes conciliado) → conflicto: `conciliada` con hechos que la contradicen (409
     `periodo_con_pendientes` `{hechos, contradicen, causas_detalle}`) → el resto de la validación (400). Con el candado del
     libro (los hechos que se contrastan no cambian mientras se declara) y la fila del mes bloqueada. Cada declaración sube
     la versión, guarda autor y hora y deja la auditoría `cobertura_declarada` con lo anterior. Sin clave: la versión hace de
@@ -899,6 +903,8 @@ def declarar(request, datos):
         del_mes = hechos(date(anio, mes, 1), _ultimo_dia(anio, mes))[(anio, mes)]
         if version is not None and version != (fila.version if fila is not None else 0):
             raise api.ErrorApi('version', TEXTOS_PERIODO['version'], 409, periodo=_dict_mes(anio, mes, del_mes, inicio))
+        if fila is not None and fila.estado == CONCILIADA and estado != CONCILIADA:
+            api.exigir_permiso(request, servicio.CONFIRMAR)   # deshacer una conciliación pide lo mismo que declararla
         if estado == CONCILIADA:
             contra = contradicciones(ambito, fuente_tipo if fuente_tipo in FUENTES_TIPO else None, del_mes, anio, mes, inicio)
             if contra:

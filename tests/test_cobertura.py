@@ -103,6 +103,14 @@ def declarar(client, empresa, **datos):
     return enviar(client, COBERTURA, empresa, cuerpo)
 
 
+def entrar_sin_confirmar(client, empresa):
+    """Sesión de un usuario ficticio que prepara la apertura (ver y añadir) pero no la confirma."""
+    grupo = helpers.crear_grupo('PREPARA SIN CONFIRMAR (ficticio)', ['view_apertura', 'add_apertura'])
+    usuario = helpers.crear_usuario(f'cobertura.{empresa.pk}.prepara', empresa, grupo)
+    helpers.iniciar_sesion(client, usuario, empresa=empresa)
+    return usuario
+
+
 def rechazo(respuesta, estado, codigo):
     assert respuesta.status_code == estado, respuesta.content
     assert respuesta.json()['codigo'] == codigo, respuesta.json()
@@ -742,7 +750,10 @@ class TestDeclarar:
             'mes': [TP['mes']], 'ambito': [TP['ambito']], 'estado': [TP['estado']]}
         for mes in ('2026-13', '26-02', '', None, 202602):
             assert errores(mes=mes) == {'mes': [TP['mes']]}, mes
-        assert errores(mes='2025-12') == {'mes': [TP['mes_anterior_al_corte'].format(mes='2025-12', corte=date(2025, 12, 31))]}
+        # el mes que termina el mismo día del corte tampoco se declara, y el texto no dice que termine antes
+        assert errores(mes='2025-12') == {'mes': [
+            'El mes 2025-12 termina el día del corte (31/12/2025) o antes: lo que llega hasta el corte lo cubre la apertura.']}
+        assert errores(mes='2025-11') == {'mes': [TP['mes_anterior_al_corte'].format(mes='2025-11', corte=date(2025, 12, 31))]}
         futuro = siguiente_mes(timezone.localdate())
         texto = f'{futuro.year}-{futuro.month:02d}'
         assert errores(mes=texto) == {'mes': [TP['mes_futuro'].format(mes=texto)]}
@@ -798,13 +809,37 @@ class TestAcceso:
 
     def test_conciliada_pide_ademas_confirmar(self, client, empresa, cuentas):
         ac.apertura_confirmada(empresa, cuentas)
-        grupo = helpers.crear_grupo('PREPARA SIN CONFIRMAR (ficticio)', ['view_apertura', 'add_apertura'])
-        usuario = helpers.crear_usuario(f'cobertura.{empresa.pk}.prepara', empresa, grupo)
-        helpers.iniciar_sesion(client, usuario, empresa=empresa)
+        entrar_sin_confirmar(client, empresa)
         assert leer(client, COBERTURA, empresa)['capacidades'] == {'declarar': True, 'conciliar': False}
         cuerpo = rechazo(declarar(client, empresa, ambito='inventario', estado='conciliada'), 403, 'sin_permiso')
         assert cuerpo['permisos'] == ['change_confirmacion_apertura']
         assert declarar(client, empresa, ambito='inventario', estado='parcial').status_code == 200
+
+    def test_cambiar_una_conciliada_pide_ademas_confirmar(self, web, empresa, cuentas):
+        """Un mes que otra persona declaró `conciliada` solo lo cambia quien puede declararlo así: sin
+        `change_confirmacion_apertura`, 403 y la conciliación sigue como estaba (`capacidades.conciliar` lo anuncia)."""
+        from django.test import Client
+        ac.apertura_confirmada(empresa, cuentas)
+        respuesta = declarar(web, empresa, mes='2026-02', ambito='inventario', estado='conciliada')
+        assert respuesta.status_code == 200 and respuesta.json()['declaracion']['version'] == 1, respuesta.content
+        prepara = Client()
+        entrar_sin_confirmar(prepara, empresa)
+        for estado in ('pendiente', 'parcial'):
+            cuerpo = rechazo(declarar(prepara, empresa, version=1, mes='2026-02', ambito='inventario', estado=estado), 403,
+                             'sin_permiso')
+            assert cuerpo['permisos'] == ['change_confirmacion_apertura']
+        with company_context(empresa):
+            assert list(CoberturaPeriodo.objects.values_list('estado', 'version', 'declarado_por_nombre')) == [
+                ('conciliada', 1, 'propietario.a')]
+        assert AuditLog.objects.filter(company=empresa, action='cobertura_declarada').count() == 1
+        # con la versión vieja, primero el 409 de la versión (muestra cómo quedó el mes); el resto del año, sin cambios
+        assert rechazo(declarar(prepara, empresa, version=0, mes='2026-02', ambito='inventario', estado='pendiente'), 409,
+                       'version')['periodo']['ambitos']['inventario']['estado'] == 'conciliada'
+        assert declarar(prepara, empresa, mes='2026-02', ambito='bancos', estado='parcial').status_code == 200
+        # quien confirma sí la cambia
+        respuesta = declarar(web, empresa, version=1, mes='2026-02', ambito='inventario', estado='parcial')
+        assert respuesta.status_code == 200 and respuesta.json()['declaracion']['version'] == 2, respuesta.content
+        assert declarar(prepara, empresa, version=2, mes='2026-02', ambito='inventario', estado='pendiente').status_code == 200
 
     def test_plan_vencido_solo_consulta(self, web, empresa, cuentas):
         ac.apertura_confirmada(empresa, cuentas)
