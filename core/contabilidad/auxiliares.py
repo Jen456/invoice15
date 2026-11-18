@@ -45,7 +45,7 @@ qué detalle se confirmó, sin consultas. Las dos firmas que cruzan paquetes, `c
 las fijadas por P0.
 
 **Límite de la importación (K8, medido en PostgreSQL el 18/11/2026 con 20 000 filas; tests/test_zz_auxiliares_pg.py):**
-`MAX_BYTES` y `MAX_FILAS`, abajo. Los anuncia paginas.LIMITES['auxiliares'] y los aplica auxiliares_importar.subir. Una
+`MAX_BYTES` y `MAX_FILAS`, abajo (5 MB y 20 000 filas: subir 2,45 s y aplicar 10,28 s). Los anuncia paginas.LIMITES['auxiliares'] y los aplica auxiliares_importar.subir. Una
 lista JSON de `POST apertura/<id>/auxiliares/` admite las mismas filas."""
 import re
 from collections import defaultdict
@@ -70,7 +70,9 @@ from core.tenancy.models import audit
 
 MB = 1024 * 1024
 # K8 (decisiones.md): 5 MB y 20 000 filas si 20 000 filas no pasan de 20 s por petición; si pasan, 2 MB y 5 000. Medido
-# en PostgreSQL (tests/test_zz_auxiliares_pg.py::TestTopes): ver el informe de P1 en puntos-de-extension.md.
+# en PostgreSQL el 18/11/2026 (tests/test_zz_auxiliares_pg.py::test_k8_la_importacion_de_20000_filas_de_cartera, con la
+# máquina compartida, carga 4,8 a 5,2): 20 000 filas de cartera en un CSV de 1,6 MB, subir 2,45 s y aplicar 10,28 s
+# (listar 500: 0,24 s; validar: 0,48 s). Por debajo de 20 s: quedan 5 MB y 20 000 filas.
 MAX_BYTES = 5 * MB
 MAX_FILAS = 20000
 
