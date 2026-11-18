@@ -325,9 +325,10 @@
                     : 'Elige cómo empieza la contabilidad: con los saldos al corte respaldados por los estados financieros, '
                     + 'o con la reconstrucción histórica de los años anteriores. Después, la fecha de corte.',
                 [n >= 1 ? irApertura('Ver la apertura') : irApertura('Elegir cómo empezar', 'preparar')]);
-            // 3 · Saldos, errores por fila y auxiliares
+            // 3 · Saldos, errores por fila y auxiliares. Hecho no dice «saldos cargados»: una empresa que empieza sin saldos
+            // (inicio de actividades) también llega aquí, y GET inicio/ no dice si la apertura lleva saldos.
             paso('saldos', 'Saldos al corte y auxiliares', n >= 2 ? 'hecho' : null,
-                n >= 3 ? 'Saldos al corte cargados y revisados.' : n === 2 ? 'Saldos cargados y enviados a revisión.'
+                n >= 3 ? 'Apertura revisada.' : n === 2 ? 'Apertura enviada a revisión.'
                     : 'Carga los saldos al corte (a mano o desde un archivo), corrige los errores de cada fila y completa los '
                     + 'auxiliares: clientes, proveedores, inventario, bancos.',
                 [n === 1 ? irApertura('Continuar la apertura', 'preparar') : null]);
@@ -338,15 +339,18 @@
                 [n === 2 ? irApertura('Revisar y confirmar', 'confirmar') : null]);
         }
 
-        // 5 · Asiento inicial, diario, mayor y balance
+        // 5 · Asiento inicial, diario, mayor y balance. Confirmada no basta para decir que hubo asiento inicial: la apertura
+        // sin saldos (inicio de actividades) se confirma sin él, y GET inicio/ no trae ni `sin_saldos` ni el asiento
+        // (interfaz-pendiente/U3.md §1). Se dice lo que se sabe y se enlaza al diario del corte, solo la apertura.
         const verLibro = abre(acceso, 'diario_mayor');
         const libro = funcion(acceso, 'diario_mayor');
         if (!verLibro && libro && libro.estado !== 'datos_por_completar') {
             paso('libro', 'Asiento inicial, diario, mayor y balance', 'no_disponible', libro.texto || '');
         } else if (etapa === 'confirmada') {
             paso('libro', 'Asiento inicial, diario, mayor y balance', 'hecho',
-                'La confirmación registró el asiento inicial al ' + corte + '.', [
-                    enlace('diario', 'Ver el asiento inicial', consultaDelAsientoInicial(apertura.fecha)),
+                'Apertura confirmada al ' + corte + ': si la empresa empezó con saldos, su asiento inicial está en el diario '
+                + 'de esa fecha.', [
+                    enlace('diario', 'Diario del corte', consultaDelAsientoInicial(apertura.fecha)),
                     enlace('diario', 'Libro diario'), enlace('mayor', 'Libro mayor'),
                     enlace('balance', 'Balance de comprobación al corte', {desde: apertura.fecha, hasta: apertura.fecha}),
                     enlace('balance', 'Balance de comprobación del mes')]);

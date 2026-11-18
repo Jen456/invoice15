@@ -194,8 +194,16 @@ test('confirmada: el asiento inicial, el diario, el mayor y el balance al corte;
     const sin = L.pasos(inicio(CON_PLAN, {estado: 'confirmada', fecha: '2025-12-31'}));
     const libro = sin.find(p => p.codigo === 'libro');
     assert.equal(libro.estado, 'hecho');
-    assert.deepEqual(libro.enlaces[0], {codigo: 'diario', texto: 'Ver el asiento inicial',
+    // GET inicio/ no dice si la apertura llevaba saldos: una sin saldos (inicio de actividades) se confirma sin asiento
+    // inicial. No se afirma que la confirmación lo registró ni que hubo saldos cargados.
+    assert.equal(libro.texto, 'Apertura confirmada al 31/12/2025: si la empresa empezó con saldos, su asiento inicial está '
+        + 'en el diario de esa fecha.');
+    assert.deepEqual(libro.enlaces[0], {codigo: 'diario', texto: 'Diario del corte',
         consulta: {tipo: 'apertura', desde: '2025-12-31', hasta: '2025-12-31'}});
+    assert.equal(sin.find(p => p.codigo === 'saldos').texto, 'Apertura revisada.');
+    for (const p of sin) assert.doesNotMatch(p.texto, /registró el asiento inicial|[Ss]aldos (al corte )?cargados/, p.codigo);
+    assert.equal(L.pasos(inicio(CON_PLAN, {estado: 'en_revision', fecha: '2025-12-31'})).find(p => p.codigo === 'saldos').texto,
+        'Apertura enviada a revisión.');
     assert.ok(libro.enlaces.some(e => e.codigo === 'balance' && e.consulta.desde === '2025-12-31'));
     const operacion = sin.find(p => p.codigo === 'operacion');
     assert.equal(operacion.estado, 'pendiente');

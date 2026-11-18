@@ -11,7 +11,8 @@ tests/test_paginas_contables.py; aquí va lo propio de estas tres:
   pantalla lo acepta la ruta y lo que rechaza va al campo o a la caja de mensajes que toca (sin P6 esas pruebas se omiten:
   se comprueban al unir);
 - los pasos del inicio salen de GET inicio/ en cada etapa de la apertura y cada enlace lleva a una página que el rol abre;
-  el del asiento inicial, al diario del corte con solo la apertura;
+  el del asiento inicial, al diario del corte con solo la apertura; con una apertura sin saldos confirmada (sin asiento
+  inicial) no se dice que la confirmación lo registró;
 - con dos empresas, la pantalla de una ni ve ni pide lo de la otra, y lo que pide la pestaña de la empresa anterior después
   de un cambio de empresa es 409 `empresa_cambiada` (en PostgreSQL, con la seguridad por filas:
   `pytest_pg.sh … tests/test_pagina_diario.py`);
@@ -423,6 +424,26 @@ class TestInicio:
         pasos = {p['codigo']: p for p in js(f"L.pasos({json.dumps(leer(client, empresa, 'inicio/').json())})")}
         assert [c for c, p in pasos.items() if p['estado'] == 'hecho'] == ['plan_cuentas', 'inicio', 'saldos', 'confirmar',
                                                                            'libro']
+
+    def test_sin_saldos_el_inicio_no_dice_que_la_confirmacion_registro_el_asiento_inicial(self, client, empresa):
+        """Una empresa que empieza sin saldos (inicio de actividades) confirma su apertura sin asiento inicial
+        (apertura.confirmar, paso 6). GET inicio/ no lo distingue de una con saldos: el paso del libro sale hecho, pero no
+        afirma que hubo asiento ni saldos cargados, y su enlace al diario del corte no promete un asiento."""
+        ac.plan_minimo(empresa)
+        apertura = ac.apertura_en_revision(empresa, [], fuente='inicio_actividades', sin_saldos=True,
+                                           fuente_detalle='Inicio de actividades (ficticio)')
+        apertura, _ = ac.confirmar(empresa, apertura)
+        with company_context(empresa):
+            assert apertura.estado == 'confirmada' and apertura.sin_saldos and apertura.asiento_id is None
+            assert not Asiento.objects.exists()
+        entrar(client, empresa)
+        pasos = {p['codigo']: p for p in js(f"L.pasos({json.dumps(leer(client, empresa, 'inicio/').json())})")}
+        assert pasos['libro']['estado'] == 'hecho' and pasos['confirmar']['estado'] == 'hecho'
+        for codigo in ('libro', 'confirmar', 'saldos'):
+            assert 'registró el asiento inicial' not in pasos[codigo]['texto'], codigo
+            assert 'saldos al corte cargados' not in pasos[codigo]['texto'].lower(), codigo
+        enlace = pasos['libro']['enlaces'][0]
+        assert enlace['texto'] == 'Diario del corte' and 'asiento inicial' not in enlace['texto'].lower()
 
     def test_el_enlace_del_asiento_inicial_lleva_al_diario_del_corte_con_solo_la_apertura(self, client, empresa):
         hechos = libro(empresa)
