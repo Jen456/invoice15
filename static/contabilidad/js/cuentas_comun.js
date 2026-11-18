@@ -253,6 +253,29 @@
         return datos;
     }
 
+    /* Si lo elegido en los select de las columnas (`valores`: {dato: encabezado, o '' sin columna}) no es el mapeo con
+       que el servidor calculó la vista previa (`lote.columnas`): la confirmación usa el mapeo guardado, no el que se ve,
+       así que con un cambio sin aplicar no se confirma. Un encabezado guardado que el archivo no trae cuenta como «sin
+       columna», como en importar_cuentas.vista_previa. */
+    function mapeoPendiente(lote, valores) {
+        const columnas = (lote && lote.columnas) || {}, encabezados = (lote && lote.encabezados) || [];
+        const elegidos = valores || {};
+        return CAMPOS_DEL_MAPEO.some(function (campo) {
+            const guardada = encabezados.indexOf(columnas[campo]) !== -1 ? columnas[campo] : null;
+            return (elegidos[campo] || null) !== guardada;
+        });
+    }
+
+    /* La frase sobre el archivo en el paso de las columnas. Sin las columnas obligatorias el servidor no revisa ninguna
+       fila (la vista previa llega sin filas aunque el archivo las traiga): no se dice «0 filas leídas», se pide elegirlas. */
+    function textoDelArchivo(lote) {
+        const archivo = 'Archivo «' + lote.archivo + '»';
+        if (((lote.resumen || {}).faltan_columnas || []).length) return archivo + '. Elige qué columna trae cada dato y aplica.';
+        const n = (lote.filas || []).length;
+        return archivo + ' · ' + (n === 1 ? '1 fila leída' : n + ' filas leídas')
+            + '. Si una columna no es la que corresponde, elige otra y aplica.';
+    }
+
     /* Lo que se comprueba antes de subir: solo el peso (`limite`: `fp.pagina.limites.tabla`). Un archivo de más de lo que
        admite la importación no se envía (el servidor lo rechazaría, y uno de más de 10 MB ni llega: nginx responde un 413
        en HTML). Sin archivo, o con cualquier otra duda (el tipo se reconoce por el contenido, no por el nombre), decide
@@ -335,7 +358,8 @@
         arbol: arbol, seleccion: seleccion, visibles: visibles, plegadasAlEmpezar: plegadasAlEmpezar, resumen: resumen,
         opcionesDePadre: opcionesDePadre, datosDelAlta: datosDelAlta, clasificacionDelAlta: clasificacionDelAlta,
         cambios: cambios,
-        cuerpoDelMapeo: cuerpoDelMapeo, revisarArchivo: revisarArchivo, tamano: tamano, erroresDelArchivo: erroresDelArchivo,
+        cuerpoDelMapeo: cuerpoDelMapeo, mapeoPendiente: mapeoPendiente, textoDelArchivo: textoDelArchivo,
+        revisarArchivo: revisarArchivo, tamano: tamano, erroresDelArchivo: erroresDelArchivo,
         filasDe: filasDe, filtroInicial: filtroInicial, confirmable: confirmable, textoDelBoton: textoDelBoton,
         textoDelResultado: textoDelResultado
     };

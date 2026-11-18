@@ -160,6 +160,19 @@ test('el mapeo manda los cinco datos, con null para «ninguna columna»', () => 
     assert.deepEqual(C.cuerpoDelMapeo(null), {codigo: null, nombre: null, padre: null, tipo: null, clase: null});
 });
 
+test('una columna elegida y sin aplicar es un mapeo pendiente: no se confirma con él', () => {
+    const lote = {id: 4, estado: 'vista_previa', encabezados: ['Código', 'Nombre', 'Categoria'],
+        columnas: {codigo: 'Código', nombre: 'Nombre', padre: null, tipo: null, clase: null}};
+    const comoSeVe = {codigo: 'Código', nombre: 'Nombre', padre: '', tipo: '', clase: ''};
+    assert.equal(C.mapeoPendiente(lote, comoSeVe), false);
+    assert.equal(C.mapeoPendiente(lote, {...comoSeVe, clase: 'Categoria'}), true);
+    assert.equal(C.mapeoPendiente(lote, {...comoSeVe, codigo: 'Categoria'}), true);
+    assert.equal(C.mapeoPendiente(lote, {...comoSeVe, nombre: ''}), true);
+    // Un encabezado guardado que el archivo no trae es «sin columna», como en importar_cuentas.vista_previa.
+    assert.equal(C.mapeoPendiente({...lote, columnas: {...lote.columnas, clase: 'Clase'}}, comoSeVe), false);
+    assert.equal(C.mapeoPendiente(null, {}), false);
+});
+
 test('antes de subir solo se mira el peso; lo demás lo decide el servidor', () => {
     const limite = {bytes: 2097152, filas: 5000, extensiones: ['.csv', '.xlsx'], texto: 'CSV (UTF-8) o XLSX, hasta 2 MB y 5 000 filas.'};
     assert.equal(C.revisarArchivo({name: 'plan.csv', size: 1200}, limite), null);
@@ -205,6 +218,16 @@ test('la vista previa abre en las filas con error y filtra por estado', () => {
     assert.deepEqual(C.filasDe(LOTE, 'error').map(f => f.fila), [4]);
     assert.deepEqual(C.filasDe(LOTE, 'todas').map(f => f.fila), [2, 3, 4]);
     assert.deepEqual(C.filasDe(LOTE, 'valida').map(f => f.fila), [3]);
+});
+
+test('el archivo del lote: sin las columnas obligatorias no se dicen «0 filas leídas»', () => {
+    const faltan = {archivo: 'encabezados-raros.csv', filas: [],
+        resumen: {validas: 0, con_error: 0, duplicadas: 0, faltan_columnas: ['codigo', 'nombre'], texto: 'Elige qué columna…'}};
+    assert.equal(C.textoDelArchivo(faltan), 'Archivo «encabezados-raros.csv». Elige qué columna trae cada dato y aplica.');
+    assert.equal(C.textoDelArchivo(LOTE), 'Archivo «plan.csv» · 3 filas leídas. Si una columna no es la que corresponde, '
+        + 'elige otra y aplica.');
+    assert.equal(C.textoDelArchivo({...LOTE, filas: LOTE.filas.slice(0, 1)}), 'Archivo «plan.csv» · 1 fila leída. Si una '
+        + 'columna no es la que corresponde, elige otra y aplica.');
 });
 
 test('con una fila con error, o sin columnas, no se confirma; y el botón dice cuántas se crean', () => {

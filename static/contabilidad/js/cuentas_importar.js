@@ -9,7 +9,8 @@
      junto al campo, sale de `errores.archivo`, y no se toca nada más: el archivo elegido, el lote que ya se veía y las
      columnas siguen como estaban.
    - El lote queda en la URL (`?lote=<id>`): al volver a cargar la página se lee con GET cuentas/importar/<id>/.
-   - Columnas: un select por dato con los encabezados del archivo; la vista previa la recalcula el servidor.
+   - Columnas: un select por dato con los encabezados del archivo; la vista previa la recalcula el servidor. Con una
+     columna cambiada y sin aplicar no se confirma (se confirmaría con las columnas guardadas, no con las que se ven).
    - Confirmar: `duplicadas` (omitir o actualizar el nombre, este solo con `change_cuenta`) y su propia clave. Con filas
      en error no se puede: la pantalla lo dice y el servidor lo vuelve a comprobar contra el plan de ese momento. */
 (function () {
@@ -30,6 +31,8 @@
     const mensaje = $('[data-fp-importar-mensaje]');
     const claveroDeSubida = fp.clavero(fp.pagina.clave_sugerida), claveroDeConfirmar = fp.clavero();
     const estado = {lote: null, filtro: 'todas', todas: false};
+    const TEXTOS = {mapeo_pendiente: 'Has cambiado columnas sin aplicarlas: pulsa «Aplicar las columnas» y revisa la vista '
+        + 'previa antes de confirmar.'};
 
     function avisar(texto, tipo, opciones) {
         return fp.avisar(texto, tipo, Object.assign({caja: mensaje}, opciones || {}));
@@ -55,9 +58,19 @@
         return fp.nodo('span', {class: 'fp-work-tag', 'data-state': estadoVisual || null, text: texto});
     }
 
+    function faltanColumnas(lote) {
+        return ((lote.resumen || {}).faltan_columnas || []).length > 0;
+    }
+
+    /* Lo elegido en los select de las columnas: {dato: encabezado, o '' sin columna}. */
+    function valoresDelMapeo() {
+        const valores = {};
+        C.CAMPOS_DEL_MAPEO.forEach(function (campo) { valores[campo] = formMapeo.elements[campo].value; });
+        return valores;
+    }
+
     function pintarColumnas(lote) {
-        $('[data-fp-archivo]').textContent = 'Archivo «' + lote.archivo + '» · ' + C.plural((lote.filas || []).length, 'fila', 'filas')
-            + ' leídas. Si una columna no es la que corresponde, elige otra y aplica.';
+        $('[data-fp-archivo]').textContent = C.textoDelArchivo(lote);
         Array.prototype.forEach.call(formMapeo.querySelectorAll('[data-fp-columna]'), function (select) {
             vaciar(select);
             select.appendChild(fp.nodo('option', {value: '', text: 'Ninguna'}));
@@ -80,15 +93,20 @@
 
     function pintarResumen(lote) {
         const r = lote.resumen || {}, contenedor = $('[data-fp-resumen]');
+        const sinColumnas = faltanColumnas(lote);
         vaciar(contenedor);
-        [['todas', 'Todas las filas', (lote.filas || []).length], ['error', 'Con error', r.con_error || 0],
-            ['duplicada', 'Ya existen', r.duplicadas || 0], ['valida', 'Se crearán', r.validas || 0]].forEach(function (cifra) {
-            contenedor.appendChild(fp.nodo('button', {type: 'button', 'data-filtro': cifra[0],
-                'aria-pressed': estado.filtro === cifra[0] ? 'true' : 'false'}, [
-                fp.nodo('span', {text: cifra[1]}), fp.nodo('strong', {text: String(cifra[2])})]));
-        });
+        // Sin las columnas obligatorias el servidor no revisa ninguna fila: no hay cifras que dar (saldrían todas en 0).
+        contenedor.hidden = sinColumnas;
+        if (!sinColumnas) {
+            [['todas', 'Todas las filas', (lote.filas || []).length], ['error', 'Con error', r.con_error || 0],
+                ['duplicada', 'Ya existen', r.duplicadas || 0], ['valida', 'Se crearán', r.validas || 0]].forEach(function (cifra) {
+                contenedor.appendChild(fp.nodo('button', {type: 'button', 'data-filtro': cifra[0],
+                    'aria-pressed': estado.filtro === cifra[0] ? 'true' : 'false'}, [
+                    fp.nodo('span', {text: cifra[1]}), fp.nodo('strong', {text: String(cifra[2])})]));
+            });
+        }
         const faltan = $('[data-fp-faltan]');
-        faltan.hidden = !(r.faltan_columnas || []).length;
+        faltan.hidden = !sinColumnas;
         faltan.textContent = r.texto || '';
     }
 
@@ -118,7 +136,8 @@
         pintadas.forEach(function (f) { cuerpo.appendChild(filaDe(f)); });
         $('[data-fp-tabla]').hidden = !filas.length;
         $('[data-fp-mas]').hidden = pintadas.length >= filas.length;
-        $('[data-fp-conteo]').textContent = !filas.length ? 'Ninguna fila con ese estado.'
+        // Sin las columnas obligatorias no hay filas revisadas ni estados (lo dice el aviso de las columnas que faltan).
+        $('[data-fp-conteo]').textContent = faltanColumnas(lote) ? '' : !filas.length ? 'Ninguna fila con ese estado.'
             : (pintadas.length < filas.length ? 'Se ven ' + pintadas.length + ' de ' + filas.length + ' filas.'
                 : 'Se ven ' + C.plural(filas.length, 'fila', 'filas') + '.');
     }
@@ -137,10 +156,12 @@
         formConfirmar.elements.eleccion_duplicadas.forEach(function (radio) {
             if (radio.value === 'actualizar_nombre') radio.disabled = !acciones.actualizar_nombre;
         });
+        // Una columna cambiada en el paso 2 y sin aplicar: la confirmación usaría el mapeo guardado, no el que se ve.
+        const pendiente = !!acciones.importar && C.mapeoPendiente(lote, valoresDelMapeo());
         const boton = $('[data-fp-crear]');
         boton.textContent = C.textoDelBoton(lote);
-        boton.disabled = !decision.puede || !acciones.importar;
-        $('[data-fp-confirmar-ayuda]').textContent = decision.texto
+        boton.disabled = !decision.puede || !acciones.importar || pendiente;
+        $('[data-fp-confirmar-ayuda]').textContent = pendiente ? TEXTOS.mapeo_pendiente : decision.texto
             || (acciones.importar ? 'Las cuentas se crean todas a la vez o ninguna. Repetir la confirmación no las duplica.' : '');
     }
 
@@ -240,8 +261,7 @@
         evento.preventDefault();
         const lote = estado.lote;
         if (!lote) return;
-        const valores = {};
-        C.CAMPOS_DEL_MAPEO.forEach(function (campo) { valores[campo] = formMapeo.elements[campo].value; });
+        const valores = valoresDelMapeo();
         fp.ocupado(formMapeo, async function () {
             fp.quitarErrores(formMapeo);
             avisar('');
@@ -263,6 +283,11 @@
             if (r.tipo === 'no_existe') olvidarLote();
             avisarDe(r);
         });
+    });
+    // Elegir otra columna sin aplicarla deja «Crear las cuentas» sin poder pulsarse, con el motivo; volver a la columna
+    // guardada lo deja como estaba.
+    formMapeo.addEventListener('change', function () {
+        if (estado.lote && estado.lote.estado === 'vista_previa') pintarConfirmar(estado.lote);
     });
 
     // ---------------------------------------------------------------- 3. revisar y confirmar
@@ -286,6 +311,12 @@
         evento.preventDefault();
         const lote = estado.lote;
         if (!lote) return;
+        // La misma comprobación al enviar (con Intro, o si el botón siguiera activo): con columnas sin aplicar no se confirma.
+        if (C.mapeoPendiente(lote, valoresDelMapeo())) {
+            pintarConfirmar(lote);
+            avisar(TEXTOS.mapeo_pendiente, 'aviso');
+            return;
+        }
         const elegida = Array.prototype.find.call(formConfirmar.elements.eleccion_duplicadas, function (r) { return r.checked; });
         // Sin cuentas repetidas no hay nada que elegir: se omiten (no hay ninguna). Con ellas, lo elige la persona.
         const duplicadas = elegida ? elegida.value : ((lote.resumen || {}).duplicadas ? null : 'omitir');
@@ -317,6 +348,12 @@
             }
             if (r.tipo === 'no_existe') olvidarLote();
             avisarDe(r);
+        }).finally(function () {
+            // Al terminar, `ocupado` vuelve a activar los botones que desactivó, también «Crear las cuentas» aunque el lote
+            // que se acaba de releer ya no se pueda confirmar (filas con error, columnas que faltan): se pinta como quedó.
+            // Con otro envío todavía en curso (este no salió: `ocupado` estaba ocupado), se deja para cuando acabe aquel.
+            if (formConfirmar.getAttribute('aria-busy') === 'true') return;
+            if (estado.lote && estado.lote.estado === 'vista_previa') pintarConfirmar(estado.lote);
         });
     });
 
@@ -337,8 +374,13 @@
     (async function () {
         $('[data-fp-limite]').textContent = limite.texto ? 'Admite ' + limite.texto : '';
         if (!acciones.importar) {
-            formSubir.hidden = true;   // solo consulta (plan vencido): la base ya lo dice arriba
+            // Solo consulta (plan vencido): la base ya lo dice arriba. Un lote se puede ver, pero no se sube otro
+            // archivo, no se cambian sus columnas ni se confirma (el servidor respondería 403 `plan`).
+            formSubir.hidden = true;
             pasos.subir.appendChild(fp.nodo('p', {class: 'fp-work-empty', text: 'Ahora no se pueden importar cuentas.'}));
+            formMapeo.querySelector('button[type="submit"]').hidden = true;
+            Array.prototype.forEach.call(formMapeo.querySelectorAll('[data-fp-columna]'), function (select) { select.disabled = true; });
+            Array.prototype.forEach.call(raiz.querySelectorAll('[data-accion="otro"]'), function (boton) { boton.hidden = true; });
         }
         let pedido = null;
         try {
