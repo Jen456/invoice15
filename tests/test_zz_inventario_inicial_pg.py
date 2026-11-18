@@ -113,7 +113,7 @@ def test_un_saldo_inicial_manual_espera_a_la_confirmacion_y_queda_despues(monkey
     assert esperas[0] > 0.5, esperas          # esperó a que la confirmación soltara el candado
     with company_context(empresa):
         assert inventario_inicial.saldos_sin_efecto(Apertura.objects.get(pk=apertura.pk)) == {
-            'anulados': [], 'reemplazados': [producto.pk]}   # y la cobertura lo sabrá
+            'anulados': [], 'reemplazados': [producto.pk], 'desfasados': []}   # y la cobertura lo sabrá
 
 
 @pytest.mark.tiempos

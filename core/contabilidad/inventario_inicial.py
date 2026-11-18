@@ -369,10 +369,19 @@ def anular_del_kardex(request, apertura, motivo):
 
 
 def saldos_sin_efecto(apertura):
-    """Productos cuyo saldo inicial de la apertura ya no cuenta en el kardex: `{"anulados": [producto_id],
-    "reemplazados": [producto_id]}` (reemplazado = otro saldo inicial vigente posterior, que el kardex usa en su lugar:
-    fecha mayor, o la misma y registrado después). Para la cobertura del inventario (`parcial`). Dos consultas."""
-    propios = {fila['producto_id']: fila for fila in movimientos_de(apertura).values('pk', 'producto_id', 'fecha', 'anulado_en')}
+    """Después de confirmar con `reiniciar_kardex`: los productos cuyo saldo inicial de la apertura ya no dice lo que dice
+    el detalle vigente. `{"anulados": [producto_id], "reemplazados": [producto_id], "desfasados": [producto_id]}`:
+    anulado (su movimiento se anuló); reemplazado (otro saldo inicial vigente posterior, que el kardex usa en su lugar:
+    fecha mayor, o la misma y registrado después); desfasado (el detalle vigente cambió después de confirmar: un producto o
+    un almacén agregado, o uno anulado, y su saldo del kardex falta o tiene otra cantidad u otro costo; agregar o anular un
+    auxiliar no crea ni cambia movimientos del kardex: regla 1 de la Parte C). Para la cobertura del inventario
+    (`parcial`) y los avisos de los auxiliares. Con `solo_conciliar`, o sin confirmar, las tres vacías. Cuatro consultas."""
+    from core.contabilidad.modelos_apertura import CONFIRMADA
+    vacio = {'anulados': [], 'reemplazados': [], 'desfasados': []}
+    if apertura.inventario_modo != REINICIAR_KARDEX or apertura.estado != CONFIRMADA:
+        return vacio
+    propios = {fila['producto_id']: fila for fila in movimientos_de(apertura).values(
+        'pk', 'producto_id', 'fecha', 'cantidad', 'costo_unitario', 'anulado_en')}
     anulados = sorted(pk for pk, fila in propios.items() if fila['anulado_en'] is not None)
     vigentes = {pk: fila for pk, fila in propios.items() if fila['anulado_en'] is None}
     reemplazados = set()
@@ -384,4 +393,9 @@ def saldos_sin_efecto(apertura):
             propio = vigentes[producto_id]
             if (fecha, pk) > (propio['fecha'], propio['pk']):
                 reemplazados.add(producto_id)
-    return {'anulados': anulados, 'reemplazados': sorted(reemplazados)}
+    detalle = existencias(apertura)
+    desfasados = sorted(
+        {pk for pk, p in detalle.items() if pk not in vigentes and pk not in anulados
+         or pk in vigentes and (vigentes[pk]['cantidad'], vigentes[pk]['costo_unitario']) != (p.cantidad, p.costo)}
+        | {pk for pk in vigentes if pk not in detalle})
+    return {'anulados': anulados, 'reemplazados': sorted(reemplazados), 'desfasados': desfasados}

@@ -401,13 +401,35 @@ class TestDespuesDeConfirmar:
     def test_saldos_sin_efecto(self, empresa, cuentas, producto, otro):
         apertura = self.confirmada(empresa, cuentas, [(producto, 10, '200'), (otro, 5, '10')])
         sin_efecto = lambda: en(empresa, lambda: inventario_inicial.saldos_sin_efecto(apertura))  # noqa: E731
-        assert sin_efecto() == {'anulados': [], 'reemplazados': []}
+        assert sin_efecto() == {'anulados': [], 'reemplazados': [], 'desfasados': []}
         ai.saldo_manual(empresa, producto, 3, '100', DESDE)   # el mismo día, registrado después: el kardex usa este
         ai.saldo_manual(empresa, otro, 3, '100', CORTE)        # anterior: no lo reemplaza
-        assert sin_efecto() == {'anulados': [], 'reemplazados': [producto.pk]}
+        assert sin_efecto() == {'anulados': [], 'reemplazados': [producto.pk], 'desfasados': []}
         with company_context(empresa):
             inventario_inicial.anular_del_kardex(ac.peticion(ac.confirmador(empresa), empresa), apertura, 'Prueba')
-        assert sin_efecto() == {'anulados': sorted([producto.pk, otro.pk]), 'reemplazados': []}
+        assert sin_efecto() == {'anulados': sorted([producto.pk, otro.pk]), 'reemplazados': [], 'desfasados': []}
+
+    def test_el_detalle_cambiado_despues_de_confirmar_queda_desfasado(self, empresa, cuentas, producto, otro):
+        """Agregar o anular un auxiliar después de confirmar no toca el kardex (Parte C, regla 1): se sabe qué saldo
+        inicial de la apertura ya no dice lo que dice el detalle."""
+        apertura = self.confirmada(empresa, cuentas, [(producto, 6, '200'), (otro, 5, '10')])
+        tercero = ayuda_compras.crear_producto(empresa, 'INV3', stock=2)
+        linea = ac.linea_de(empresa, apertura, cuentas['inventario'])
+        antes = [(m.pk, m.cantidad) for m in ai.movimientos(empresa, apertura)]
+        ac.auxiliar_de_inventario(empresa, linea, producto, 4, '200', almacen='bodega norte')   # otro almacén
+        ac.auxiliar_de_inventario(empresa, linea, tercero, 2, '50')                             # otro producto
+        with company_context(empresa):
+            AuxiliarApertura.objects.filter(apertura=apertura, producto_id=otro.pk).update(
+                estado='anulado', anulado_en=timezone.now(), anulado_por_nombre='prueba', motivo_anulacion='No estaba')
+            desfase = inventario_inicial.saldos_sin_efecto(apertura)
+        assert desfase == {'anulados': [], 'reemplazados': [], 'desfasados': sorted([producto.pk, otro.pk, tercero.pk])}
+        assert [(m.pk, m.cantidad) for m in ai.movimientos(empresa, apertura)] == antes   # el kardex no cambió
+
+    def test_sin_reiniciar_el_kardex_no_hay_saldos_que_vigilar(self, empresa, cuentas, producto):
+        apertura, _ = ai.apertura_con_inventario(empresa, cuentas, [(producto, 10, '200')])
+        apertura, _ = ac.confirmar(empresa, apertura)
+        assert en(empresa, lambda: inventario_inicial.saldos_sin_efecto(apertura)) == {
+            'anulados': [], 'reemplazados': [], 'desfasados': []}
 
     def test_conciliacion_despues_de_confirmar(self, empresa, cuentas, producto, cliente):
         apertura = self.confirmada(empresa, cuentas, [(producto, 10, '200')])
