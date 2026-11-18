@@ -34,6 +34,7 @@ from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from core.contabilidad import apertura as servicio
+from core.contabilidad import construccion
 from core.contabilidad import reportes
 from core.contabilidad.models import (Apertura, Asiento, AuxiliarApertura, Cuenta, EventoApertura, InicioContable,
                                       LineaApertura, LineaAsiento, MovimientoManual, PeriodoContable, RespaldoApertura,
@@ -741,7 +742,9 @@ class TestEstados:
         capacidades_ = leer(web, f'{API}{apertura["id"]}/', empresa)['capacidades']
         assert {a for a, v in capacidades_.items() if v} == {'validar', 'devolver', 'confirmar', 'descartar'}
         confirmada(web, empresa, en_revision)
-        assert not any(leer(web, f'{API}{apertura["id"]}/', empresa)['capacidades'].values())
+        # Confirmada: solo las acciones del corte 2 que su paquete ya publicó (construccion.DE_ACCIONES), p. ej. cobrar (P4).
+        anunciadas = {a for a, v in leer(web, f'{API}{apertura["id"]}/', empresa)['capacidades'].items() if v}
+        assert anunciadas == set(construccion.DE_ACCIONES) - servicio.sin_construir()
 
     def test_etapa_en_revision(self, web, empresa, cuentas):
         enviada(web, empresa, balance(cuentas))
