@@ -9,6 +9,9 @@ tests/test_paginas_contables.py; aquí va lo propio de estas dos:
 - lo que arma el JavaScript (el alta, la clase y el auxiliar después del alta, un cambio, el mapeo y la confirmación) lo
   acepta la API real, y lo que la API responde a un archivo inválido (P9: `errores.archivo`), a un 413 de nginx y a la
   vista previa es lo que la pantalla pinta (con Node; sin él se omiten);
+- con dos empresas, la pantalla de una ni ve ni cambia lo de la otra, y lo que envía la pestaña de la empresa anterior
+  después de un cambio de empresa es 409 `empresa_cambiada` (en PostgreSQL, con la seguridad por filas:
+  `pytest_pg.sh … tests/test_pagina_cuentas.py`);
 - la hoja propia, toda bajo la raíz de su página.
 
 Cómo se ven y se usan de verdad (360 y 1280 px, errores, 413, sesión caducada, empresa cambiada) lo comprueba el guion de
@@ -23,14 +26,16 @@ from pathlib import Path
 
 import pytest
 from django.conf import settings
+from django.contrib.auth.models import Group
 from django.contrib.staticfiles import finders
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.urls import resolve
 
 from core.contabilidad import importar_cuentas, lectura_tabular, paginas
 from core.contabilidad.models import (AUXILIARES_CUENTA, CLASES_CUENTA, CODIGO_CUENTA_MAX, DUPLICADAS_IMPORTACION,
-                                      NOMBRE_CUENTA_MAX, TIPOS_CUENTA)
-from core.tenancy.models import ROLE_ACCOUNTANT, ROLE_OWNER
+                                      NOMBRE_CUENTA_MAX, TIPOS_CUENTA, Cuenta, ImportacionCuentas)
+from core.tenancy.context import company_context
+from core.tenancy.models import ROLE_ACCOUNTANT, ROLE_OWNER, Membership
 from tests import ayudas_contables as ac
 from tests import helpers
 
@@ -379,6 +384,42 @@ class TestConLaApi:
         texto = r.json()['errores']['archivo']
         assert js(f'C.erroresDelArchivo({clasificada(r)})') == {'archivo': texto}
         assert js(f'{clasificada(r)}.tipo') == 'validacion'
+
+    def test_dos_empresas_cada_pantalla_ve_y_cambia_solo_lo_suyo(self, client, empresa, empresa_b):
+        """La lista que pinta la pantalla de una empresa no trae nada de la otra, y un cambio armado por el guion con el id
+        de una cuenta de la otra es 404, que la pantalla trata como «no existe» (con PostgreSQL, la seguridad por filas)."""
+        plan_a = ac.plan_minimo(empresa)
+        ac.plan_minimo(empresa_b)
+        entrar(client, empresa_b)
+        lista = client.get(f'{API}cuentas/?empresa={empresa_b.pk}').json()['cuentas']
+        assert len(lista) == len(ac.PLAN_MINIMO) and not {c['id'] for c in lista} & {c.pk for c in plan_a.values()}
+        caja = plan_a['caja']
+        ajena = {'id': caja.pk, 'codigo': caja.codigo, 'nombre': caja.nombre, 'padre_id': caja.padre_id, 'tipo': caja.tipo,
+                 'activa': True, 'clase': caja.clase, 'auxiliar': caja.auxiliar, 'hijas': 0, 'version': caja.version}
+        datos = js(f"C.cambios({json.dumps(ajena)}, {{nombre: 'Caja de otra empresa'}})")
+        r = enviar(client, empresa_b, f'cuentas/{caja.pk}/', {**datos, 'version': caja.version}, 'patch')
+        assert (r.status_code, r.json()['codigo']) == (404, 'cuenta')
+        assert js(f'{clasificada(r)}.tipo') == 'no_existe'
+        with company_context(empresa):
+            assert Cuenta.objects.get(pk=caja.pk).nombre == 'Caja'
+
+    def test_un_envio_de_la_pestana_de_otra_empresa_es_409_y_no_se_pinta_en_el_archivo(self, client, empresa, empresa_b):
+        """Cambio de empresa: la pestaña de DEMOSTRACIÓN envía (alta y subida) después de que otra pestaña pasó a OTRA-DEMO.
+        La API responde 409 `empresa_cambiada` sin guardar nada; la pantalla ofrece recargar la empresa activa y no lo
+        toma por un error del archivo."""
+        usuario = entrar(client, empresa)
+        Membership.objects.create(user=usuario, company=empresa_b, group=Group.objects.get(name=ROLE_OWNER))
+        client.post('/empresas/cambiar/', {'company': empresa_b.pk})
+        alta = js("C.datosDelAlta({codigo: '9', nombre: 'Cuenta ficticia', tipo: 'grupo', padre_id: ''})")
+        r = enviar(client, empresa, 'cuentas/', {**alta, 'clave': 'u1-otra-pestana-1'})   # la empresa de su pestaña: A
+        subida = subir(client, empresa, 'Código;Nombre\r\n9;Cuenta ficticia\r\n'.encode())
+        for respuesta in (r, subida):
+            assert (respuesta.status_code, respuesta.json()['codigo']) == (409, 'empresa_cambiada')
+            assert js(f'(r => [r.tipo, r.recargar])({clasificada(respuesta)})') == ['empresa', True]
+        assert js(f'C.erroresDelArchivo({clasificada(subida)})') is None
+        for una in (empresa, empresa_b):
+            with company_context(una):
+                assert not Cuenta.objects.exists() and not ImportacionCuentas.objects.exists()
 
     def test_el_413_de_nginx_tambien_se_pinta_en_el_archivo(self):
         texto = js("A.TEXTOS.grande")
