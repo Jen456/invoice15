@@ -4,7 +4,7 @@
    Todo lo común sale de window.FpContable (static/contabilidad/js/api.js): empresa en la consulta y en el cuerpo, CSRF,
    archivos, respuestas que no son JSON, 409, errores por campo, claves de envío y formato de importes y fechas. Aquí no se
    llama a fetch ni se vuelve a escribir nada de eso. La regla del botón «Reversar» y lo que se envía están en
-   libro_comun.js (window.FpLibro: `puedeReversar`, `datosDelReverso`, `erroresDelReverso`). */
+   libro_comun.js (window.FpLibro: `accionesDeLaFicha`, `datosDelReverso`, `erroresDelReverso`). */
 (function () {
     'use strict';
     const fp = window.FpContable;
@@ -15,7 +15,6 @@
     const $ = function (selector) { return raiz.querySelector(selector); };
     const id = fp.pagina && fp.pagina.parametros ? fp.pagina.parametros.id : null;
     const funciones = (fp.pagina && fp.pagina.funciones) || {};
-    const manuales = funciones.asientos_manuales || {acciones: {}};
     const formulario = $('[data-fp-reverso]');
     const abrir = $('[data-fp-abrir-reverso]');
     // Una clave para el reverso: la misma en cada reintento (red, 5xx, 409 `reintentar`, un error de campo) y otra
@@ -102,17 +101,15 @@
         $('[data-fp-lineas]').hidden = false;
     }
 
+    // Qué se pinta lo decide FpLibro.accionesDeLaFicha (el botón y el porqué); aquí solo se aplica.
     function pintarAcciones(a) {
-        const puede = L.puedeReversar(funciones, a);
+        const acciones = L.accionesDeLaFicha(funciones, a);
         const motivo = $('[data-fp-no-reversa]');
-        let texto = '';
-        if (manuales.acciones.reversar && !puede) texto = L.porQueNoSeReversa(a);
-        else if (!manuales.acciones.reversar && L.reversable(a) && manuales.estado === 'modulo_pendiente') texto = manuales.texto;
-        motivo.textContent = texto || '';
-        motivo.hidden = !texto;
-        $('[data-fp-botones]').hidden = !puede;
-        if (!puede) cerrarReverso(false);
-        $('[data-fp-acciones]').hidden = !puede && !texto;
+        motivo.textContent = acciones.texto || '';
+        motivo.hidden = !acciones.texto;
+        $('[data-fp-botones]').hidden = !acciones.boton;
+        if (!acciones.boton) cerrarReverso(false);
+        $('[data-fp-acciones]').hidden = !acciones.boton && !acciones.texto;
     }
 
     function pintarNavegacion(a) {

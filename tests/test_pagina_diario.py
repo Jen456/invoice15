@@ -6,10 +6,11 @@ tests/test_paginas_contables.py; aquí va lo propio de estas tres:
 
 - los filtros del diario y el formulario del reverso llevan los nombres que lee la API (y ninguno más), los tipos son los
   del modelo y las rutas del guion (libro_comun.js, `RUTAS`) son las del servidor; la del reverso, la reservada a P6;
-- la regla del botón «Reversar» (`reversable`, `puedeReversar`) da lo mismo que el servidor con asientos reales (apertura,
-  cobro de la cartera inicial, manual, reverso, reversado, ajuste) y con cada rol; con la ruta de P6 unida, lo que arma la
-  pantalla lo acepta la ruta y lo que rechaza va al campo o a la caja de mensajes que toca (sin P6 esas pruebas se omiten:
-  se comprueban al unir);
+- la regla del botón «Reversar» (`reversable`, `puedeReversar` y lo que pinta la ficha, `accionesDeLaFicha`) da lo mismo
+  que el servidor con asientos reales (apertura, cobro de la cartera inicial, manual, reverso, reversado, ajuste) y con cada
+  rol (que asiento.js la aplica lo prueba tests/frontend/libro.test.cjs, con la pantalla cargada); con la ruta de P6 unida,
+  lo que arma la pantalla lo acepta la ruta y lo que rechaza va al campo o a la caja de mensajes que toca (sin P6 esas
+  pruebas se omiten: se comprueban al unir);
 - los pasos del inicio salen de GET inicio/ en cada etapa de la apertura y cada enlace lleva a una página que el rol abre;
   el del asiento inicial, al diario del corte con solo la apertura; con una apertura sin saldos confirmada (sin asiento
   inicial) no se dice que la confirmación lo registró;
@@ -276,7 +277,7 @@ class TestPlantillas:
     def test_el_reverso_va_con_su_clave_y_el_boton_con_su_regla(self):
         codigo = codigo_sin_comentarios(JS / 'asiento.js')
         assert "fp.enviar(L.ruta('reversar', id)" in codigo and 'clavero: clavero' in codigo
-        assert 'L.puedeReversar(funciones, a)' in codigo and 'L.erroresDelReverso(r)' in codigo
+        assert 'L.accionesDeLaFicha(funciones, a)' in codigo and 'L.erroresDelReverso(r)' in codigo
         assert 'fp.ocupado(formulario' in codigo   # el doble clic no manda dos
 
     @con_node
@@ -330,6 +331,35 @@ class TestBotonReversar:
         funciones = datos_de(client.get(url('asiento', id=hechos['manual'].pk)))['funciones']
         assert funciones['asientos_manuales']['estado'] == 'modulo_pendiente'
         assert js(f'L.puedeReversar({json.dumps(funciones)}, {json.dumps(manual)})') is False
+
+    @pytest.mark.parametrize('construido', [True, False], ids=['con_p6', 'sin_p6'])
+    @pytest.mark.parametrize('rol', [ROLE_OWNER, ROLE_ACCOUNTANT, ROLE_READONLY])
+    def test_lo_que_pinta_la_ficha_con_cada_asiento_y_cada_rol(self, client, empresa, monkeypatch, rol, construido):
+        """`accionesDeLaFicha` (lo que asiento.js aplica) con las funciones que recibe la página y los asientos de GET
+        diario/<id>/: el botón solo en el manual vigente y en el ajuste sin origen, y solo con la acción `reversar`; el
+        porqué en los demás si el rol reversa; sin P6, el texto «en construcción» solo donde habría botón; Consulta, nada."""
+        from core.contabilidad import vistas_asientos
+        hechos = libro(empresa)
+        entrar(client, empresa, rol)
+        monkeypatch.setattr(vistas_asientos, 'CONSTRUIDO', ('asientos_manuales',) if construido else (), raising=False)
+        funciones = datos_de(client.get(url('asiento', id=hechos['manual'].pk)))['funciones']
+        manuales = funciones['asientos_manuales']
+        reversa = bool(manuales['acciones'].get('reversar'))
+        assert reversa is (construido and rol != ROLE_READONLY)
+        admite = {'apertura': False, 'cobro': False, 'manual': True, 'reversado': False, 'reverso': False, 'ajuste': True}
+        for clave, lo_admite in admite.items():
+            asiento = json.dumps(asiento_de(client, empresa, hechos[clave]))
+            acciones, porque = js(f'[L.accionesDeLaFicha({json.dumps(funciones)}, {asiento}), L.porQueNoSeReversa({asiento})]')
+            assert acciones['boton'] is (reversa and lo_admite), (clave, acciones)
+            if reversa:
+                esperado = None if lo_admite else porque
+            elif manuales['estado'] == 'modulo_pendiente' and lo_admite:
+                esperado = manuales['texto']
+            else:
+                esperado = None
+            assert acciones['texto'] == esperado, (clave, acciones)
+        if not construido:
+            assert manuales['estado'] == 'modulo_pendiente' and manuales['texto']
 
     def test_con_el_plan_vencido_no_hay_boton(self, client, empresa, monkeypatch):
         from core.contabilidad import vistas_asientos

@@ -55,6 +55,20 @@ test('el botón pide además la acción reversar del rol, que sin P6, con Consul
     assert.equal(L.puedeReversar(funciones(true), COBRO), false);
 });
 
+test('la sección «Corregir este asiento»: el botón solo si se puede; si no, por qué, o nada', () => {
+    assert.deepEqual(L.accionesDeLaFicha(funciones(true), asiento()), {boton: true, texto: null});
+    for (const a of [APERTURA, COBRO, REVERSO, REVERSADO]) {
+        assert.deepEqual(L.accionesDeLaFicha(funciones(true), a), {boton: false, texto: L.porQueNoSeReversa(a)}, a.tipo);
+    }
+    assert.match(L.accionesDeLaFicha(funciones(true), APERTURA).texto, /apertura contable/);
+    assert.deepEqual(L.accionesDeLaFicha(funciones(false), asiento()), {boton: false, texto: null});   // Consulta, plan vencido
+    const sinP6 = {asientos_manuales: {estado: 'modulo_pendiente', texto: 'Los asientos manuales están en construcción.',
+        acciones: {ver: false}}};
+    assert.deepEqual(L.accionesDeLaFicha(sinP6, asiento()), {boton: false, texto: 'Los asientos manuales están en construcción.'});
+    assert.deepEqual(L.accionesDeLaFicha(sinP6, APERTURA), {boton: false, texto: null});
+    assert.deepEqual(L.accionesDeLaFicha({}, asiento()), {boton: false, texto: null});
+});
+
 test('por qué no se reversa: un texto por caso, y null si se puede', () => {
     assert.equal(L.porQueNoSeReversa(asiento()), null);
     assert.match(L.porQueNoSeReversa(APERTURA), /apertura contable/);
@@ -261,4 +275,136 @@ test('las etapas y las comprobaciones del libro con su nombre', () => {
     assert.equal(L.detalleDeComprobacion({asiento: {id: 1, numero: '2026-000001'}, debe: '10.00', haber: '9.00'}),
         'debe: 10.00 · haber: 9.00');
     assert.equal(L.detalleDeComprobacion({vigentes: 2, de_la_apertura_confirmada: null}), 'vigentes: 2 · de la apertura confirmada: null');
+});
+
+// ---------------------------------------------------------------- las pantallas, con un documento de mentira
+//
+// asiento.js y diario.js cargados con `vm.runInNewContext`, sin navegador: un `FpContable` de mentira que apunta lo que
+// se pide a la API y responde lo que diga cada prueba, el `FpLibro` de verdad y un documento con solo lo que tocan las
+// pantallas (`hidden`, `value`, `textContent`, hijos y `click`). Lo que se comprueba es lo que queda a la vista.
+
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const GUIONES = path.join(__dirname, '../../static/contabilidad/js');
+const RAICES = {'asiento.js': 'fpAsiento', 'diario.js': 'fpDiario'};
+// Lo que las plantillas dejan visible al cargar (lo demás empieza oculto, con `hidden`).
+const VISIBLES = ['[data-fp-cargando]'];
+const CAMPOS = {'[data-fp-filtros]': ['desde', 'hasta', 'tipo', 'cuenta'], '[data-fp-integridad]': ['anio'],
+    '[data-fp-reverso]': ['motivo', 'fecha']};
+
+class Elemento {
+    constructor(etiqueta) {
+        this.etiqueta = etiqueta;
+        this.atributos = {};
+        this.hijos = [];
+        this.hidden = false;
+        this.disabled = false;
+        this.value = '';
+        this.oyentes = {};
+        this.texto = '';
+    }
+    get firstChild() { return this.hijos[0] || null; }
+    get options() { return this.hijos; }
+    appendChild(hijo) { this.hijos.push(hijo); return hijo; }
+    append(...hijos) { hijos.forEach(h => this.appendChild(h)); }
+    removeChild(hijo) { this.hijos.splice(this.hijos.indexOf(hijo), 1); return hijo; }
+    set textContent(texto) { this.hijos = []; this.texto = String(texto); }
+    get textContent() { return this.texto + this.hijos.map(h => (typeof h === 'string' ? h : h.textContent)).join(''); }
+    setAttribute(nombre, valor) { this.atributos[nombre] = String(valor); }
+    getAttribute(nombre) { return nombre in this.atributos ? this.atributos[nombre] : null; }
+    removeAttribute(nombre) { delete this.atributos[nombre]; }
+    addEventListener(evento, fn) { (this.oyentes[evento] = this.oyentes[evento] || []).push(fn); }
+    click() { (this.oyentes.click || []).forEach(fn => fn.call(this, {preventDefault() {}, target: this})); }
+    focus() {}
+    reset() {}
+    // Los descendientes que cumplen `cumple`, en orden.
+    buscar(cumple) {
+        return this.hijos.filter(h => typeof h !== 'string').flatMap(h => (cumple(h) ? [h] : []).concat(h.buscar(cumple)));
+    }
+}
+
+// El `fp.nodo` de api.js, sobre Elemento.
+function nodo(etiqueta, atributos, hijos) {
+    const e = new Elemento(etiqueta);
+    Object.entries(atributos || {}).forEach(([nombre, valor]) => {
+        if (valor === null || valor === undefined || valor === false) return;
+        if (nombre === 'text') e.textContent = valor;
+        else if (nombre === 'value') e.value = String(valor);
+        else if (nombre === 'hidden') e.hidden = !!valor;
+        else if (nombre.startsWith('on') && typeof valor === 'function') e.addEventListener(nombre.slice(2), valor);
+        else e.setAttribute(nombre, valor === true ? '' : valor);
+    });
+    (hijos || []).forEach(h => { if (h !== null && h !== undefined && h !== false) e.appendChild(h); });
+    return e;
+}
+
+/* Carga `guion` con la URL `busqueda`, las `funciones` de la página y `responder(ruta, consulta)` como API. Devuelve
+   `{$, pedidos, ventana}`: `$` da el elemento de la plantilla por su selector (siempre el mismo); `pedidos`, cada GET. */
+function pantalla(guion, {busqueda = '', funciones: deLaPagina = {}, parametros = {}, responder}) {
+    const partes = {};
+    const raiz = new Elemento('div');
+    raiz.querySelector = selector => {
+        if (!partes[selector]) {
+            const e = partes[selector] = new Elemento('x');
+            e.hidden = !VISIBLES.includes(selector);
+            (CAMPOS[selector] || []).forEach(campo => { e[campo] = new Elemento('input'); });
+        }
+        return partes[selector];
+    };
+    const mensaje = new Elemento('div');
+    const pedidos = [];
+    const fp = {
+        pagina: {parametros, funciones: deLaPagina, clave_sugerida: 'clave-de-prueba-0001'},
+        nodo, formato: {fecha: x => x, fechaHora: x => x, importe: x => x},
+        clavero: () => ({}),
+        paginaUrl: (codigo, ps, consulta) => `/${codigo}/${JSON.stringify([ps || null, consulta || null])}`,
+        leer: async (ruta, consulta = {}) => { pedidos.push({ruta, consulta: {...consulta}}); return responder(ruta, consulta); },
+        enviar: async () => ({ok: false, tipo: 'red', texto: 'Sin red.'}),
+        avisar: () => mensaje, avisarDe: r => r, pintarErrores: () => [], quitarErrores: () => {},
+        ocupado: async (contenedor, tarea) => tarea(),
+    };
+    const ventana = {FpContable: fp, FpLibro: L, url: null,
+        location: {search: busqueda, pathname: '/contabilidad/diario/'},
+        history: {replaceState: (estado, titulo, url) => { ventana.url = url; }}};
+    const documento = {getElementById: id => (id === 'fpContableMensaje' ? mensaje : id === RAICES[guion] ? raiz : null)};
+    vm.runInNewContext(fs.readFileSync(path.join(GUIONES, guion), 'utf8'), {window: ventana, document: documento});
+    return {$: selector => raiz.querySelector(selector), pedidos, ventana};
+}
+
+async function sinPendientes() {
+    for (let i = 0; i < 20; i++) await new Promise(listo => setImmediate(listo));
+}
+
+test('la ficha (asiento.js) pinta «Reversar» solo en el asiento que lo admite y con el rol que puede', async () => {
+    const sinP6 = {asientos_manuales: {estado: 'modulo_pendiente', texto: 'Los asientos manuales están en construcción.',
+        acciones: {ver: false}}};
+    // [asiento, funciones, botón visible, texto del porqué (o null), sección visible]
+    const casos = [
+        [asiento(), funciones(true), true, null, true],
+        [APERTURA, funciones(true), false, /apertura contable/, true],
+        [COBRO, funciones(true), false, /cartera inicial/, true],
+        [REVERSO, funciones(true), false, /Es un reverso/, true],
+        [REVERSADO, funciones(true), false, /ya está reversado/, true],
+        [asiento(), funciones(false), false, null, false],                 // Consulta o plan vencido
+        [APERTURA, funciones(false), false, null, false],
+        [asiento(), sinP6, false, /en construcción/, true],              // sin P6 unido
+    ];
+    for (const [a, deLaPagina, boton, texto, seccion] of casos) {
+        const p = pantalla('asiento.js', {parametros: {id: a.id}, funciones: deLaPagina,
+            responder: () => ({ok: true, datos: {asiento: a}})});
+        await sinPendientes();
+        const caso = `${a.tipo}/${a.estado} reversar=${!!deLaPagina.asientos_manuales.acciones.reversar}`;
+        assert.equal(p.$('[data-fp-ficha]').hidden, false, caso);
+        assert.equal(p.$('[data-fp-botones]').hidden, !boton, caso);
+        assert.equal(p.$('[data-fp-acciones]').hidden, !seccion, caso);
+        const motivo = p.$('[data-fp-no-reversa]');
+        if (texto) {
+            assert.equal(motivo.hidden, false, caso);
+            assert.match(motivo.textContent, texto, caso);
+        } else {
+            assert.equal(motivo.hidden, true, caso);
+        }
+        if (!boton) assert.equal(p.$('[data-fp-reverso]').hidden, true, caso);
+    }
 });

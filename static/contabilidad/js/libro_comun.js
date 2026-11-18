@@ -87,6 +87,20 @@
         return !!(f && f.acciones && f.acciones.reversar) && reversable(asiento);
     }
 
+    /* Lo que pinta la sección «Corregir este asiento» de la ficha: `{boton, texto}`. `boton`: el botón «Reversar»
+       (`puedeReversar`). `texto`: por qué no, si el rol puede reversar y este asiento no lo admite; el texto «en
+       construcción» de la función, si todavía no está (P6 sin unir) y el asiento lo admitiría; null en lo demás (Consulta,
+       plan vencido: ni botón ni explicación). La sección se oculta sin botón ni texto. asiento.js solo aplica esto. */
+    function accionesDeLaFicha(funciones, asiento) {
+        const f = (funciones && funciones.asientos_manuales) || {};
+        const reversar = !!(f.acciones && f.acciones.reversar);
+        const boton = puedeReversar(funciones, asiento);
+        let texto = null;
+        if (reversar && !boton) texto = porQueNoSeReversa(asiento);
+        else if (!reversar && reversable(asiento) && f.estado === 'modulo_pendiente') texto = f.texto || null;
+        return {boton: boton, texto: texto || null};
+    }
+
     /* Por qué un asiento no se reversa desde aquí (null si se puede): texto de pantalla, no regla. */
     function porQueNoSeReversa(asiento) {
         if (!asiento || reversable(asiento)) return null;
@@ -452,7 +466,8 @@
         RUTAS: RUTAS, TIPOS: TIPOS, ESTADOS: ESTADOS, REVERSABLES: REVERSABLES, POR_PAGINA: POR_PAGINA, FILTROS: FILTROS,
         COMPROBACIONES: COMPROBACIONES, ESTADOS_DEL_PASO: ESTADOS_DEL_PASO,
         ruta: ruta, plural: plural, tipoDe: tipoDe, estadoDe: estadoDe,
-        reversable: reversable, puedeReversar: puedeReversar, porQueNoSeReversa: porQueNoSeReversa,
+        reversable: reversable, puedeReversar: puedeReversar, accionesDeLaFicha: accionesDeLaFicha,
+        porQueNoSeReversa: porQueNoSeReversa,
         datosDelReverso: datosDelReverso, erroresDelReverso: erroresDelReverso,
         textoDelOrigen: textoDelOrigen, enlaceDelOrigen: enlaceDelOrigen,
         cuadra: cuadra, tercero: tercero, documento: documento,
