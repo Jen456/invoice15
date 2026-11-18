@@ -683,12 +683,28 @@ class TestDetalleDeLaCuenta:
         assert {l['id']: l for l in leer(web, ruta, empresa)['lineas']} == antes
         assert 'detalle_distinto_de_la_cuenta' not in self.avisos(web)
 
+    def test_el_aviso_cuenta_las_cuentas_distintas(self, web, empresa, cuentas):
+        """REV-P8-2: el aviso de capacidades dice cuántas líneas de la apertura confirmada difieren de su cuenta (el texto
+        con esa cantidad) y baja cuando una vuelve a coincidir."""
+        from core.contabilidad import cuentas as plan
+        apertura = enviada(web, empresa, balance(cuentas))
+        confirmada(web, empresa, apertura)
+        assert self.patch_auxiliar(web, empresa, cuentas['caja'], 'cliente').status_code == 200
+        assert self.patch_auxiliar(web, empresa, cuentas['capital'], 'tributario').status_code == 200
+        aviso = self.avisos(web)['detalle_distinto_de_la_cuenta']
+        assert (aviso['cantidad'], aviso['texto']) == (2, plan.TEXTOS['detalle_distinto_de_la_cuenta'].format(n=2))
+        assert self.patch_auxiliar(web, empresa, cuentas['capital'], '').status_code == 200
+        aviso = self.avisos(web)['detalle_distinto_de_la_cuenta']
+        assert (aviso['cantidad'], aviso['texto']) == (1, plan.TEXTOS['detalle_distinto_de_la_cuenta'].format(n=1))
+
     def test_sin_apertura_confirmada_que_la_tenga_no_hay_rastro(self, web, empresa, cuentas):
         """En borrador y en revisión el cambio sigue como siempre (vale el auxiliar de la cuenta: sin evento, sin aviso y
         la línea con su forma de preparación); confirmada, tampoco deja rastro una cuenta que no está en la apertura."""
         apertura = preparada(web, empresa, balance(cuentas))
         respuesta = self.patch_auxiliar(web, empresa, cuentas['caja'], 'cliente', motivo='Todavía en borrador.')
         assert respuesta.status_code == 200 and respuesta.json() == {'cuenta': respuesta.json()['cuenta']}   # sin avisos
+        # la copia del mapeo ('') ya difiere de la cuenta, pero en borrador vale la cuenta: tampoco hay aviso (REV-P8-2)
+        assert 'detalle_distinto_de_la_cuenta' not in self.avisos(web)
         lineas = leer(web, f'{API}{apertura["id"]}/lineas/', empresa)['lineas']
         assert all('detalle_difiere' not in l and 'auxiliar_de_la_cuenta' not in l for l in lineas)
         en_revision = accion(web, empresa, apertura, 'enviar', version=apertura['version']).json()['apertura']
