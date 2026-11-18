@@ -15,7 +15,7 @@ from datetime import date
 from types import SimpleNamespace
 
 import pytest
-from django.contrib.auth.models import Group
+from django.contrib.auth.models import Group, Permission
 from django.db import connection, connections
 
 from core.contabilidad import mayor
@@ -34,15 +34,25 @@ ENERO = {'desde': '2026-01-01', 'hasta': '2026-01-31'}
 
 
 @pytest.fixture
-def libro(client):
+def propietario():
+    """El rol con lo que estas rutas piden: una prueba transaccional anterior vació la base (planes, roles y repartos de
+    las migraciones incluidos; los permisos los vuelve a crear la propia limpieza)."""
+    helpers.restaurar_planes()
+    grupo, _ = Group.objects.get_or_create(name=ROLE_OWNER)
+    grupo.permissions.add(*Permission.objects.filter(codename='view_asiento'))
+    return grupo
+
+
+@pytest.fixture
+def libro(client, propietario):
     """DEMOSTRACIÓN con el plan mínimo, su inicio por saldos y 100 en Bancos el 05/01/2026, y su propietario en sesión."""
     empresa = helpers.crear_empresa('DEMOSTRACIÓN')
     cuentas = ac.plan_minimo(empresa)
     ac.inicio_directo(empresa)
     ac.contabilizar(empresa, [(cuentas['bancos'], 100, 0), (cuentas['capital'], 0, 100)], fecha=date(2026, 1, 5))
-    usuario = helpers.crear_usuario('mayor.pg.demostracion', empresa, ROLE_OWNER)
+    usuario = helpers.crear_usuario('mayor.pg.demostracion', empresa, propietario)
     helpers.iniciar_sesion(client, usuario, empresa=empresa)
-    return SimpleNamespace(empresa=empresa, c=cuentas, usuario=usuario, client=client)
+    return SimpleNamespace(empresa=empresa, c=cuentas, usuario=usuario, client=client, propietario=propietario)
 
 
 def leer(f, ruta, empresa=None, **consulta):
@@ -114,7 +124,7 @@ def test_seguridad_por_filas_y_cambio_de_empresa(libro, monkeypatch):
     otras = ac.plan_minimo(otra)
     ac.inicio_directo(otra)
     ac.contabilizar(otra, [(otras['bancos'], 900, 0), (otras['capital'], 0, 900)], fecha=date(2026, 1, 5))
-    Membership.objects.create(user=f.usuario, company=otra, group=Group.objects.get(name=ROLE_OWNER))
+    Membership.objects.create(user=f.usuario, company=otra, group=f.propietario)
     # Sin el filtro de empresa del ORM: lo que se lee, lo decide la seguridad por filas de la base.
     for nombre, modelo in (('Cuenta', Cuenta), ('InicioContable', InicioContable), ('LineaAsiento', LineaAsiento),
                            ('SaldoCuentaMes', SaldoCuentaMes)):
