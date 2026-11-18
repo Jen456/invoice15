@@ -345,6 +345,27 @@ class TestCuentasDeControl:
         assert {e['linea_id'] for e in todas if e['efecto'] == 'advertencia'} == {
             a['linea_id'] for a in datos['advertencias'] if a['codigo'] == 'auxiliar_incompleto'} == {credito.pk}
 
+    def test_despues_de_confirmar_lo_incompleto_no_es_una_advertencia(self, web, empresa, cuentas):
+        """Confirmada la apertura (Clientes 3 000 = 2 000 + 1 000), anular la factura de 1 000 (la regla 3 lo admite) deja
+        la cuenta incompleta: se ven su estado y su diferencia, pero no es una advertencia que haya que aceptar (esa
+        apertura ya no se valida ni se confirma). Lo aceptado sigue `aceptada` y lo que sobra, `bloqueo` (regla 2)."""
+        hecha = ac.apertura_con_cartera(empresa, cuentas)
+        lineas = hecha['lineas']
+        en(empresa, lambda: AuxiliarApertura.objects.filter(pk=hecha['facturas'][1].pk).update(
+            estado='anulado', anulado_en=timezone.now(), motivo_anulacion='Factura repetida (prueba).'))
+        datos = ambitos(web, empresa)
+
+        def efecto(entrada):
+            return {k: entrada[k] for k in ('estado', 'diferencia', 'efecto', 'codigo')}
+        assert efecto(de_la_cuenta(datos, lineas['clientes'].pk)) == {
+            'estado': 'incompleto', 'diferencia': '1000.00', 'efecto': None, 'codigo': None}
+        assert efecto(de_la_cuenta(datos, lineas['bancos'].pk)) == {
+            'estado': 'sin_detalle', 'diferencia': '5000.00', 'efecto': 'aceptada', 'codigo': 'detalle_incompleto_aceptado'}
+        assert datos['cartera']['clientes']['estado'] == 'parcial'
+        ac.auxiliar_de_cartera(empresa, lineas['clientes'], '1500.00', vencimiento=VENCE)
+        assert efecto(de_la_cuenta(ambitos(web, empresa), lineas['clientes'].pk)) == {
+            'estado': 'no_concilia', 'diferencia': '-500.00', 'efecto': 'bloqueo', 'codigo': 'auxiliar_no_concilia'}
+
     def test_despues_de_confirmar_sin_tocar_el_libro(self, web, empresa, cuentas):
         """La apertura didáctica confirmada aceptando bancos y proveedores incompletos: la diferencia se sigue viendo
         (`aceptada`), y el detalle que se agrega después (escrito como lo hará el servicio de auxiliares) la cierra sin

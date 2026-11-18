@@ -18,13 +18,15 @@ GET /contabilidad/api/apertura/cobertura/):
   `diferencia = I + J − A` (mayor que cero: falta detallar; menor: sobra). Cada línea sale en `cuentas[]` con su estado y
   con lo que la validación de la apertura hace con ella (`efecto`, `codigo`, los de apertura.evaluar, que es quien decide):
   lo que sobra, o un detalle de otra naturaleza, es el bloqueo `auxiliar_no_concilia`; lo que falta, la advertencia
-  `auxiliar_incompleto` (al confirmar hay que aceptarla línea por línea; aceptada, `aceptada`); un importe desconocido,
-  el bloqueo `importe_pendiente`. El ámbito suma `falta` y `sobra` (null si algún importe es desconocido o no hay líneas).
-  Estado del ámbito: `pendiente` mientras su saldo no tenga detalle; `parcial` con detalle incompleto, que excede la
-  cuenta, de otra naturaleza, con importes pendientes, o (regla 8) con datos que faltan: vencimientos de la cartera,
-  vínculos rotos o que no concilian, el extracto de un banco que falta o que sus partidas no explican (regla 6) y el saldo
-  inicial del kardex anulado o reemplazado por otro posterior; `conciliada` cuando el detalle explica el saldo de cada
-  línea y no le falta nada;
+  `auxiliar_incompleto` (al confirmar hay que aceptarla línea por línea; aceptada, `aceptada`; con la apertura ya
+  confirmada, lo que falta en una línea que no se aceptó no tiene efecto: ya no se valida); un importe desconocido, el
+  bloqueo `importe_pendiente`. El ámbito suma `falta` y `sobra` (null si algún importe es desconocido o no hay líneas).
+  Estado del ámbito: `pendiente` mientras su saldo no tenga detalle y alguna línea lo espere (I + J > 0); `parcial` con
+  detalle incompleto, que excede la cuenta, de otra naturaleza, con importes pendientes, o (regla 8) con datos que
+  faltan: vencimientos de la cartera, vínculos rotos o que no concilian (el saldo de la cuenta en la aplicación al corte,
+  saldos_operativos, no es el saldo inicial), el extracto de un banco que falta o que sus partidas no explican (regla 6) y
+  el saldo inicial del kardex anulado o reemplazado por otro posterior (por producto); `conciliada` cuando el detalle
+  explica el saldo de cada línea y no le falta nada;
 - `tributario`: `saldos_anteriores` es la suma de los auxiliares tributarios vigentes o `null` si no hay ninguno (nunca
   `"0.00"`); `conciliada` la decide el bloque 5. Sus líneas son cuentas de control como las demás (`cuentas[]`, `falta`,
   `sobra`) y lo que validar bloquea en ellas suma las causas `detalle_excede` y `detalle_otra_naturaleza`;
@@ -161,7 +163,7 @@ class Linea:
     """Una línea de la apertura con detalle (una cuenta de control) y lo que su detalle explica. `importe` es I (None si es
     desconocido), `ajustes` J, `detallado` A (todos sus auxiliares vigentes, también los de otra naturaleza: así lo cuenta
     apertura.evaluar), `otra_naturaleza` cuántos auxiliares no son de la naturaleza de la línea y `datos`, por causa de la
-    regla 8, cuántos auxiliares tienen algo que falta."""
+    regla 8, cuántos auxiliares tienen algo que falta. `en_preparacion`: la apertura todavía se valida y se confirma."""
     id: int
     orden: int
     cuenta: dict
@@ -173,6 +175,7 @@ class Linea:
     filas: int = 0
     otra_naturaleza: int = 0
     datos: dict = field(default_factory=dict)
+    en_preparacion: bool = True
 
     @property
     def objetivo(self):
@@ -204,14 +207,19 @@ class Linea:
     @property
     def efecto(self):
         """`(efecto, codigo)`: lo que validar, enviar y confirmar hacen con la línea (apertura.evaluar decide; esto lo
-        dice en la cobertura con el importe de la diferencia)."""
+        dice en la cobertura con el importe de la diferencia). Con la apertura confirmada, lo que falta en una línea que no
+        se aceptó al confirmar (un auxiliar anulado después, que la regla 3 admite) no es una advertencia: esa apertura ya
+        no se valida ni se confirma, y quedan a la vista su estado y su diferencia. Lo que sobra es `bloqueo` siempre
+        (regla 2)."""
         estado = self.estado
         if estado == IMPORTE_PENDIENTE:
             return BLOQUEO, 'importe_pendiente'
         if estado == NO_CONCILIA:
             return BLOQUEO, 'auxiliar_no_concilia'
         if estado in (SIN_DETALLE, INCOMPLETO):
-            return (ACEPTADA, 'detalle_incompleto_aceptado') if self.aceptada else (ADVERTENCIA, 'auxiliar_incompleto')
+            if self.aceptada:
+                return ACEPTADA, 'detalle_incompleto_aceptado'
+            return (ADVERTENCIA, 'auxiliar_incompleto') if self.en_preparacion else (None, None)
         return None, None
 
     def salida(self, ambito):
@@ -308,8 +316,8 @@ def _lineas_con_detalle(apertura):
     docstring del módulo."""
     if apertura is None:
         return {}
-    filas = list(con_detalle(LineaApertura.objects.filter(apertura=apertura, retirada=False),
-                             apertura.estado in EN_PREPARACION).order_by('orden')
+    en_preparacion = apertura.estado in EN_PREPARACION
+    filas = list(con_detalle(LineaApertura.objects.filter(apertura=apertura, retirada=False), en_preparacion).order_by('orden')
                  .values('id', 'orden', 'cuenta_id', 'cuenta__codigo', 'cuenta__nombre', 'detalle_vigente', 'debe', 'haber',
                          'incompleto_aceptado'))
     if not filas:
@@ -318,7 +326,7 @@ def _lineas_con_detalle(apertura):
     lineas = {f['id']: Linea(id=f['id'], orden=f['orden'], detalle=f['detalle_vigente'],
                              cuenta={'id': f['cuenta_id'], 'codigo': f['cuenta__codigo'], 'nombre': f['cuenta__nombre']},
                              importe=importe_de(f['debe'], f['haber']), aceptada=f['incompleto_aceptado'],
-                             ajustes=ajustes.get(f['cuenta_id'], CERO)) for f in filas}
+                             en_preparacion=en_preparacion, ajustes=ajustes.get(f['cuenta_id'], CERO)) for f in filas}
     hace_falta = defaultdict(int)
     for fila in (AuxiliarApertura.objects.filter(apertura=apertura, estado=VIGENTE).values('linea', 'naturaleza').annotate(
             total=Sum('saldo_inicial'), filas=Count('id'),
