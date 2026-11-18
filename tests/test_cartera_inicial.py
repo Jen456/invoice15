@@ -379,6 +379,18 @@ class TestReglas:
         assert rechazo(cobrar(web, empresa, aux, cobro(cuentas, importe='100.00')), 400, 'aplicacion_no_soportada')[
             'errores']['tipo'] == [T['lado']]
         assert leer(web, f'{API}{aux.pk}/', empresa)['auxiliar']['capacidades']['cobrar'] is False
+        # REV-P4-3: el anticipo se lista (sin cobrar), pero no es cartera por cobrar: no suma en los totales (ni en los
+        # de las respuestas de escritura) y no sale entre los pendientes.
+        lista = leer(web, API, empresa)
+        assert lista['totales'] == {'documentos': 2, 'saldo_inicial': '3000.00', 'aplicado': '0.00', 'saldo': '3000.00',
+                                    'sin_detalle': '0.00'}
+        fila = next(d for d in lista['cartera'] if d['id'] == aux.pk)
+        assert (fila['saldo'], fila['capacidades']) == ('300.00', {'cobrar': False, 'descargar_saldo': False})
+        pendientes = leer(web, f'{API}?estado=pendiente', empresa)
+        assert aux.pk not in [d['id'] for d in pendientes['cartera']] and pendientes['paginacion']['total'] == 2
+        hecho = cobrado(web, empresa, cartera['facturas'][0], cobro(cuentas))
+        assert hecho['cartera'] == {'tipo': 'cliente', 'saldo_inicial': '3000.00', 'aplicado': '500.00', 'saldo': '2500.00'}
+        assert importes(leer(web, API, empresa)['totales']) == importes(hecho['cartera'])
 
     def test_cuenta_de_contrapartida(self, web, empresa, cuentas, otra, factura):
         def falla(cuenta_id):

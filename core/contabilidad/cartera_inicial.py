@@ -273,12 +273,20 @@ def _raices_de(consulta):
         'raiz_efectiva')
 
 
+def _del_lado(naturaleza):
+    """Los documentos de esa naturaleza en el lado de su cartera (regla 1): clientes en una línea al debe, proveedores en
+    una al haber. Uno en el lado contrario (un anticipo) no se cobra ni se paga aquí y no es cartera por cobrar ni por
+    pagar: se lista, pero no suma en los totales ni sale entre los pendientes."""
+    return Q(**{f'linea__{DE_LA_NATURALEZA[naturaleza][1]}__gt': 0})
+
+
 def totales_de(apertura, naturaleza):
-    """`{"tipo", "saldo_inicial", "aplicado", "saldo"}` de la cartera inicial de esa naturaleza en la apertura: dos
-    consultas agregadas. Sin apertura confirmada, importes desconocidos (null)."""
+    """`{"tipo", "saldo_inicial", "aplicado", "saldo"}` de la cartera inicial de esa naturaleza en la apertura (solo los
+    documentos de su lado, `_del_lado`): dos consultas agregadas. Sin apertura confirmada, importes desconocidos (null)."""
     if apertura is None or apertura.estado != CONFIRMADA:
         return {'tipo': naturaleza, 'saldo_inicial': None, 'aplicado': None, 'saldo': None}
-    documentos = AuxiliarApertura.objects.filter(apertura=apertura, estado=VIGENTE, naturaleza=naturaleza)
+    documentos = AuxiliarApertura.objects.filter(_del_lado(naturaleza), apertura=apertura, estado=VIGENTE,
+                                                 naturaleza=naturaleza)
     inicial = _redondo(documentos.aggregate(total=Sum('saldo_inicial'))['total'])
     aplicado = _redondo(AplicacionAuxiliar.objects.filter(estado=VIGENTE, raiz_id__in=_raices_de(documentos))
                         .aggregate(total=Sum('importe'))['total'])
@@ -452,9 +460,11 @@ def cartera(request, consulta):
     """El cuerpo de GET apertura/cartera/?tipo=cliente|proveedor&estado=todas|pendiente|saldada&q=&pagina=&por_pagina=.
 
     Sin apertura confirmada: 200 con `corte: null`, `cartera: []` y los totales desconocidos. `totales` son los de toda la
-    cartera de ese tipo (sin los filtros de estado ni de búsqueda); `paginacion.total`, los documentos que pasan los
-    filtros. Consultas fijas: la apertura vigente, los documentos (solo sus claves), lo aplicado y lo sin respaldo por raíz,
-    lo no detallado, la página entera de documentos y los vínculos rotos, más las de capacidades."""
+    cartera de ese tipo (sin los filtros de estado ni de búsqueda) en el lado de su cartera (`_del_lado`): un documento en
+    el lado contrario (un anticipo) se lista con `todas`, sin `capacidades.cobrar`, pero no suma en `totales` ni sale con
+    `pendiente`. `paginacion.total`, los documentos que pasan los filtros. Consultas fijas: la apertura vigente, los
+    documentos (solo sus claves), lo aplicado y lo sin respaldo por raíz, lo no detallado, la página entera de documentos y
+    los vínculos rotos, más las de capacidades."""
     errores = api.Errores()
     tipo = (consulta.get('tipo') or 'cliente').strip()
     if tipo not in NATURALEZAS:
@@ -476,19 +486,22 @@ def cartera(request, consulta):
              'paginacion': paginacion.datos(pagina, por_pagina, 0)}
     if vigente is None:
         return datos
+    _, lado = DE_LA_NATURALEZA[tipo]
     claves = list(AuxiliarApertura.objects.filter(apertura=vigente, estado=VIGENTE, naturaleza=tipo)
                   .order_by('tercero_nombre', F('documento_fecha').asc(nulls_last=True), 'documento_numero', 'id')
                   .values_list('id', 'raiz_id', 'saldo_inicial', 'tercero_nombre', 'tercero_identificacion',
-                               'documento_numero'))
+                               'documento_numero', 'linea__debe', 'linea__haber'))
     raices = {raiz or pk for pk, raiz, *_ in claves}
     aplicado = aplicado_por_raiz(raices)
-    inicial_total = sum((saldo for _, _, saldo, *_ in claves), CERO)
-    aplicado_total = sum(aplicado.values(), CERO)
+    # Los totales, solo con los documentos del lado de la cartera (los mismos que totales_de).
+    de_la_cartera = [(pk, raiz, saldo) for pk, raiz, saldo, *_, debe, haber in claves if _lado(debe, haber) == lado]
+    inicial_total = sum((saldo for _, _, saldo in de_la_cartera), CERO)
+    aplicado_total = sum((aplicado.get(r, CERO) for r in {raiz or pk for pk, raiz, _ in de_la_cartera}), CERO)
     buscada = busqueda.casefold()
     elegidos = []
-    for pk, raiz, saldo_inicial, nombre, identificacion, numero in claves:
+    for pk, raiz, saldo_inicial, nombre, identificacion, numero, debe, haber in claves:
         saldo = saldo_inicial - aplicado.get(raiz or pk, CERO)
-        if estado == 'pendiente' and saldo <= 0 or estado == 'saldada' and saldo > 0:
+        if estado == 'pendiente' and (saldo <= 0 or _lado(debe, haber) != lado) or estado == 'saldada' and saldo > 0:
             continue
         if buscada and not any(buscada in (texto or '').casefold() for texto in (nombre, identificacion, numero)):
             continue
@@ -504,7 +517,7 @@ def cartera(request, consulta):
         apertura={'id': vigente.pk, 'version': vigente.version, 'fecha_corte': vigente.fecha_corte.isoformat()},
         cartera=[dict_documento(filas[pk], aplicado.get(raiz_de(filas[pk]), CERO), sin_respaldo.get(raiz_de(filas[pk]), 0),
                                 rotos, permitidas) for pk in ids],
-        totales={'documentos': len(claves), 'saldo_inicial': importe_texto(inicial_total),
+        totales={'documentos': len(de_la_cartera), 'saldo_inicial': importe_texto(inicial_total),
                  'aplicado': importe_texto(aplicado_total), 'saldo': importe_texto(inicial_total - aplicado_total),
                  'sin_detalle': importe_texto(sin_detalle)},
         paginacion=paginacion.datos(pagina, por_pagina, len(elegidos)))
