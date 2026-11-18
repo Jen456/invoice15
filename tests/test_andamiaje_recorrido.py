@@ -566,6 +566,7 @@ class TestGanchos:
         monkeypatch.setattr(apertura_cambios, 'al_confirmar_sustituta', antes)
         monkeypatch.setattr(auxiliares, 'al_confirmar', despues('auxiliares'))
         monkeypatch.setattr(inventario_inicial, 'al_confirmar', despues('kardex'))
+        ac.subir_respaldo(empresa, en_revision)   # con saldos, confirmar exige un respaldo (respuesta 3 de la propietaria)
         entrar(client, empresa)
         respuesta = enviar(client, f'{API}apertura/{en_revision.pk}/confirmar/', empresa, {
             'version': en_revision.version, 'clave': ac.clave('confirmar'), 'revisado': True, 'nota': '',
@@ -575,7 +576,7 @@ class TestGanchos:
         assert pasos == [('antes', None, 0, None, 'en_revision', 2), ('auxiliares', numero, 1, 'en_revision'),
                          ('kardex', numero, 1, 'en_revision')]
         evento = en(empresa, lambda: EventoApertura.objects.get(apertura_id=en_revision.pk, accion='confirmada'))
-        assert (evento.detalle['auxiliares'], evento.detalle['kardex'], evento.detalle['respaldos']) == ([1, 2], [1, 2], 0)
+        assert (evento.detalle['auxiliares'], evento.detalle['kardex'], evento.detalle['respaldos']) == ([1, 2], [1, 2], 1)
 
     def test_un_gancho_que_rechaza_deshace_la_confirmacion_entera(self, client, empresa, cuentas, monkeypatch):
         from core.contabilidad import inventario_inicial
@@ -584,6 +585,7 @@ class TestGanchos:
             raise api.ErrorApi('saldo_inicial_posterior', 'El kardex cambió mientras se confirmaba.', 409)
         monkeypatch.setattr(inventario_inicial, 'al_confirmar', rechazar)
         en_revision = ac.apertura_en_revision(empresa, CUADRADA(cuentas))
+        ac.subir_respaldo(empresa, en_revision)
         entrar(client, empresa)
         respuesta = enviar(client, f'{API}apertura/{en_revision.pk}/confirmar/', empresa, {
             'version': en_revision.version, 'clave': ac.clave('confirmar'), 'revisado': True, 'nota': '',
@@ -661,14 +663,18 @@ class TestSinRespaldo:
             anulado_en=timezone.now(), anulado_por_nombre=ac.AUTOR[1], motivo_anulacion='Era de otro año'))
         assert 'sin_respaldo' in self.advertencias(empresa, apertura)[0]   # el anulado no respalda
 
-    def test_un_archivo_importado_y_aplicado_respalda(self, empresa, cuentas):
+    def test_un_archivo_de_saldos_importado_no_respalda(self, empresa, cuentas):
+        """Respuesta 3 de la propietaria (P14): el archivo de saldos es el dato, no su justificación. Ni en vista previa ni
+        aplicado apaga `sin_respaldo` (antes, aplicado, la apagaba)."""
         apertura = borrador(empresa, CUADRADA(cuentas))
         with company_context(empresa):
             lote = ImportacionApertura.objects.create(
                 apertura=apertura, tipo='saldos', archivo='privado/empresas/prueba/apertura/saldos.csv', nombre='saldos.csv',
                 tamano=10, sha256='0' * 64, clave=ac.clave('importacion'), creado_por_nombre=ac.AUTOR[1])
-        assert 'sin_respaldo' in self.advertencias(empresa, apertura)[0]   # en vista previa todavía no alimenta nada
+        assert 'sin_respaldo' in self.advertencias(empresa, apertura)[0]
         en(empresa, lambda: ImportacionApertura.objects.filter(pk=lote.pk).update(estado='aplicado'))
+        assert 'sin_respaldo' in self.advertencias(empresa, apertura)[0]
+        self.respaldo(empresa, apertura)
         assert 'sin_respaldo' not in self.advertencias(empresa, apertura)[0]
 
     def lote(self, empresa, apertura, tipo):
@@ -699,22 +705,26 @@ class TestSinRespaldo:
         ac.confirmar(empresa, en_revision)
         evento = en(empresa, lambda: EventoApertura.objects.get(apertura_id=en_revision.pk, accion='confirmada'))
         assert evento.detalle['respaldos'] == 2 and 'sin_respaldo' not in evento.detalle['advertencias']
-        assert evento.detalle['lotes_de_saldos'] == 0
+        assert evento.detalle['lotes_de_saldos'] == 0 and evento.detalle['excepcion_respaldo'] is None
+        # Sin ningún respaldo solo se confirma con la excepción expresa (P14), y entonces `sin_respaldo` queda advertido.
         otra = helpers.crear_empresa('SIN RESPALDO')
-        _, confirmada = ac.apertura_confirmada(otra, ac.plan_minimo(otra))
+        _, confirmada = ac.apertura_confirmada(otra, ac.plan_minimo(otra), excepcion='El balance firmado llega después.')
         evento = en(otra, lambda: EventoApertura.objects.get(apertura_id=confirmada.pk, accion='confirmada'))
         assert (evento.detalle['respaldos'], evento.detalle['lotes_de_saldos']) == (0, 0)
         assert 'sin_respaldo' in evento.detalle['advertencias']
+        assert evento.detalle['excepcion_respaldo']['motivo'] == 'El balance firmado llega después.'
 
     def test_la_confirmacion_anota_los_archivos_de_saldos_aplicados(self, empresa, cuentas):
-        """Lo que no avisó `sin_respaldo` queda dicho en el evento: aquí ningún respaldo, un archivo de saldos aplicado (el
-        de auxiliares no cuenta)."""
+        """El evento cuenta los archivos de saldos aplicados (el de auxiliares no cuenta), que no respaldan: aquí ningún
+        respaldo, un archivo de saldos aplicado y la excepción expresa (P14), con `sin_respaldo` advertido."""
         en_revision = ac.apertura_en_revision(empresa, CUADRADA(cuentas))
         self.lote(empresa, en_revision, 'saldos')
         self.lote(empresa, en_revision, 'auxiliares')
-        ac.confirmar(empresa, en_revision)
+        with pytest.raises(api.ErrorApi):   # el archivo de saldos no respalda: sin excepción, 400
+            ac.confirmar(empresa, en_revision, respaldo=False)
+        ac.confirmar(empresa, en_revision, excepcion='Solo tenemos el archivo exportado del sistema anterior.')
         detalle = en(empresa, lambda: EventoApertura.objects.get(apertura_id=en_revision.pk, accion='confirmada').detalle)
-        assert (detalle['respaldos'], detalle['lotes_de_saldos'], 'sin_respaldo' in detalle['advertencias']) == (0, 1, False)
+        assert (detalle['respaldos'], detalle['lotes_de_saldos'], 'sin_respaldo' in detalle['advertencias']) == (0, 1, True)
 
 
 # ---------------------------------------------------------------- menú, roles y migraciones

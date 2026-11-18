@@ -288,6 +288,7 @@ def test_importar_el_plan_mientras_se_confirma_la_apertura_con_el_capital_primer
     c = ac.plan_minimo(a)
     usuario = _quien_escribe_el_plan(a)
     apertura = ac.apertura_en_revision(a, [(c['capital'], None, '25.00'), (c['caja'], '25.00', None)], usuario=usuario)
+    ac.subir_respaldo(a, apertura, usuario=usuario)   # antes de la carrera: en ella solo confirma (P14 exige el respaldo)
     importar = _importar(a, usuario)
     resultados, libro_espero = _cruce(a, c['bancos'], 'update', importar,
                                       lambda: ac.confirmar(a, apertura, usuario=usuario)[0].estado)

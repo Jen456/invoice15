@@ -142,14 +142,15 @@ def test_dos_mapeos_a_la_vez_con_la_misma_version():
 def test_lo_que_escribe_la_confirmacion_queda_en_su_empresa():
     empresa, (usuario, _), cuentas = preparar()
     otra, _, _ = preparar('OTRA PG')
-    ayudas.apertura_confirmada(empresa, cuentas, usuario=usuario)
+    ayudas.apertura_confirmada(empresa, cuentas, usuario=usuario)   # con el respaldo ficticio de las ayudas (P14)
     tablas = ('contabilidad_asiento', 'contabilidad_lineaasiento', 'contabilidad_saldocuentames',
-              'contabilidad_ejerciciocontable', 'contabilidad_eventoapertura')
+              'contabilidad_ejerciciocontable', 'contabilidad_eventoapertura', 'contabilidad_respaldoapertura')
     with company_context(empresa):
-        assert [contar(t) for t in tablas] == [1, 2, 2, 1, 5]   # historia: inicio, creada, mapeada, enviada y confirmada
+        # historia: inicio, creada, mapeada, enviada, respaldo_subido y confirmada
+        assert [contar(t) for t in tablas] == [1, 2, 2, 1, 6, 1]
         assert Asiento.objects.get().sellado is True
     with company_context(otra):
-        assert [contar(t) for t in tablas] == [0, 0, 0, 0, 0]
+        assert [contar(t) for t in tablas] == [0, 0, 0, 0, 0, 0]
 
 
 @pytest.mark.parametrize('misma_clave', [True, False])
@@ -157,6 +158,7 @@ def test_dos_confirmaciones_a_la_vez(misma_clave):
     empresa, usuarios, cuentas = preparar()
     apertura = ayudas.apertura_en_revision(empresa, [(cuentas['caja'], '10000.00', None), (cuentas['capital'], None, '10000.00')],
                                            usuario=usuarios[0])
+    ayudas.subir_respaldo(empresa, apertura, usuario=usuarios[0])   # con saldos, confirmar exige un respaldo (P14)
     claves = ['confirmar-pg-misma'] * 2 if misma_clave else ['confirmar-pg-0001', 'confirmar-pg-0002']
 
     def confirmar(usuario, clave):
@@ -181,6 +183,7 @@ def test_el_auxiliar_de_una_cuenta_espera_a_que_termine_la_confirmacion(monkeypa
     caja = cuentas['caja']
     apertura = ayudas.apertura_en_revision(empresa, [(caja, '10000.00', None), (cuentas['capital'], None, '10000.00')],
                                            usuario=usuarios[0])
+    ayudas.subir_respaldo(empresa, apertura, usuario=usuarios[0])   # con saldos, confirmar exige un respaldo (P14)
     validada, intentando = threading.Event(), threading.Event()
     asiento_de_apertura = servicio._asiento_de_apertura
 

@@ -41,6 +41,7 @@ from django.utils import timezone
 
 from core.contabilidad import api, cobertura, construccion, ganchos, inicio_contable, lotes, reportes, respaldos
 from core.contabilidad import capacidades as cap
+from core.contabilidad import respaldo_exigido
 from core.contabilidad.modelos_apertura import (ANULADO, BORRADOR, CON_CONFIRMACION, CONFIRMADA, DESCARTADA, EN_PREPARACION,
                                                 EN_REVISION, FUENTES, MODOS_INVENTARIO, RESULTADOS_EJERCICIO, VIGENTE)
 from core.contabilidad.models import (AjusteApertura, Apertura, AuxiliarApertura, Cuenta, EventoApertura, ImportacionApertura,
@@ -392,6 +393,9 @@ def dict_apertura(apertura, datos=None, ajustes=None):
         # Además de la forma de la especificación: quién la creó y, si se cerró (descartada…), por qué.
         'creado_por': _nombre(apertura.creado_por_nombre), 'creado_en': _instante(apertura.creado_en),
         'motivo': apertura.motivo,
+        # Si se confirmó sin respaldo, la excepción expresa con su motivo, quién y cuándo (respuesta 3 de la propietaria;
+        # leída del evento `confirmada`): `{motivo, por, en}` o null.
+        'excepcion_respaldo': respaldo_exigido.excepcion_de(apertura),
     }
 
 
@@ -1155,7 +1159,7 @@ def anular_respaldo(request, pk, datos):
 # muestra, enviar la exige sin bloqueos y confirmar la repite con el candado del libro tomado. Solo lee, con consultas
 # agregadas: una de líneas (con la clase, el tipo y el auxiliar de su cuenta), una de auxiliares por línea, dos de
 # solapamiento, una de períodos cerrados, una por tipo de vínculo (solo si hay auxiliares), dos de la cartera operativa
-# anterior al corte y, si la apertura lleva saldos, hasta dos de sus respaldos. Lo que añaden los paquetes del corte 2
+# anterior al corte y, si la apertura lleva saldos, una de sus respaldos. Lo que añaden los paquetes del corte 2
 # (auxiliares, inventario inicial, cobertura, cambios de la apertura) entra por ganchos.py, sin editar este módulo.
 
 NOMINALES = ('ingreso', 'costo', 'gasto')   # las cuentas cuyo saldo es el resultado del ejercicio en curso al corte
@@ -1221,8 +1225,9 @@ TEXTOS_VALIDACION = {
                             'después con su asiento de cierre.',
     'cartera_operativa_anterior_al_corte': 'La aplicación ya tiene {n} cuenta(s) por cobrar o por pagar abiertas de documentos '
                                            'anteriores al corte: su saldo no debe sumarse otra vez en la apertura.',
-    'sin_respaldo': 'La apertura no tiene ningún respaldo: sube el balance, el estado financiero o el documento del que salen '
-                    'los saldos antes de confirmarla.',
+    'sin_respaldo': 'La apertura no tiene ningún respaldo vigente: para confirmarla, sube el balance firmado, los estados '
+                    'financieros, el acta u otro documento del que salen los saldos (el archivo de saldos importado no '
+                    'cuenta), o declara al confirmar la excepción con su motivo.',
     # envíos
     'revisado': 'Confirma que revisaste la apertura.',
     'nota_larga': f'La nota de la revisión admite hasta {NOTA_REVISION_MAX} caracteres.',
@@ -1302,13 +1307,13 @@ LOTE_DE_SALDOS = {'tipo': 'saldos', 'estado': 'aplicado'}   # ImportacionApertur
 
 
 def _sin_respaldo(apertura):
-    """La apertura lleva saldos y nada los respalda: ni un respaldo vigente ni un archivo de saldos importado y aplicado
-    (con su huella). Un lote de auxiliares no cuenta: detalla los saldos, no los respalda. Una apertura sin saldos no
-    tiene qué respaldar. Como mucho dos consultas."""
+    """La apertura lleva saldos y no tiene ningún respaldo vigente (respaldo_exigido, regla 1). Un archivo de saldos
+    importado no cuenta (es el dato, no su justificación), ni un lote de auxiliares (detalla los saldos). Una apertura sin
+    saldos no tiene qué respaldar. Como mucho una consulta. En validar y enviar es la advertencia `sin_respaldo`; para
+    confirmar hace falta el respaldo o la excepción (respaldo_exigido.exigir, en `confirmar`)."""
     if apertura.sin_saldos:
         return False
-    return not (RespaldoApertura.objects.filter(apertura=apertura, anulado_en__isnull=True).exists()
-                or ImportacionApertura.objects.filter(apertura=apertura, **LOTE_DE_SALDOS).exists())
+    return not respaldo_exigido.tiene_respaldo(apertura)
 
 
 def _orden_del_bloqueo(bloqueo):
@@ -1415,7 +1420,7 @@ def evaluar(apertura, inicio, *, al_confirmar=False, aceptadas=(), nota='', requ
         bloqueo('fecha_corte_futura', TEXTOS_VALIDACION['fecha_corte_futura'].format(fecha=corte), fecha_corte=corte.isoformat())
 
     _advertencias_de_cobertura(apertura, filas, auxiliares, advertencia)
-    if _sin_respaldo(apertura):   # advertencia hasta que se construya la regla de la respuesta 3 de la propietaria (17/11)
+    if _sin_respaldo(apertura):   # advertencia: el requisito (respaldo o excepción) lo aplica confirmar
         advertencia('sin_respaldo', TEXTOS_VALIDACION['sin_respaldo'])
     # Lo que añaden los auxiliares, el inventario inicial, la cobertura y los cambios de la apertura: ganchos.EVALUAR.
     ganchos.evaluar(ganchos.Evaluando(apertura=apertura, inicio=inicio, request=request, al_confirmar=al_confirmar, corte=corte,
@@ -1621,7 +1626,8 @@ def dict_confirmada(apertura):
             'haber': importe_texto(datos['haber']), 'diferencia': importe_texto(datos['diferencia']),
             'revisado_por': _nombre(apertura.revisado_por_nombre), 'confirmado_por': _nombre(apertura.confirmado_por_nombre),
             'confirmado_en': _instante(apertura.confirmado_en),
-            'asiento': dict_asiento(apertura.asiento) if apertura.asiento_id is not None else None}
+            'asiento': dict_asiento(apertura.asiento) if apertura.asiento_id is not None else None,
+            'excepcion_respaldo': respaldo_exigido.excepcion_de(apertura)}
 
 
 def respuesta_de_confirmar(request, apertura, repetido):
@@ -1678,14 +1684,17 @@ def _congelar_ambitos(apertura, por_nombre, ahora):
 
 
 def confirmar(request, pk, datos):
-    """POST /contabilidad/api/apertura/<id>/confirmar/ `{version, clave, revisado: true, nota, incompletos_aceptados}`.
-    Devuelve `(apertura, repetido)`. Los pasos de la especificación (Parte B):
+    """POST /contabilidad/api/apertura/<id>/confirmar/ `{version, clave, revisado: true, nota, incompletos_aceptados,
+    excepcion_respaldo?, excepcion_motivo?}`. Devuelve `(apertura, repetido)`. Los pasos de la especificación (Parte B):
 
-    1. fuera de la transacción: permiso `change_confirmacion_apertura`, `clave`, `revisado is True` y la forma del resto;
+    1. fuera de la transacción: permiso `change_confirmacion_apertura`, `clave`, `revisado is True` y la forma del resto
+       (también la casilla de la excepción y su motivo: respaldo_exigido.leer_excepcion);
     2. candado del libro → la apertura bloqueada (antes, la que sustituye, por id: orden global de bloqueos);
     3. ya confirmada con la misma `clave_confirmacion` → la misma respuesta con `repetido`; con otra → 409
        `apertura_confirmada`; `version`; estado distinto de `en_revision` → 409 `estado`;
-    4. revalida todo con el candado (409 con el primer código y la lista completa);
+    4. revalida todo con el candado (409 con el primer código y la lista completa) y, con saldos, exige un respaldo
+       vigente o la excepción expresa (respuesta 3 de la propietaria: 400 `validacion` en `errores.excepcion_respaldo`,
+       sin escribir nada; respaldo_exigido.exigir);
     5. la sustitución (Parte E) y lo que deba ir antes del asiento: ganchos.ANTES_DEL_ASIENTO (sin sustituta, nada);
     6. el asiento inicial con diario.contabilizar (ninguno si la empresa empieza sin saldos);
     7. el `detalle` de cada línea, fijado con el auxiliar de su cuenta con que se validó (en preparación vale el de la
@@ -1693,7 +1702,8 @@ def confirmar(request, pk, datos):
        confirmación en su transacción (ganchos.DESPUES_DEL_ASIENTO: kardex, auxiliares);
     8. la apertura confirmada (asiento, totales, revisión, confirmación, clave, ámbitos congelados, versión) y el inicio
        contable con su corte;
-    9. su evento y la auditoría `apertura_confirmada` con el asiento.
+    9. su evento y la auditoría `apertura_confirmada` con el asiento (y, si se confirmó sin respaldo, la excepción con su
+       motivo, quien confirma y la hora).
 
     Confirmar no llama al SRI, no envía correo y no crea ningún documento de la operación (regla 8)."""
     api.exigir_permiso(request, CONFIRMAR)
@@ -1701,6 +1711,7 @@ def confirmar(request, pk, datos):
     errores = api.Errores()
     version = _version(datos, errores)
     nota, aceptadas = _pedido_de_confirmacion(datos, errores)
+    excepcion = respaldo_exigido.leer_excepcion(datos, errores)
     errores.comprobar()
     obtener(pk)   # 404 antes de tomar el candado
     with inicio_contable.libro() as inicio:
@@ -1729,6 +1740,10 @@ def confirmar(request, pk, datos):
             raise api.ErrorApi(primero['codigo'], primero['texto'], 409,
                                **{k: v for k, v in primero.items() if k not in ('codigo', 'texto')},
                                bloqueos=evaluacion.bloqueos, advertencias=evaluacion.advertencias)
+        # Con saldos, un respaldo vigente o la excepción expresa (respuesta 3 de la propietaria). Con la apertura bloqueada:
+        # un respaldo no se sube ni se anula mientras tanto (los dos bloquean antes la apertura).
+        respaldos_vigentes = respaldo_exigido.vigentes(apertura)
+        excepcion = respaldo_exigido.exigir(apertura, excepcion, respaldos_vigentes)
 
         # Paso 5 (la sustitución, Parte E) y lo que deba ir antes de mover el corte y de contabilizar el asiento inicial:
         # ganchos.ANTES_DEL_ASIENTO. El reverso de la apertura sustituida va aquí: después de `_sincronizar_inicio` se
@@ -1746,7 +1761,6 @@ def confirmar(request, pk, datos):
         # `reiniciar_kardex`, lo que los auxiliares fijan al confirmar…): ganchos.DESPUES_DEL_ASIENTO.
         paso.asiento = asiento
         ganchos.despues_del_asiento(paso)
-        respaldos_vigentes = RespaldoApertura.objects.filter(apertura=apertura, anulado_en__isnull=True).count()
         lotes_de_saldos = ImportacionApertura.objects.filter(apertura=apertura, **LOTE_DE_SALDOS).count()
 
         ahora = timezone.now()
@@ -1771,10 +1785,12 @@ def confirmar(request, pk, datos):
             'version': apertura.version, 'asiento': del_asiento, 'sin_saldos': apertura.sin_saldos,
             'incompletos_aceptados': evaluacion.incompletas, 'detalle_fijado': detalle_fijado, 'nota': nota,
             'advertencias': [a['codigo'] for a in evaluacion.advertencias],
-            # Con qué se confirmó: los respaldos vigentes y los archivos de saldos aplicados (los dos de _sin_respaldo; con
-            # saldos y los dos en cero, quedó advertido con `sin_respaldo`).
-            'respaldos': respaldos_vigentes, 'lotes_de_saldos': lotes_de_saldos})
+            # Con qué se confirmó: los respaldos vigentes, los archivos de saldos aplicados (informativo: no respaldan) y,
+            # con saldos y ningún respaldo, la excepción expresa (`{motivo, por, en}`; si no, null). `sin_respaldo` queda
+            # en `advertencias` exactamente cuando hay excepción.
+            'respaldos': respaldos_vigentes, 'lotes_de_saldos': lotes_de_saldos,
+            'excepcion_respaldo': respaldo_exigido.registro(excepcion, por_nombre, ahora)})
         audit(request, 'apertura_confirmada', company=request.company, apertura=apertura.pk, version=apertura.version,
               asiento=del_asiento, sin_saldos=apertura.sin_saldos, fecha_corte=apertura.fecha_corte.isoformat(),
-              incompletos_aceptados=len(evaluacion.incompletas))
+              incompletos_aceptados=len(evaluacion.incompletas), respaldos=respaldos_vigentes, excepcion_respaldo=excepcion)
     return apertura, False
