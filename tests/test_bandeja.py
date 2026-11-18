@@ -99,27 +99,42 @@ class TestLista:
         de_cartera = Contabilizacion.objects.create(origen_tipo='aplicacion_auxiliar', origen_id=4242, evento='registro',
                                                     estado='pendiente', fecha_contable=date(2026, 1, 9),
                                                     creado_por_nombre='x')
+        # Dos descartados: uno sin referencia y otro descuadrado (con referencia), que conserva su excepción.
+        descartados = []
+        for cambios in ({'fecha': '2026-01-10', 'referencia': ''},
+                        {'fecha': '2026-01-11', 'lineas': aa.lineas((f.c['caja'], '5.00', None), (f.c['capital'], None, '4.00'))}):
+            e = aa.alta(f.client, f.empresa, f.c, **cambios).json()['asiento']
+            r = aa.enviar(f.client, f'{aa.MANUALES}{e["id"]}/descartar/', f.empresa, {'version': 1, 'motivo': 'No va'})
+            assert r.status_code == 200, r.content
+            descartados.append(e['id'])
 
         def ids(consulta):
             return [a['id'] for a in lista(f, f'mes=2026-01&{consulta}')['asientos']]
-        assert ids('') == [borrador.pk, descuadrado.pk, con_referencia['id'], confirmado.pk, de_cartera.pk]
+        assert ids('') == [borrador.pk, descuadrado.pk, con_referencia['id'], confirmado.pk, de_cartera.pk, *descartados]
         assert ids('estado=borrador') == [borrador.pk, descuadrado.pk, con_referencia['id']]
+        assert ids('estado=descartado') == descartados
         assert ids('evento=ajuste') == [descuadrado.pk]
         assert ids('origen_tipo=aplicacion_auxiliar&origen_id=4242') == [de_cartera.pk]
+        # REV-P6-2: los filtros cuentan lo mismo que el resumen. La excepción, la de lo que sigue pendiente (no la que
+        # conserva un descartado); sin respaldo y con respaldo, los manuales que no se descartaron (las ayudas no ponen
+        # referencia; el alta por la API, sí).
         assert ids('codigo=asiento_descuadrado') == [descuadrado.pk]
-        # Sin respaldo: los manuales sin referencia (las ayudas no la ponen); con respaldo, el que la lleva.
         assert ids('sin_respaldo=1') == [borrador.pk, descuadrado.pk, confirmado.pk]
         assert ids('sin_respaldo=0') == [con_referencia['id']]
+        assert ids('estado=descartado&sin_respaldo=1') == [] and ids('estado=descartado&codigo=asiento_descuadrado') == []
         assert ids('por_pagina=2&pagina=2') == [con_referencia['id'], confirmado.pk]
-        assert lista(f, 'mes=2026-01&por_pagina=2')['paginacion'] == {'pagina': 1, 'por_pagina': 2, 'total': 5, 'paginas': 3}
+        assert lista(f, 'mes=2026-01&por_pagina=2')['paginacion'] == {'pagina': 1, 'por_pagina': 2, 'total': 7, 'paginas': 4}
         assert [a['id'] for a in lista(f, 'mes=2026-02')['asientos']] == [febrero.pk]
         assert [a['id'] for a in lista(f, 'mes=todos')['asientos']] == [
-            borrador.pk, descuadrado.pk, con_referencia['id'], confirmado.pk, de_cartera.pk, febrero.pk]
+            borrador.pk, descuadrado.pk, con_referencia['id'], confirmado.pk, de_cartera.pk, *descartados, febrero.pk]
         resumen = lista(f, 'mes=2026-01&estado=confirmado')['resumen']   # el resumen es del mes, sin los demás filtros
-        assert (resumen['por_estado']['borrador'], resumen['por_estado']['confirmado'], resumen['por_estado']['pendiente']) == (
-            3, 1, 1)
+        assert (resumen['por_estado']['borrador'], resumen['por_estado']['confirmado'], resumen['por_estado']['pendiente'],
+                resumen['por_estado']['descartado']) == (3, 1, 1, 2)
         assert resumen['por_excepcion'] == [{'codigo': 'asiento_descuadrado', 'evento': 'ajuste', 'cantidad': 1}]
         assert resumen['sin_respaldo'] == 3
+        assert lista(f, 'mes=2026-01&sin_respaldo=1')['paginacion']['total'] == resumen['sin_respaldo']
+        assert lista(f, 'mes=2026-01&codigo=asiento_descuadrado')['paginacion']['total'] == sum(
+            x['cantidad'] for x in resumen['por_excepcion'] if x['codigo'] == 'asiento_descuadrado')
         assert resumen['pendientes'] == [{'mes': '2026-01', 'cantidad': 3}, {'mes': '2026-02', 'cantidad': 1}]
         assert lista(f, 'mes=todos')['mes'] == 'todos'
 

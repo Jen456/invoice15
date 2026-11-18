@@ -32,7 +32,7 @@ from core.contabilidad import api, paginacion, respaldo_exigido
 from core.contabilidad import capacidades as cap
 from core.contabilidad.diario import importe, referencia
 from core.contabilidad.modelos_libro import CONFIRMADO, ESTADOS_EXPEDIENTE
-from core.contabilidad.models import AplicacionAuxiliar, Asiento, Contabilizacion, Cuenta
+from core.contabilidad.models import AUXILIARES_CUENTA, AplicacionAuxiliar, Asiento, Contabilizacion, Cuenta
 
 FUNCION = 'asientos_manuales'
 MANUAL = respaldo_exigido.MANUAL
@@ -51,9 +51,22 @@ TEXTOS = {
     'id': 'Escribe un número entero.',
     'sin_respaldo': 'Indica 1 (solo los que no tienen respaldo) o 0 (solo los que sí).',
     'no_existe': 'El asiento no existe o es de otra empresa.',
+    # H7: `{auxiliar}` es la etiqueta del detalle (models.AUXILIARES_CUENTA: Bancos, Clientes, Activos…), no su código.
     'cuenta_con_detalle': 'La cuenta {codigo} {nombre} lleva detalle ({auxiliar}): este asiento cambia su saldo en el libro, '
-                          'pero no el de su detalle. El cobro o el pago de un saldo inicial se registra en Cartera inicial.',
+                          'pero no el de su detalle.',
+    'cuenta_con_detalle_cartera': 'La cuenta {codigo} {nombre} lleva detalle ({auxiliar}): este asiento cambia su saldo en el '
+                                  'libro, pero no el de su detalle. El cobro o el pago de un saldo inicial se registra en '
+                                  'Cartera inicial.',
+    'cuenta_con_detalle_inventario': 'La cuenta {codigo} {nombre} lleva detalle ({auxiliar}): este asiento cambia su saldo en '
+                                     'el libro, pero no el kardex: las cantidades y el costo de los productos no cambian.',
 }
+ETIQUETAS_AUXILIAR = dict(AUXILIARES_CUENTA)
+# El texto del aviso H7 según el detalle de la cuenta: la cartera inicial solo es de clientes y proveedores.
+AVISO_POR_AUXILIAR = {'cliente': 'cuenta_con_detalle_cartera', 'proveedor': 'cuenta_con_detalle_cartera',
+                      'inventario': 'cuenta_con_detalle_inventario'}
+# Los expedientes cuyas excepciones siguen pendientes (`resumen.por_excepcion` y el filtro `codigo`): un descartado conserva
+# la suya, pero ya no está pendiente.
+CON_EXCEPCION_PENDIENTE = (BORRADOR, 'con_excepcion')
 # Capacidades de un expediente (las de la Parte D; `reversar` es aditivo: el reverso de su asiento desde el diario).
 CAPACIDADES = ('resolver', 'confirmar', 'reprocesar', 'sin_efecto', 'editar_lineas', 'recontabilizar', 'descartar', 'reversar')
 
@@ -147,16 +160,18 @@ def bloqueantes(expediente):
 def avisos_de_lineas(cuentas_ids, cuentas):
     """H7 de critico.md: un aviso `cuenta_con_detalle` por cada cuenta de las líneas que declara auxiliar (clientes,
     proveedores, bancos, inventario…): el asiento manual mueve el libro y no los auxiliares. No impide guardar ni
-    confirmar."""
+    confirmar. El texto nombra el detalle por su etiqueta y solo remite a Cartera inicial en clientes y proveedores; en
+    inventario dice que el kardex no cambia."""
     avisos, vistas = [], set()
     for cuenta_id in cuentas_ids:
         cuenta = cuentas.get(cuenta_id)
         if cuenta is None or not cuenta['auxiliar'] or cuenta_id in vistas:
             continue
         vistas.add(cuenta_id)
+        texto = TEXTOS[AVISO_POR_AUXILIAR.get(cuenta['auxiliar'], 'cuenta_con_detalle')]
         avisos.append({'codigo': 'cuenta_con_detalle', 'cuenta_id': cuenta_id,
-                       'texto': TEXTOS['cuenta_con_detalle'].format(codigo=cuenta['codigo'], nombre=cuenta['nombre'],
-                                                                    auxiliar=cuenta['auxiliar'])})
+                       'texto': texto.format(codigo=cuenta['codigo'], nombre=cuenta['nombre'],
+                                             auxiliar=ETIQUETAS_AUXILIAR.get(cuenta['auxiliar'], cuenta['auxiliar']))})
     return avisos
 
 
@@ -295,8 +310,22 @@ def _texto(consulta, campo, maximo, errores):
     return texto
 
 
+def _con_excepcion(consulta):
+    """Los expedientes con una excepción pendiente: en borrador o `con_excepcion` (un descartado conserva su
+    `codigo_excepcion`, pero ya no está pendiente). Lo usan el filtro `codigo` y `resumen.por_excepcion`."""
+    return consulta.filter(estado__in=CON_EXCEPCION_PENDIENTE).exclude(codigo_excepcion='')
+
+
+def _sin_respaldo(consulta):
+    """Los manuales sin respaldo que cuentan: no los descartados, que nunca llegaron al libro. Lo usan el filtro
+    `sin_respaldo=1` y `resumen.sin_respaldo`."""
+    return consulta.filter(respaldo_exigido.SIN_RESPALDO_MANUAL).exclude(estado=DESCARTADO)
+
+
 def _filtros(consulta):
-    """`(etiqueta del mes, consulta del mes, consulta filtrada, pagina, por_pagina)` o el 400 con todos los errores."""
+    """`(etiqueta del mes, consulta del mes, consulta filtrada, pagina, por_pagina)` o el 400 con todos los errores.
+    `codigo` y `sin_respaldo` siguen la regla de su contador del resumen: ni los descartados ni lo que ya no está
+    pendiente; `sin_respaldo=0`, los manuales con referencia que no se descartaron."""
     errores = api.Errores()
     etiqueta, desde, hasta = _mes(consulta, errores)
     del_mes = _expedientes()
@@ -308,10 +337,14 @@ def _filtros(consulta):
         if estado not in ESTADOS:
             errores.agregar('estado', TEXTOS['estado'])
         filtrados = filtrados.filter(estado=estado)
-    for campo, columna, maximo in (('evento', 'evento', 30), ('origen_tipo', 'origen_tipo', 30), ('codigo', 'codigo_excepcion', 40)):
+    for campo, columna, maximo in (('evento', 'evento', 30), ('origen_tipo', 'origen_tipo', 30)):
         valor = _texto(consulta, campo, maximo, errores)
         if valor:
             filtrados = filtrados.filter(**{columna: valor})
+    # Los dos filtros que tienen contador en el resumen cuentan lo mismo que él (_con_excepcion, _sin_respaldo).
+    codigo = _texto(consulta, 'codigo', 40, errores)
+    if codigo:
+        filtrados = _con_excepcion(filtrados).filter(codigo_excepcion=codigo)
     texto = (consulta.get('origen_id') or '').strip()
     if texto:
         if texto.isascii() and texto.isdigit() and len(texto) <= 18:
@@ -320,9 +353,10 @@ def _filtros(consulta):
             errores.agregar('origen_id', TEXTOS['id'])
     marca = (consulta.get('sin_respaldo') or '').strip().lower()
     if marca in ('1', 'true'):
-        filtrados = filtrados.filter(respaldo_exigido.SIN_RESPALDO_MANUAL)
+        filtrados = _sin_respaldo(filtrados)
     elif marca in ('0', 'false'):
-        filtrados = filtrados.filter(origen_tipo=MANUAL).exclude(respaldo_exigido.SIN_RESPALDO_MANUAL)
+        filtrados = (filtrados.filter(origen_tipo=MANUAL).exclude(estado=DESCARTADO)
+                     .exclude(respaldo_exigido.SIN_RESPALDO_MANUAL))
     elif marca:
         errores.agregar('sin_respaldo', TEXTOS['sin_respaldo'])
     pagina, por_pagina = paginacion.pedida(consulta, errores)
@@ -337,10 +371,10 @@ def _resumen(del_mes):
     por_estado = dict.fromkeys(ESTADOS, 0)
     por_estado.update(dict(del_mes.order_by().values('estado').annotate(n=Count('id')).values_list('estado', 'n')))
     por_excepcion = [{'codigo': f['codigo_excepcion'], 'evento': f['evento'], 'cantidad': f['n']}
-                     for f in del_mes.filter(estado__in=(BORRADOR, 'con_excepcion')).exclude(codigo_excepcion='')
+                     for f in _con_excepcion(del_mes)
                      .order_by().values('codigo_excepcion', 'evento').annotate(n=Count('id'))
                      .order_by('codigo_excepcion', 'evento')]
-    sin_respaldo = del_mes.filter(respaldo_exigido.SIN_RESPALDO_MANUAL).exclude(estado=DESCARTADO).count()
+    sin_respaldo = _sin_respaldo(del_mes).count()
     pendientes = [{'mes': f'{f["a"]:04d}-{f["m"]:02d}', 'cantidad': f['n']}
                   for f in Contabilizacion.objects.filter(estado=BORRADOR, fecha_contable__isnull=False).order_by()
                   .annotate(a=ExtractYear('fecha_contable'), m=ExtractMonth('fecha_contable')).values('a', 'm')

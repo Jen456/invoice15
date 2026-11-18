@@ -263,17 +263,36 @@ class TestAlta:
         assert [d['sin_respaldo'] for d in acciones('asiento_manual_guardado')] == [True, True, True]
 
     def test_aviso_de_una_cuenta_con_detalle(self, f):
-        """H7: un manual sobre Clientes mueve el libro y no los auxiliares: se avisa, no se impide."""
+        """H7: un manual sobre Clientes mueve el libro y no los auxiliares: se avisa, no se impide. El aviso nombra el
+        detalle por su etiqueta, no por su código interno (REV-P6-3)."""
         e = nuevo(f, lineas=aa.lineas((f.c['bancos'], '50.00', None), (f.c['clientes'], None, '30.00'),
                                       (f.c['clientes'], None, '20.00')))
         assert e['avisos'] == [
             {'codigo': 'cuenta_con_detalle', 'cuenta_id': f.c['bancos'].pk,
-             'texto': bandeja.TEXTOS['cuenta_con_detalle'].format(codigo='1.1.02', nombre='Bancos', auxiliar='banco')},
+             'texto': 'La cuenta 1.1.02 Bancos lleva detalle (Bancos): este asiento cambia su saldo en el libro, pero no el '
+                      'de su detalle.'},
             {'codigo': 'cuenta_con_detalle', 'cuenta_id': f.c['clientes'].pk,
-             'texto': bandeja.TEXTOS['cuenta_con_detalle'].format(codigo='1.1.03', nombre='Clientes', auxiliar='cliente')}]
+             'texto': 'La cuenta 1.1.03 Clientes lleva detalle (Clientes): este asiento cambia su saldo en el libro, pero no '
+                      'el de su detalle. El cobro o el pago de un saldo inicial se registra en Cartera inicial.'}]
         r = aa.confirmar(f.client, f.empresa, e)
         assert r.status_code == 200 and [a['cuenta_id'] for a in r.json()['asiento']['avisos']] == [
             f.c['bancos'].pk, f.c['clientes'].pk]
+
+    def test_el_aviso_segun_el_detalle(self, f):
+        """REV-P6-3: la frase de Cartera inicial solo en Clientes y Proveedores; en Inventario, que el kardex no cambia."""
+        e = nuevo(f, lineas=aa.lineas((f.c['equipos'], '10.00', None), (f.c['inventario'], '20.00', None),
+                                      (f.c['credito_iva'], '3.00', None), (f.c['proveedores'], None, '33.00')))
+        assert [(a['cuenta_id'], a['texto']) for a in e['avisos']] == [
+            (f.c['equipos'].pk, 'La cuenta 1.2.01 Equipos de computación lleva detalle (Activos): este asiento cambia su '
+                                'saldo en el libro, pero no el de su detalle.'),
+            (f.c['inventario'].pk, 'La cuenta 1.1.04 Inventario de mercaderías lleva detalle (Inventario): este asiento '
+                                   'cambia su saldo en el libro, pero no el kardex: las cantidades y el costo de los '
+                                   'productos no cambian.'),
+            (f.c['credito_iva'].pk, 'La cuenta 1.1.05 Crédito tributario de IVA lleva detalle (Tributario): este asiento '
+                                    'cambia su saldo en el libro, pero no el de su detalle.'),
+            (f.c['proveedores'].pk, 'La cuenta 2.1.01 Proveedores lleva detalle (Proveedores): este asiento cambia su saldo '
+                                    'en el libro, pero no el de su detalle. El cobro o el pago de un saldo inicial se '
+                                    'registra en Cartera inicial.')]
 
 
 # ---------------------------------------------------------------- descuadrado
