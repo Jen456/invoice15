@@ -5,8 +5,9 @@ reporte del portal del SRI en TXT o Excel) completan respaldo y detalle sin dupl
 
 - apagada (por defecto) o sin inicio contable, la importación se comporta como siempre;
 - encendida, lo emitido hasta el corte se marca «Incluido en la apertura» y pide `confirmar_anterior_al_corte` en la ficha
-  de la compra, en la del 07 y en el lote; lo que respalda la apertura (vínculo histórico vigente o auxiliar de la apertura
-  confirmada con su clave) queda bloqueado; lo emitido después del corte no cambia;
+  de la compra, en la del 07 y en el lote; lo que respalda la apertura (vínculo histórico vigente o auxiliar vigente de la
+  apertura confirmada con su clave, su id o, si es de proveedores, su RUC, su tipo y su número) queda bloqueado; lo emitido
+  después del corte no cambia; lo ya incorporado o bloqueado por otra causa no lleva la marca ni la casilla;
 - la ruta `POST /contabilidad/api/apertura/guarda-importacion/` la enciende y la apaga con motivo, evento y auditoría;
 - un fallo propio de la guarda deja pasar y queda en el log.
 
@@ -23,6 +24,7 @@ from django.conf import settings
 from django.contrib.auth.models import Group
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
+from django.utils import timezone
 
 from core.contabilidad import historico
 from core.contabilidad.models import Asiento, AuxiliarApertura, EventoApertura, InicioContable, VinculoHistorico
@@ -121,13 +123,31 @@ def enviar(client, empresa, datos, *, para=None):
     return client.post(f'{ag.GUARDA}?empresa={(para or empresa).pk}', json.dumps(cuerpo), content_type='application/json')
 
 
-def texto_anterior(accion='crear_compra'):
-    hacer, efecto = {'crear_compra': ('Crear la compra', 'volvería a sumar la cuenta por pagar y el stock'),
-                     'registrar_retencion': ('Registrar la retención', 'volvería a descontar la cartera del cliente y a '
-                                                                       'sumar el crédito tributario')}[accion]
-    return (f'Emitido el {ag.dmy(ag.antes())}, antes del corte de la apertura contable ({ag.dmy(ag.corte())}): su efecto ya '
-            f'está en los saldos de la apertura. {hacer} {efecto}. Hazlo solo si la apertura no lo incluye; si lo incluye, '
-            'déjalo como respaldo en «Documentos anteriores al corte».')
+def texto_anterior(accion='crear_compra', *, cod_doc=None, fecha=None):
+    hacer, efecto = {('crear_compra', '01'): ('Crear la compra', 'volvería a sumar la cuenta por pagar y el stock'),
+                     ('crear_compra', '04'): ('Registrar la nota de crédito',
+                                              'volvería a descontar la cuenta por pagar del proveedor'),
+                     ('crear_compra', '05'): ('Registrar la nota de débito', 'volvería a sumar la cuenta por pagar'),
+                     ('registrar_retencion', '07'): ('Registrar la retención', 'volvería a descontar la cartera del cliente '
+                                                                               'y a sumar el crédito tributario')}[
+        (accion, cod_doc or ('07' if accion == 'registrar_retencion' else '01'))]
+    return (f'Emitido el {ag.dmy(fecha or ag.antes())}, hasta el corte de la apertura contable ({ag.dmy(ag.corte())}, '
+            f'inclusive): su efecto ya está en los saldos de la apertura. {hacer} {efecto}. Hazlo solo si la apertura no lo '
+            'incluye; si lo incluye, déjalo como respaldo en «Documentos anteriores al corte».')
+
+
+def sin_confirmar(verbo_y_cosa='crear la compra'):
+    return (f'Este comprobante se emitió hasta el corte de la apertura contable ({ag.dmy(ag.corte())}, inclusive) y su '
+            'efecto ya está en los saldos de la apertura: confirma que la apertura no lo incluye para '
+            f'{verbo_y_cosa}, o déjalo como respaldo en «Documentos anteriores al corte».')
+
+
+def auxiliar_del_proveedor(empresa, linea, documento, saldo='135.00', **campos):
+    """Un documento de la cartera de la apertura (por defecto, de proveedores) con el RUC del emisor y el número del
+    comprobante y sin su clave de acceso, como queda al importar los auxiliares de un Excel."""
+    datos = {'identificacion': documento.emisor_ruc, 'nombre': 'PROVEEDOR FICTICIO S.A.', 'numero': documento.numero,
+             **campos}
+    return ac.auxiliar_de_cartera(empresa, linea, saldo, **datos)
 
 
 # ---------------------------------------------------------------- la ruta: encender y apagar
@@ -253,16 +273,14 @@ class TestFichaDeLaCompra:
             'codigo': 'anterior_al_corte', 'motivo': 'fecha', 'marca': 'Incluido en la apertura', 'texto': texto_anterior(),
             'fecha_corte': ag.corte().isoformat(), 'fecha_emision': ag.antes().isoformat(),
             'confirmacion': 'confirmar_anterior_al_corte',
-            'casilla': f'Confirmo que la apertura contable no incluye esta compra (emitida antes del corte del '
+            'casilla': f'Confirmo que la apertura contable no incluye esta compra (emitida hasta el corte del '
                        f'{ag.dmy(ag.corte())})',
             'vinculo': None, 'auxiliar': None, 'url': '/contabilidad/apertura/historico/'}
         antes = conteos(empresa)
         with pytest.raises(sv.ErrorImportacion) as e:
             crear(empresa, documento, dueno)
         assert e.value.codigo == 'confirmar_anterior_al_corte'
-        assert str(e.value) == (f'Este comprobante es anterior al corte de la apertura contable ({ag.dmy(ag.corte())}) y su '
-                                'efecto ya está en los saldos de la apertura: confirma que la apertura no lo incluye para '
-                                'crear la compra, o déjalo como respaldo en «Documentos anteriores al corte».')
+        assert str(e.value) == sin_confirmar()
         assert conteos(empresa) == antes
         assert en(empresa, lambda: DocumentoImportado.objects.get(pk=documento.pk).estado_revision) == 'pendiente'
         compra = crear(empresa, documento, dueno, confirmar_anterior_al_corte='si')
@@ -274,6 +292,13 @@ class TestFichaDeLaCompra:
         del_corte = ag.importar(empresa, dueno, factura(ag.corte(), '000000801'))
         posterior = ag.importar(empresa, dueno, factura(ag.despues(), '000000802'))
         assert propuesta(empresa, del_corte)['confirmaciones'] == ['confirmar_anterior_al_corte']
+        apertura = propuesta(empresa, del_corte)['apertura']   # el día del corte está dentro: el texto no dice «antes»
+        assert apertura['texto'] == texto_anterior(fecha=ag.corte())
+        assert apertura['casilla'] == ('Confirmo que la apertura contable no incluye esta compra (emitida hasta el corte del '
+                                       f'{ag.dmy(ag.corte())})')
+        with pytest.raises(sv.ErrorImportacion) as e:
+            crear(empresa, del_corte, dueno)
+        assert 'antes del corte' not in apertura['texto'] + apertura['casilla'] + str(e.value)
         p = propuesta(empresa, posterior)
         assert (p['apertura'], p['confirmaciones'], p['bloqueos']) == (None, [], [])
         assert crear(empresa, posterior, dueno).pk
@@ -319,6 +344,121 @@ class TestFichaDeLaCompra:
                                              'ya se registró al abrir la contabilidad y no se incorpora otra vez.')
         with pytest.raises(sv.ErrorImportacion, match='no se incorpora otra vez'):
             crear(empresa, documento, dueno, confirmar_anterior_al_corte='si')
+
+    def test_un_auxiliar_de_proveedores_con_su_ruc_y_su_numero_lo_bloquea(self, empresa, dueno, proveedor):
+        """REV-P7-1. Los auxiliares importados de un Excel traen el RUC y el número, sin la clave de acceso: el RUC del
+        emisor, el tipo y el número identifican el comprobante ante el SRI. Bloqueado en la ficha, en la API y en el lote:
+        ni compra ni cuenta por pagar, ni con la casilla."""
+        cuentas = ac.plan_minimo(empresa)
+        lote, (documento,) = ag.lote_de_xml(empresa, dueno, factura(ag.antes(), '000000801', plazo=30))
+        datos = ag.apertura_con_cartera(empresa, cuentas)
+        auxiliar = auxiliar_del_proveedor(empresa, datos['lineas']['proveedores'], documento)
+        ag.confirmar(empresa, datos['apertura'])
+        ag.encender(empresa)
+        p = propuesta(empresa, documento)
+        assert (p['apertura']['codigo'], p['apertura']['motivo'], p['apertura']['auxiliar']) == (
+            'vinculado', 'auxiliar', {'id': auxiliar.pk, 'cuenta': '2.1.01'})
+        assert p['bloqueos'] == [{'codigo': 'vinculado_a_la_apertura', 'compra_id': None, 'texto': (
+            'Este comprobante está en el detalle de la apertura contable (cuenta 2.1.01 Proveedores, PROVEEDOR FICTICIO S.A., '
+            f'documento {documento.numero}): su saldo ya se registró al abrir la contabilidad y no se incorpora otra vez.')}]
+        assert p['confirmaciones'] == []
+        item = plan_de(empresa, lote, dueno)['items'][0]
+        assert (item['estado'], [b['codigo'] for b in item['bloqueos']], item['confirmaciones']) == (
+            'bloqueado', ['vinculado_a_la_apertura'], [])
+        antes = conteos(empresa)
+        with pytest.raises(sv.ErrorImportacion) as e:
+            crear(empresa, documento, dueno, confirmar_anterior_al_corte='si')
+        assert e.value.codigo == 'vinculado_a_la_apertura'
+        resultado = incorporar(empresa, lote, dueno, [documento.pk], opciones={'confirmar_anterior_al_corte': 'si'})
+        assert [(x['resultado'], x.get('codigo')) for x in resultado['resultados']] == [('error', 'vinculado_a_la_apertura')]
+        assert conteos(empresa) == antes and (antes['compras'], antes['por_pagar']) == (0, 0)
+        assert en(empresa, lambda: AuxiliarApertura.objects.get(pk=auxiliar.pk).estado) == 'vigente'
+
+    def test_el_numero_solo_cuenta_con_el_mismo_proveedor_y_el_mismo_tipo(self, empresa, dueno, proveedor):
+        """El número de otro proveedor, el de otro tipo de comprobante o el de una factura que la empresa emitió a ese RUC
+        como cliente (el documento lo emitió la empresa, no el proveedor) no bloquean: el documento sigue como anterior al
+        corte."""
+        cuentas = ac.plan_minimo(empresa)
+        documento = ag.importar(empresa, dueno, factura(ag.antes(), '000000801'))
+        datos = ag.apertura_con_cartera(empresa, cuentas)
+        proveedores, clientes = datos['lineas']['proveedores'], datos['lineas']['clientes']
+        auxiliar_del_proveedor(empresa, proveedores, documento, identificacion='0990000099001', nombre='OTRO PROVEEDOR')
+        auxiliar_del_proveedor(empresa, proveedores, documento, documento_tipo='05')
+        with company_context(empresa):   # la factura de 1 000 de la cartera didáctica deja su sitio a la del mismo RUC
+            AuxiliarApertura.objects.filter(pk=datos['facturas'][1].pk).update(
+                estado='anulado', anulado_en=timezone.now(), anulado_por_nombre=ac.AUTOR[1], motivo_anulacion='Prueba.')
+        auxiliar_del_proveedor(empresa, clientes, documento, '1000.00', nombre='PROVEEDOR FICTICIO S.A. COMO CLIENTE')
+        ag.confirmar(empresa, datos['apertura'])
+        ag.encender(empresa)
+        p = propuesta(empresa, documento)
+        assert (p['apertura']['codigo'], p['bloqueos'], p['confirmaciones']) == (
+            'anterior_al_corte', [], ['confirmar_anterior_al_corte'])
+
+    def test_un_auxiliar_anulado_no_bloquea(self, empresa, dueno, proveedor):
+        """REV-P7-5 (b). Solo cuentan los auxiliares vigentes: uno anulado, aunque tenga la clave, el id y el número del
+        documento, no lo bloquea."""
+        cuentas = ac.plan_minimo(empresa)
+        documento = ag.importar(empresa, dueno, factura(ag.antes(), '000000801'))
+        datos = ag.apertura_con_cartera(empresa, cuentas)
+        auxiliar_del_proveedor(empresa, datos['lineas']['proveedores'], documento, clave_acceso=documento.clave_acceso,
+                               documento_importado_id=documento.pk, estado='anulado', anulado_en=timezone.now(),
+                               anulado_por_nombre=ac.AUTOR[1], motivo_anulacion='Prueba: el auxiliar se anuló.')
+        ag.confirmar(empresa, datos['apertura'])
+        ag.encender(empresa)
+        p = propuesta(empresa, documento)
+        assert (p['apertura']['codigo'], p['bloqueos'], p['confirmaciones']) == (
+            'anterior_al_corte', [], ['confirmar_anterior_al_corte'])
+        assert crear(empresa, documento, dueno, confirmar_anterior_al_corte='si').pk
+
+    def test_un_auxiliar_con_el_id_del_documento_lo_bloquea(self, empresa, dueno, proveedor):
+        """REV-P7-5 (c). El auxiliar que lleva el id del documento importado (sin su clave y con otro tercero y otro número)
+        lo bloquea."""
+        cuentas = ac.plan_minimo(empresa)
+        documento = ag.importar(empresa, dueno, factura(ag.antes(), '000000801'))
+        datos = ag.apertura_con_cartera(empresa, cuentas)
+        auxiliar = ac.auxiliar_de_cartera(empresa, datos['lineas']['proveedores'], '135.00', numero='001-001-000009999',
+                                          documento_importado_id=documento.pk)
+        ag.confirmar(empresa, datos['apertura'])
+        ag.encender(empresa)
+        p = propuesta(empresa, documento)
+        assert (p['apertura']['codigo'], p['apertura']['motivo'], p['apertura']['auxiliar']['id']) == (
+            'vinculado', 'auxiliar', auxiliar.pk)
+        with pytest.raises(sv.ErrorImportacion) as e:
+            crear(empresa, documento, dueno, confirmar_anterior_al_corte='si')
+        assert e.value.codigo == 'vinculado_a_la_apertura' and conteos(empresa)['compras'] == 0
+
+    def test_lo_ya_incorporado_no_lleva_la_marca_ni_la_casilla(self, web, empresa, dueno, proveedor):
+        """REV-P7-2. Creada la compra (con la casilla), la ficha y la API ya no dicen que «su efecto ya está en los saldos de
+        la apertura» ni piden la cuarta confirmación: solo el bloqueo `ya_vinculado`."""
+        ag.inicio(empresa)
+        documento = ag.importar(empresa, dueno, factura(ag.antes(), '000000801'))
+        crear(empresa, documento, dueno, confirmar_anterior_al_corte='si')
+        p = propuesta(empresa, documento)
+        assert ([b['codigo'] for b in p['bloqueos']], p['apertura']) == (['ya_vinculado'], None)
+        assert 'confirmar_anterior_al_corte' not in p['confirmaciones']
+        html = web.get(f'/importacion/documentos/{documento.pk}/compra/').content.decode()
+        assert 'data-bloqueo="ya_vinculado"' in html
+        assert 'Incluido en la apertura' not in html and 'data-guarda' not in html and 'volvería a sumar' not in html
+        api = web.get(f'/importacion/api/documentos/{documento.pk}/compra/').json()
+        assert (api['puede_crear'], api['propuesta']['apertura']) == (False, None)
+        assert 'confirmar_anterior_al_corte' not in api['propuesta']['confirmaciones']
+
+    def test_nota_de_credito_y_de_debito(self, empresa, dueno, proveedor):
+        """REV-P7-4. Una nota de crédito o de débito recibida (también pasan por crear la compra) no mueve stock: el aviso,
+        la casilla y la negativa hablan de la nota y de lo que hace con la cuenta por pagar."""
+        ag.inicio(empresa)
+        notas = {'04': ag.importar(empresa, dueno, r.nota_credito(fecha=ag.antes(), fecha_doc=ag.antes())),
+                 '05': ag.importar(empresa, dueno, r.nota_debito(fecha=ag.antes(), fecha_doc=ag.antes()))}
+        for cod_doc, nombre in (('04', 'nota de crédito'), ('05', 'nota de débito')):
+            p = propuesta(empresa, notas[cod_doc])
+            assert p['confirmaciones'][-1] == 'confirmar_anterior_al_corte'
+            assert p['apertura']['texto'] == texto_anterior(cod_doc=cod_doc)
+            assert 'stock' not in p['apertura']['texto'] and 'compra' not in p['apertura']['texto']
+            assert p['apertura']['casilla'] == (f'Confirmo que la apertura contable no incluye esta {nombre} (emitida hasta '
+                                                f'el corte del {ag.dmy(ag.corte())})')
+            with pytest.raises(sv.ErrorImportacion) as e:
+                crear(empresa, notas[cod_doc], dueno)
+            assert (e.value.codigo, str(e.value)) == ('confirmar_anterior_al_corte', sin_confirmar(f'registrar la {nombre}'))
 
     def test_pagina_de_la_compra(self, web, empresa, dueno, proveedor):
         ag.inicio(empresa)
@@ -375,8 +515,8 @@ class TestLote:
         plan = plan_de(empresa, lote, dueno)
         assert plan['guarda'] == {
             'activa': True, 'fecha_corte': ag.corte().isoformat(), 'confirmacion': 'confirmar_anterior_al_corte',
-            'casilla': f'Incorporar también las anteriores al corte de la apertura ({ag.dmy(ag.corte())}): solo las que la '
-                       'apertura no incluye (si no, se duplican cuentas por pagar, stock y retenciones)',
+            'casilla': f'Incorporar también las emitidas hasta el corte de la apertura ({ag.dmy(ag.corte())}): solo las '
+                       'que la apertura no incluye (si no, se duplican cuentas por pagar, stock y retenciones)',
             'requiere': 'confirmar que la apertura no lo incluye', 'url': '/contabilidad/apertura/historico/'}
         assert plan['confirmaciones'] == sv.CONFIRMACIONES and 'confirmar_anterior_al_corte' in sv.CONFIRMACIONES
         items = {i['documento_id']: i for i in plan['items']}
@@ -398,6 +538,31 @@ class TestLote:
         otra_vez = incorporar(empresa, lote, dueno, ids, opciones={'confirmar_anterior_al_corte': True})
         assert [x['resultado'] for x in otra_vez['resultados']] == ['ya_incorporado', 'ya_incorporado', 'error']
         assert conteos(empresa)['compras'] == antes['compras'] + 2
+
+    @pytest.mark.parametrize('perfil', ['solo_lectura', 'revisor'])
+    def test_sin_permiso_no_pide_la_confirmacion_ni_lleva_la_marca(self, client, empresa, dueno, proveedor, perfil):
+        """REV-P7-2 y REV-P7-5 (a), nota I3. Un perfil que no puede crear compras ve el documento bloqueado
+        (`sin_permiso`, que se añade al final del plan): sin la cuarta confirmación, sin la marca y sin el texto que invita
+        a crear la compra. El revisor de importaciones (sin `add_purchase`) abre además la página del lote."""
+        ag.inicio(empresa)
+        lote, _ = ag.lote_de_xml(empresa, dueno, factura(ag.antes(), '000000801'))
+        if perfil == 'solo_lectura':
+            usuario = helpers.crear_usuario('guarda.lectura', empresa, ROLE_READONLY)
+        else:
+            grupo = helpers.crear_grupo('REVISOR DE IMPORTACIONES GUARDA', ['view_documentoimportado',
+                                                                            'change_documentoimportado'])
+            usuario = helpers.crear_usuario('guarda.revisor', empresa, grupo)
+        item = plan_de(empresa, lote, usuario)['items'][0]
+        assert (item['estado'], [b['codigo'] for b in item['bloqueos']]) == ('bloqueado', ['sin_permiso'])
+        assert (item['confirmaciones'], item['apertura']) == ([], None)
+        assert plan_de(empresa, lote, dueno)['items'][0]['apertura']['codigo'] == 'anterior_al_corte'   # el dueño, sí
+        if perfil == 'revisor':
+            helpers.iniciar_sesion(client, usuario, empresa=empresa)
+            pagina = client.get(f'/importacion/lotes/{lote.pk}/incorporar/')
+            html = pagina.content.decode()
+            assert pagina.status_code == 200 and 'Tu perfil no puede incorporar este documento.' in html
+            assert 'Incluido en la apertura</span>' not in html and texto_anterior() not in html
+            assert 'Requiere: confirmar que la apertura no lo incluye' not in html
 
     def test_el_plan_lee_la_guarda_una_vez(self, empresa, dueno, proveedor):
         """La guarda del lote: el inicio, los vínculos y los auxiliares de todos los documentos (tres consultas), no tres
@@ -447,10 +612,10 @@ class TestLote:
         ag.encender(empresa)
         html = web.get(url).content.decode()
         assert 'name="confirmar_anterior_al_corte" id="id_confirmar_anterior_al_corte" value="si"' in html
-        assert f'Incorporar también las anteriores al corte de la apertura ({ag.dmy(ag.corte())})' in html
+        assert f'Incorporar también las emitidas hasta el corte de la apertura ({ag.dmy(ag.corte())})' in html
         assert 'data-state="anterior_al_corte">Incluido en la apertura</span>' in html
         assert 'Requiere: confirmar que la apertura no lo incluye' in html and 'confirmar que no es duplicada' not in html
-        assert f'Emitido el {ag.dmy(ag.antes())}, antes del corte de la apertura contable' in html
+        assert texto_anterior() in html and 'antes del corte' not in html
         sin = web.post(url, {'documentos': [anterior.pk]})
         assert sin.status_code == 302 and conteos(empresa)['compras'] == 0
         assert any('confirma que la apertura no lo incluye' in str(m) for m in sin.wsgi_request._messages)
@@ -518,11 +683,15 @@ class TestRetencion:
         url = f'/importacion/documentos/{documento.pk}/retencion-recibida/'
         html = web.get(url).content.decode()
         assert 'data-guarda="anterior_al_corte"' in html and 'name="confirmar_anterior_al_corte"' in html
-        assert 'Confirmo que la apertura contable no incluye esta retención (emitida antes del corte del' in html
+        assert 'Confirmo que la apertura contable no incluye esta retención (emitida hasta el corte del' in html
         sin = web.post(url, {'action': 'registrar'})
         assert sin.status_code == 200 and 'para registrar la retención' in sin.content.decode() and ventas.llamadas == []
         assert web.post(url, {'action': 'registrar', 'confirmar_anterior_al_corte': 'on'}).status_code == 302
         assert len(ventas.llamadas) == 1
+        registrada = web.get(url).content.decode()   # REV-P7-2: ya registrada, ni la marca ni el aviso ni la casilla
+        assert 'data-bloqueo="ya_registrada"' in registrada and 'Registrada en Retenciones recibidas' in registrada
+        assert 'Incluido en la apertura' not in registrada and 'data-guarda' not in registrada
+        assert 'name="confirmar_anterior_al_corte"' not in registrada
         ag.encender(empresa, activa=False)
         otro = self.retencion(empresa, dueno, secuencial='000000012')
         html = web.get(f'/importacion/documentos/{otro.pk}/retencion-recibida/').content.decode()

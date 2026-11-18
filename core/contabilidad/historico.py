@@ -14,11 +14,13 @@ la ficha del 07 y la incorporación en lote), con una llamada por punto desde `c
   importación se comporta exactamente como antes (solo una consulta de más: leer el inicio).
 - **Encendida** (`POST /contabilidad/api/apertura/guarda-importacion/`, con motivo, evento y auditoría):
   - un documento que **respalda la apertura** queda **bloqueado** (`vinculado`): tiene un `VinculoHistorico` vigente
-    (lo destinó P11) o su clave de acceso, o su id, está en un auxiliar vigente de la apertura confirmada. No se incorpora
-    ni confirmándolo: el vínculo se anula antes (P11);
+    (lo destinó P11) o está en un auxiliar vigente de la apertura confirmada: por su clave de acceso, por su id o, en uno
+    de proveedores, por el RUC del emisor, el tipo y el número (lo que identifica el comprobante ante el SRI; así quedan
+    los auxiliares importados de un Excel, sin la clave). No se incorpora ni confirmándolo: el vínculo se anula antes (P11);
   - un documento **emitido hasta el corte, inclusive**, se marca **«Incluido en la apertura»** (`anterior_al_corte`) y
     pide la confirmación expresa `confirmar_anterior_al_corte`: en la ficha, una casilla; en el lote, el documento queda
-    `requiere_datos` y la casilla es global, como las otras tres. Sin ella no se crea nada;
+    `requiere_datos` y la casilla es global, como las otras tres. Sin ella no se crea nada. Uno ya incorporado o bloqueado
+    por otra causa no lleva la marca ni la casilla: no hay nada que confirmar;
   - un documento emitido después del corte no cambia.
 - **Nunca lanza ni estropea la transacción que la llama** (regla 4): sus lecturas van en un punto de guardado propio y,
   ante cualquier error (también uno de la base, que en PostgreSQL abortaría la transacción de fuera), deja pasar y lo
@@ -52,26 +54,39 @@ BLOQUEO = 'vinculado_a_la_apertura'
 URL_HISTORICO = '/contabilidad/apertura/historico/'   # «Documentos anteriores al corte» (paginas.PAGINAS, U6)
 MARCAS = {ANTERIOR_AL_CORTE: 'Incluido en la apertura', VINCULADO: 'Respalda la apertura'}
 
-# Por acción: (lo que se haría, su efecto repetido, el verbo y su objeto en la negativa).
-_QUE = {CREAR_COMPRA: ('Crear la compra', 'volvería a sumar la cuenta por pagar y el stock', 'crear', 'la compra'),
-        REGISTRAR_RETENCION: ('Registrar la retención', 'volvería a descontar la cartera del cliente y a sumar el crédito '
-                              'tributario', 'registrar', 'la retención')}
+# Por acción y tipo de comprobante: (lo que se haría, su efecto repetido, el verbo y su objeto en la negativa, lo que
+# nombra la casilla). Las notas de crédito y de débito recibidas también pasan por crear la compra, pero no mueven stock:
+# la de crédito descuenta la cuenta por pagar de la compra que modifica y la de débito la suma.
+_QUE = {(CREAR_COMPRA, '01'): ('Crear la compra', 'volvería a sumar la cuenta por pagar y el stock', 'crear', 'la compra',
+                               'esta compra'),
+        (CREAR_COMPRA, '04'): ('Registrar la nota de crédito', 'volvería a descontar la cuenta por pagar del proveedor',
+                               'registrar', 'la nota de crédito', 'esta nota de crédito'),
+        (CREAR_COMPRA, '05'): ('Registrar la nota de débito', 'volvería a sumar la cuenta por pagar', 'registrar',
+                               'la nota de débito', 'esta nota de débito'),
+        (REGISTRAR_RETENCION, '07'): ('Registrar la retención', 'volvería a descontar la cartera del cliente y a sumar el '
+                                      'crédito tributario', 'registrar', 'la retención', 'esta retención')}
+_TIPO_DE = {CREAR_COMPRA: '01', REGISTRAR_RETENCION: '07'}   # el de cada acción si el documento trae otro
+
+
+def _que(accion, cod_doc):
+    return _QUE.get((accion, cod_doc)) or _QUE[(accion, _TIPO_DE[accion])]
+
+
+# La guarda cuenta el día del corte como incluido (fecha de emisión <= corte): los textos dicen «hasta el corte, inclusive».
 TEXTOS = {
-    'anterior': ('Emitido el {emision}, antes del corte de la apertura contable ({corte}): su efecto ya está en los saldos '
-                 'de la apertura. {accion} {efecto}. Hazlo solo si la apertura no lo incluye; si lo incluye, déjalo como '
-                 'respaldo en «Documentos anteriores al corte».'),
-    'sin_confirmar': ('Este comprobante es anterior al corte de la apertura contable ({corte}) y su efecto ya está en los '
-                      'saldos de la apertura: confirma que la apertura no lo incluye para {verbo} {cosa}, o déjalo como '
-                      'respaldo en «Documentos anteriores al corte».'),
+    'anterior': ('Emitido el {emision}, hasta el corte de la apertura contable ({corte}, inclusive): su efecto ya está en '
+                 'los saldos de la apertura. {accion} {efecto}. Hazlo solo si la apertura no lo incluye; si lo incluye, '
+                 'déjalo como respaldo en «Documentos anteriores al corte».'),
+    'sin_confirmar': ('Este comprobante se emitió hasta el corte de la apertura contable ({corte}, inclusive) y su efecto ya '
+                      'está en los saldos de la apertura: confirma que la apertura no lo incluye para {verbo} {cosa}, o '
+                      'déjalo como respaldo en «Documentos anteriores al corte».'),
     'vinculo': ('Este documento respalda la apertura contable (destino «{destino}»): no se incorpora, para no duplicar lo '
                 'que ya está en los saldos iniciales. Si el vínculo no correspondía, anúlalo en «Documentos anteriores al '
                 'corte» para incorporarlo.'),
     'auxiliar': ('Este comprobante está en el detalle de la apertura contable (cuenta {cuenta}{tercero}{numero}): su saldo '
                  'ya se registró al abrir la contabilidad y no se incorpora otra vez.'),
-    'casilla': {CREAR_COMPRA: 'Confirmo que la apertura contable no incluye esta compra (emitida antes del corte del {corte})',
-                REGISTRAR_RETENCION: 'Confirmo que la apertura contable no incluye esta retención (emitida antes del corte '
-                                     'del {corte})'},
-    'casilla_lote': ('Incorporar también las anteriores al corte de la apertura ({corte}): solo las que la apertura no '
+    'casilla': 'Confirmo que la apertura contable no incluye {esta} (emitida hasta el corte del {corte})',
+    'casilla_lote': ('Incorporar también las emitidas hasta el corte de la apertura ({corte}): solo las que la apertura no '
                      'incluye (si no, se duplican cuentas por pagar, stock y retenciones)'),
     'requiere': 'confirmar que la apertura no lo incluye',
 }
@@ -85,12 +100,13 @@ def _fecha(valor):
 class Guarda:
     """Lo que la guarda dice de un documento (solo cuando lo detiene): `codigo` ANTERIOR_AL_CORTE o VINCULADO; `motivo`
     `fecha`, `vinculo` o `auxiliar`; `detalle`, lo que lo vincula (el vínculo `{id, destino}` o el auxiliar `{id, cuenta,
-    tercero, numero}`)."""
+    tercero, numero}`); `cod_doc`, el tipo del comprobante (elige el texto: factura, nota de crédito o de débito, 07)."""
     codigo: str
     motivo: str
     fecha_corte: date
     fecha_emision: date | None
     detalle: dict = field(default_factory=dict)
+    cod_doc: str = '01'
 
     @property
     def bloquea(self):
@@ -106,9 +122,14 @@ class Guarda:
                 cuenta=' '.join(x for x in (d.get('cuenta_codigo'), d.get('cuenta_nombre')) if x),
                 tercero=f', {d["tercero"]}' if d.get('tercero') else '',
                 numero=f', documento {d["numero"]}' if d.get('numero') else '')
-        accion_texto, efecto, _, _ = _QUE[accion]
+        accion_texto, efecto, *_ = _que(accion, self.cod_doc)
         return TEXTOS['anterior'].format(emision=_fecha(self.fecha_emision), corte=_fecha(self.fecha_corte),
                                          accion=accion_texto, efecto=efecto)
+
+    def negativa(self, accion=CREAR_COMPRA):
+        """El error de incorporar sin la confirmación (anterior al corte)."""
+        _, _, verbo, cosa, _ = _que(accion, self.cod_doc)
+        return TEXTOS['sin_confirmar'].format(corte=_fecha(self.fecha_corte), verbo=verbo, cosa=cosa)
 
     def como_dict(self, accion=CREAR_COMPRA):
         """`apertura` de la propuesta de la compra, del ítem del lote y de la ficha del 07."""
@@ -116,7 +137,8 @@ class Guarda:
                 'fecha_corte': self.fecha_corte.isoformat(),
                 'fecha_emision': self.fecha_emision.isoformat() if self.fecha_emision else None,
                 'confirmacion': None if self.bloquea else CONFIRMACION,
-                'casilla': None if self.bloquea else TEXTOS['casilla'][accion].format(corte=_fecha(self.fecha_corte)),
+                'casilla': None if self.bloquea else TEXTOS['casilla'].format(esta=_que(accion, self.cod_doc)[4],
+                                                                              corte=_fecha(self.fecha_corte)),
                 'vinculo': ({'id': self.detalle.get('id'), 'destino': self.detalle.get('destino')}
                             if self.motivo == 'vinculo' else None),
                 'auxiliar': ({'id': self.detalle.get('id'), 'cuenta': self.detalle.get('cuenta_codigo')}
@@ -142,37 +164,52 @@ def _inicio(company_id):
 
 def _leer(company_id, documentos, inicio):
     """{documento.pk: Guarda} de los documentos que la guarda detiene (inicio ya leído y con la guarda encendida). Dos
-    consultas, sean cuantos sean los documentos."""
+    consultas, sean cuantos sean los documentos.
+
+    Un auxiliar vigente de la apertura confirmada respalda el documento por su id, por su clave de acceso o, si es de
+    proveedores, por el RUC del emisor, el tipo y el número: los auxiliares importados de un Excel traen el tercero y el
+    número sin la clave, y ante el SRI ese trío es único. Solo los de proveedores: el documento de un auxiliar de clientes
+    lo emitió la empresa, no el tercero, y una factura recibida de ese mismo RUC con el mismo número es otra."""
     corte = inicio[0]
     ids = [d.pk for d in documentos]
-    claves = [d.clave_acceso for d in documentos if d.clave_acceso]
+    claves = {d.clave_acceso for d in documentos if d.clave_acceso}
+    rucs = {d.emisor_ruc for d in documentos if d.emisor_ruc}
+    numeros = {d.numero for d in documentos if d.numero}
     vinculos = {v['documento_importado_id']: v for v in VinculoHistorico.all_companies.filter(
         company_id=company_id, estado=VIGENTE, documento_importado_id__in=ids).values('id', 'documento_importado_id', 'destino')}
-    por_id, por_clave = {}, {}
-    condicion = Q(documento_importado_id__in=ids) | (Q(clave_acceso__in=claves) if claves else Q(pk__in=[]))
+    por_id, por_clave, por_numero = {}, {}, {}
+    condicion = Q(documento_importado_id__in=ids)
+    if claves:
+        condicion |= Q(clave_acceso__in=claves)
+    if rucs and numeros:   # en la misma consulta: el cruce exacto (RUC, tipo, número) se hace abajo
+        condicion |= Q(naturaleza='proveedor', tercero_identificacion__in=rucs, documento_numero__in=numeros)
     for a in (AuxiliarApertura.all_companies.filter(company_id=company_id, estado=VIGENTE, apertura__estado=CONFIRMADA)
               .filter(condicion).order_by('id')
-              .values('id', 'documento_importado_id', 'clave_acceso', 'cuenta__codigo', 'cuenta__nombre', 'tercero_nombre',
-                      'documento_numero')):
+              .values('id', 'documento_importado_id', 'clave_acceso', 'naturaleza', 'cuenta__codigo', 'cuenta__nombre',
+                      'tercero_identificacion', 'tercero_nombre', 'documento_tipo', 'documento_numero')):
         if a['documento_importado_id'] is not None:
             por_id.setdefault(a['documento_importado_id'], a)
         if a['clave_acceso']:
             por_clave.setdefault(a['clave_acceso'], a)
+        if a['naturaleza'] == 'proveedor' and a['tercero_identificacion'] and a['documento_numero']:
+            por_numero.setdefault((a['tercero_identificacion'], a['documento_tipo'], a['documento_numero']), a)
     destinos = dict(VinculoHistorico._meta.get_field('destino').choices)
     guardas = {}
     for d in documentos:
         vinculo = vinculos.get(d.pk)
-        auxiliar = por_id.get(d.pk) or (por_clave.get(d.clave_acceso) if d.clave_acceso else None)
+        auxiliar = (por_id.get(d.pk) or (por_clave.get(d.clave_acceso) if d.clave_acceso else None)
+                    or por_numero.get((d.emisor_ruc, d.cod_doc, d.numero)))
         if vinculo is not None:
             guardas[d.pk] = Guarda(VINCULADO, 'vinculo', corte, d.fecha_emision,
-                                   {**vinculo, 'destino_nombre': destinos.get(vinculo['destino'], vinculo['destino'])})
+                                   {**vinculo, 'destino_nombre': destinos.get(vinculo['destino'], vinculo['destino'])},
+                                   cod_doc=d.cod_doc)
         elif auxiliar is not None:
             guardas[d.pk] = Guarda(VINCULADO, 'auxiliar', corte, d.fecha_emision,
                                    {'id': auxiliar['id'], 'cuenta_codigo': auxiliar['cuenta__codigo'],
                                     'cuenta_nombre': auxiliar['cuenta__nombre'], 'tercero': auxiliar['tercero_nombre'],
-                                    'numero': auxiliar['documento_numero']})
+                                    'numero': auxiliar['documento_numero']}, cod_doc=d.cod_doc)
         elif d.fecha_emision is not None and d.fecha_emision <= corte:
-            guardas[d.pk] = Guarda(ANTERIOR_AL_CORTE, 'fecha', corte, d.fecha_emision)
+            guardas[d.pk] = Guarda(ANTERIOR_AL_CORTE, 'fecha', corte, d.fecha_emision, cod_doc=d.cod_doc)
     return guardas
 
 
@@ -231,7 +268,11 @@ def lectura_de_lote(company, documentos):
 def marcar(destino, documento, accion):
     """Añade a `destino` (la propuesta de la compra o el ítem del plan del lote: un dict con `bloqueos` y `confirmaciones`)
     lo que dice la guarda, y deja en `destino['apertura']` su marca (o None): bloqueado, el bloqueo (si no está ya);
-    anterior al corte, la confirmación. Devuelve la Guarda o None."""
+    anterior al corte, la confirmación, salvo que `destino` ya traiga un bloqueo (ya incorporado, ya registrado u otra
+    causa): entonces no hay nada que confirmar y no lleva la marca ni la casilla. Devuelve la Guarda o None.
+
+    Quien añade un bloqueo después (el lote, `sin_permiso`) quita también la marca de un anterior al corte
+    (`importacion.servicios._plan_documento`)."""
     resultado = guarda(documento.company_id, documento) if accion in ACCIONES else None
     destino['apertura'] = resultado.como_dict(accion) if resultado else None
     if resultado is None:
@@ -239,6 +280,9 @@ def marcar(destino, documento, accion):
     if resultado.bloquea:
         if not any(b.get('codigo') == BLOQUEO for b in destino['bloqueos']):
             destino['bloqueos'].append({'codigo': BLOQUEO, 'texto': resultado.texto(accion), 'compra_id': None})
+    elif destino['bloqueos']:
+        destino['apertura'] = None
+        return None
     elif CONFIRMACION not in destino['confirmaciones']:
         destino['confirmaciones'].append(CONFIRMACION)
     return resultado
@@ -276,9 +320,7 @@ def exigir(documento, confirmacion, accion=CREAR_COMPRA, *, bloquear=False):
     if resultado.bloquea:
         raise ErrorImportacion(resultado.texto(accion), BLOQUEO)
     if not confirmado(confirmacion):
-        _, _, verbo, cosa = _QUE[accion]
-        raise ErrorImportacion(TEXTOS['sin_confirmar'].format(corte=_fecha(resultado.fecha_corte), verbo=verbo, cosa=cosa),
-                               CONFIRMACION)
+        raise ErrorImportacion(resultado.negativa(accion), CONFIRMACION)
 
 
 def del_plan(fecha_corte):

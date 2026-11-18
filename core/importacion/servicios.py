@@ -1049,6 +1049,8 @@ def _plan_documento(entrada, documento, permisos):
         item['estado'] = 'bloqueado'
         # No se incorpora: no se pide además confirmarlo (también con sin_permiso, que se añade al final, y en vincular_venta).
         item['confirmaciones'] = [c for c in item['confirmaciones'] if c not in ('confirmar_sin_verificar', historico.CONFIRMACION)]
+        if item['apertura'] and item['apertura']['confirmacion']:   # ni la marca de la guarda ni su texto (sí si lo bloquea)
+            item['apertura'] = None
     elif item['confirmaciones'] or item['proveedor_nuevo']:
         item['estado'] = 'requiere_datos'
     else:
