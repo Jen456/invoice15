@@ -500,9 +500,10 @@ class TestCartera:
         if como == 'servicio':   # el de la vista de cuentas por cobrar
             from core.pos import cxc as servicio_cxc
             en(demo, lambda: servicio_cxc.eliminar_cxc(cxc.pk))
-        else:                    # por SQL directo, sin los modelos de la contabilidad
-            with connection.cursor() as cursor:
+        else:                    # por SQL directo, sin los modelos de la contabilidad (en PostgreSQL, con la empresa de la
+            with company_context(demo), connection.cursor() as cursor:   # seguridad por filas puesta)
                 cursor.execute(f'DELETE FROM {CtasCollect._meta.db_table} WHERE id = %s', [cxc.pk])
+                assert cursor.rowcount == 1
         assert en(demo, lambda: AuxiliarApertura.objects.filter(pk=uno).values()[0]) == antes   # no cambia el auxiliar
         datos = validar(web, demo, apertura)
         assert next(b for b in datos['bloqueos'] if b['codigo'] == 'vinculo_roto')['auxiliares'] == [uno]

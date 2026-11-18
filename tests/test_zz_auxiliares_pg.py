@@ -28,7 +28,7 @@ from core.contabilidad import api, auxiliares, inicio_contable
 from core.contabilidad import apertura as servicio
 from core.contabilidad.models import Apertura, AuxiliarApertura, EventoApertura, InicioContable
 from core.tenancy.context import company_context
-from core.tenancy.models import ROLE_OWNER
+from core.tenancy.models import ROLE_CLIENT, ROLE_OWNER
 from tests import ayudas_auxiliares as aa
 from tests import ayudas_contables as ac
 from tests import helpers
@@ -43,6 +43,7 @@ CODIGOS = ('view_apertura', 'add_apertura', 'change_confirmacion_apertura', 'add
 
 def preparar(nombre='DEMOSTRACIÓN'):
     helpers.restaurar_planes()   # una prueba transaccional anterior vació la base (planes de las migraciones incluidos)
+    Group.objects.get_or_create(name=ROLE_CLIENT)   # el de los compradores de las ventas ficticias (helpers.crear_cliente)
     empresa = helpers.crear_empresa(nombre)
     grupo, _ = Group.objects.get_or_create(name=ROLE_OWNER)
     grupo.permissions.add(*Permission.objects.filter(codename__in=CODIGOS))
