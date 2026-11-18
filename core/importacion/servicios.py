@@ -942,7 +942,9 @@ def propuesta_contable(documento, regla):
 
 # ------------------------------------------------------------------ 7. incorporación en lote (importación masiva)
 
-CONFIRMACIONES = ('confirmar_plazo_ats', 'confirmar_sin_verificar', 'confirmar_no_duplicada')
+# La cuarta es la de la guarda de la importación (contabilidad, Parte F regla 4): solo se pide, y el plan solo la anuncia,
+# con la guarda encendida en la empresa (core/contabilidad/historico.py).
+CONFIRMACIONES = ('confirmar_plazo_ats', 'confirmar_sin_verificar', 'confirmar_no_duplicada', 'confirmar_anterior_al_corte')
 ESTADOS_INCORPORACION = {'listo': 'Listo para incorporar', 'requiere_datos': 'Requiere datos o confirmación',
                          'bloqueado': 'No se puede incorporar', 'ya_incorporado': 'Ya incorporado', 'sin_xml': 'Sin XML autorizado',
                          'no_aplica': 'Se revisa a mano', 'rechazado': 'Rechazado', 'duplicado': 'Duplicado'}
@@ -982,12 +984,13 @@ def _pendientes_de_revision(documento, propuesta):
 
 
 def _plan_documento(entrada, documento, permisos):
+    from core.contabilidad import historico
     from core.importacion import compras as desde_xml, recibidos
     item = {'entrada_id': entrada.pk, 'orden': entrada.orden, 'clave': entrada.clave or (documento.clave_acceso if documento else ''),
             'documento_id': documento.pk if documento else None, 'entrada_estado': entrada.estado, 'sugerencias': entrada.sugerencias,
             'errores': entrada.errores, 'advertencias': entrada.advertencias, 'accion': None, 'estado': 'rechazado',
             'bloqueos': [], 'confirmaciones': [], 'pendientes_revision': [], 'proveedor': None, 'proveedor_nuevo': None,
-            'venta_id': None, 'permiso': True}
+            'venta_id': None, 'permiso': True, 'apertura': None}
     if documento is None:
         item['estado'] = 'duplicado' if entrada.estado == 'duplicado' else 'rechazado'
         return item
@@ -1017,6 +1020,7 @@ def _plan_documento(entrada, documento, permisos):
         if propuesta['exige_confirmar_sin_verificar'] and not item['bloqueos']:
             item['confirmaciones'].append('confirmar_sin_verificar')
         item['pendientes_revision'] = _pendientes_de_revision(documento, propuesta)
+        item['apertura'] = propuesta['apertura']   # la marca de la guarda (la propuesta ya trae su bloqueo o su confirmación)
         item['proveedor'] = propuesta['proveedor']
         if propuesta['proveedor'] is None:
             item['proveedor_nuevo'] = {'ruc': documento.emisor_ruc, 'razon_social': documento.emisor_razon_social,
@@ -1026,6 +1030,7 @@ def _plan_documento(entrada, documento, permisos):
         item['bloqueos'] = recibidos.bloqueos_retencion(documento)
         if recibidos.exige_confirmar_sin_verificar(documento) and not item['bloqueos']:
             item['confirmaciones'] = ['confirmar_sin_verificar']
+        historico.marcar(item, documento, historico.REGISTRAR_RETENCION)
         item['permiso'] = {'change_documentoimportado', 'add_retencionrecibida'} <= permisos
     else:   # vincular_venta: solo con la venta de la misma clave de acceso (coincidencia exacta)
         exactas = [c for c in candidatos_conciliacion(documento) if c['tipo'] == 'venta' and 'misma clave de acceso' in c['razones']]
@@ -1043,7 +1048,9 @@ def _plan_documento(entrada, documento, permisos):
     if item['bloqueos']:
         item['estado'] = 'bloqueado'
         # No se incorpora: no se pide además confirmarlo (también con sin_permiso, que se añade al final, y en vincular_venta).
-        item['confirmaciones'] = [c for c in item['confirmaciones'] if c != 'confirmar_sin_verificar']
+        item['confirmaciones'] = [c for c in item['confirmaciones'] if c not in ('confirmar_sin_verificar', historico.CONFIRMACION)]
+        if item['apertura'] and item['apertura']['confirmacion']:   # ni la marca de la guarda ni su texto (sí si lo bloquea)
+            item['apertura'] = None
     elif item['confirmaciones'] or item['proveedor_nuevo']:
         item['estado'] = 'requiere_datos'
     else:
@@ -1052,10 +1059,14 @@ def _plan_documento(entrada, documento, permisos):
 
 
 def plan_incorporacion(lote, request=None):
-    """Qué se puede incorporar del lote y qué falta para cada documento (vista previa de la confirmación en lote)."""
+    """Qué se puede incorporar del lote y qué falta para cada documento (vista previa de la confirmación en lote). La guarda
+    de la importación (contabilidad) se lee una vez para todo el lote; apagada, `guarda` es None y `confirmaciones` no
+    anuncia la suya."""
+    from core.contabilidad import historico
     permisos = _permisos(request)
-    items = [_plan_documento(e, e.documento, permisos)
-             for e in lote.entradas.select_related('documento__proveedor').order_by('orden', 'id')]
+    entradas = list(lote.entradas.select_related('documento__proveedor').order_by('orden', 'id'))
+    with historico.lectura_de_lote(lote.company_id, [e.documento for e in entradas]) as corte:
+        items = [_plan_documento(e, e.documento, permisos) for e in entradas]
     proveedores = {}
     for item in items:
         nuevo = item.get('proveedor_nuevo')
@@ -1068,7 +1079,8 @@ def plan_incorporacion(lote, request=None):
     return {'lote_id': lote.pk, 'items': items, 'proveedores_nuevos': sorted(proveedores.values(), key=lambda p: p['ruc']),
             'resumen': {'por_estado': conteo, 'estados': ESTADOS_INCORPORACION, 'total': len(items),
                         'incorporables': sum(1 for i in items if i['estado'] in ('listo', 'requiere_datos'))},
-            'confirmaciones': CONFIRMACIONES}
+            'confirmaciones': tuple(c for c in CONFIRMACIONES if corte or c != historico.CONFIRMACION),
+            'guarda': historico.del_plan(corte)}
 
 
 def _si(valor):
@@ -1141,8 +1153,9 @@ def _incorporar_documento(documento, usuario, permisos, confirmaciones, opciones
     if accion == 'registrar_retencion':
         if not {'change_documentoimportado', 'add_retencionrecibida'} <= permisos:
             raise ErrorImportacion('Tu perfil no puede registrar retenciones recibidas.', 'sin_permiso')
-        registradas = recibidos.registrar_en_retenciones_recibidas(documento.company, usuario, documento,
-                                                                   confirmar_sin_verificar=confirmaciones['confirmar_sin_verificar'])
+        registradas = recibidos.registrar_en_retenciones_recibidas(
+            documento.company, usuario, documento, confirmar_sin_verificar=confirmaciones['confirmar_sin_verificar'],
+            confirmar_anterior_al_corte=confirmaciones['confirmar_anterior_al_corte'])
         return {'resultado': 'retencion_registrada', 'retenciones': [getattr(r, 'pk', r) for r in (registradas or [])],
                 'mensaje': f'Retención recibida registrada ({len(registradas or [])} documentos sustento).'}
     if 'change_documentoimportado' not in permisos:
