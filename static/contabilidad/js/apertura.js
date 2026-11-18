@@ -47,6 +47,7 @@
         captura: null,        // filas de la captura directa abierta, o null
         validacion: null,     // la última respuesta de validar (o el cuerpo de un 409 de enviar o confirmar)
         cuentas: null,        // GET cuentas/ (para elegir la cuenta de una fila)
+        aceptadas: [],        // ids de las líneas incompletas que se marcaron para aceptar (sobreviven a volver a pintar)
         resaltadas: []        // ids de las líneas de los bloqueos
     };
     const claveros = {crear: fp.clavero(fp.pagina.clave_sugerida), importar: fp.clavero(), respaldo: fp.clavero(),
@@ -69,6 +70,12 @@
         publicarEstado({apertura: datos.apertura || null, lineas: estado.lineas, capacidades: datos.capacidades || {},
             paso: estado.paso, configuracion: datos.configuracion || null, vigente: datos.vigente || null,
             cobertura: datos.cobertura || null, archivos: (estado.detalle && estado.detalle.archivos) || []});
+    }
+
+    /* Cuántas lecturas y validaciones terminaron (`data-fp-lecturas`, `data-fp-validaciones` en #fpApertura): así quien
+       prueba la pantalla en un navegador sabe cuándo terminó de pintarse después de un envío. */
+    function contar(nombre) {
+        raiz.dataset[nombre] = String((Number(raiz.dataset[nombre]) || 0) + 1);
     }
 
     function apertura() {
@@ -205,6 +212,7 @@
                 cargando.textContent = 'No se pudo leer la apertura de la empresa: ' + r.texto;
                 cargando.hidden = false;
             }
+            contar('fpLecturas');
             return false;
         }
         estado.datos = r.datos;
@@ -221,6 +229,7 @@
         if (estado.validacion && (!actual || estado.validacion.deVersion !== actual.version)) estado.validacion = null;
         pintarTodo();
         irA(paso || A.pasoInicial(r.datos, estado.paso || pasoPedido()), {sinFoco: true, url: estado.paso !== null || !!pasoPedido()});
+        contar('fpLecturas');
         return true;
     }
 
@@ -1058,11 +1067,13 @@
         if (!r.ok) {
             vaciar(caja);
             fallo(r);
+            contar('fpValidaciones');
             return;
         }
         estado.validacion = Object.assign({}, r.datos, {deVersion: actual.version});
         pintarValidacion();
         pintarConfirmar();
+        contar('fpValidaciones');
     }
 
     function pintarValidacion() {
@@ -1233,7 +1244,7 @@
         seccion.hidden = !acciones.confirmar;
         if (seccion.hidden) return;
         const ids = A.incompletas(estado.validacion && estado.validacion.advertencias);
-        const marcadas = $$('[name="incompletos_aceptados"]:checked', formConfirmar).map(function (c) { return Number(c.value); });
+        const marcadas = estado.aceptadas;
         const caja = vaciar($('[data-fp-incompletas]'));
         $('[data-campo="incompletos_aceptados"]', formConfirmar).hidden = !ids.length;
         ids.forEach(function (id) {
@@ -1259,6 +1270,9 @@
     }
 
     formConfirmar.addEventListener('change', function (evento) {
+        if (evento.target.name === 'incompletos_aceptados') {
+            estado.aceptadas = $$('[name="incompletos_aceptados"]:checked', formConfirmar).map(function (c) { return Number(c.value); });
+        }
         if (evento.target.name === 'excepcion_respaldo') {
             $('[data-fp-motivo-excepcion]', formConfirmar).hidden = !evento.target.checked;
             if (evento.target.checked) formConfirmar.elements.excepcion_motivo.focus();
@@ -1280,6 +1294,7 @@
             if (r.ok) {
                 const a = r.datos.apertura;
                 formConfirmar.reset();
+                estado.aceptadas = [];
                 fp.avisar(r.datos.repetido ? 'La apertura ya estaba confirmada con este mismo envío: no se creó otro asiento.'
                     : 'Apertura confirmada' + (a.asiento ? ': asiento inicial ' + a.asiento.numero + ' del ' + fecha(a.asiento.fecha) + '.' : ' sin asiento (sin saldos).'), 'exito');
                 estado.validacion = null;

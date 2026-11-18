@@ -125,7 +125,7 @@
             <label class="form-check-label"><input type="radio" name="ver_filas" value="corregir" checked> Solo las que hay que corregir</label>
             <label class="form-check-label"><input type="radio" name="ver_filas" value="todas"> Todas</label>
           </div>
-          <div class="table-responsive"><table class="table fp-work-cards ap-tabla" aria-label="Filas del archivo">
+          <div class="table-responsive"><table class="table fp-work-cards ap-tabla ap-tabla-lote" aria-label="Filas del archivo">
             <thead><tr><th scope="col">Fila</th><th scope="col">Rubro de origen</th><th scope="col">Cuenta de destino</th><th scope="col">Debe</th><th scope="col">Haber</th><th scope="col">Estado</th><th scope="col">Qué hacer</th></tr></thead>
             <tbody data-lista="filas"></tbody>
           </table></div>
@@ -140,7 +140,7 @@
         <h3 id="apTituloCaptura">Saldos escritos a mano</h3>
         <p class="ap-nota">Se guarda el conjunto completo: lo que quites de aquí se retira de la apertura (no se borra: queda en su historia).</p>
         <form data-fp-capturar novalidate>
-          <div class="table-responsive"><table class="table fp-work-cards ap-tabla" aria-label="Saldos a mano">
+          <div class="table-responsive"><table class="table fp-work-cards ap-tabla ap-tabla-captura" aria-label="Saldos a mano">
             <thead><tr><th scope="col">Cuenta</th><th scope="col">Rubro</th><th scope="col">Debe</th><th scope="col">Haber</th><th scope="col">Resultado del ejercicio</th><th scope="col"><span class="sr-only">Quitar</span></th></tr></thead>
             <tbody data-lista="lineas"></tbody>
           </table></div>
