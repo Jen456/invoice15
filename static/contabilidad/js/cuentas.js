@@ -44,7 +44,8 @@
 
     const estado = {
         cuentas: [], filas: [], porId: new Map(), plegadas: new Set(), coincidencias: null, q: '', filtro: 'activas',
-        puede: {crear: false, editar: false, importar: false}, editando: null, primeraCarga: true, nodos: new Map()
+        puede: {crear: false, editar: false, importar: false}, editando: null, primeraCarga: true, nodos: new Map(),
+        formulariosNuevos: 0
     };
     const claveroDelAlta = fp.clavero(fp.pagina.clave_sugerida);
 
@@ -264,6 +265,7 @@
         fp.quitarErrores(formClasificar);
         fp.avisar('', null, {caja: mensajeDelEditor});
         if (!o.conservarAviso) fp.avisar('');   // el aviso de la acción anterior ya no es de esta cuenta
+        if (nueva && !o.conservar && estado.formulariosNuevos++) claveroDelAlta.renovar();   // otro formulario, otra clave
         if (!o.conservar) {
             formCuenta.reset();
             campos.codigo.value = nueva ? '' : cuenta.codigo;
