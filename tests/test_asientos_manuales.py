@@ -11,6 +11,7 @@ API y con los servicios. Datos ficticios.
   igual), lo que no es manual (también el cobro de cartera ya confirmado en su flujo);
 - reverso desde el diario: una vez, `repetido`, `ya_reversado`, `no_reversable` (apertura, reverso, cobro de cartera,
   ajuste de la apertura), los acumulados vuelven, la fecha y el período del reverso;
+- la auditoría de cada acción, dentro de su transacción (si falla, la acción no deja nada);
 - el movimiento posterior del recorrido sobre la apertura didáctica (C6-A §4);
 - matriz de roles por ruta, plan vencido, pestaña vieja, dos empresas, la función `asientos_manuales` encendida.
 
@@ -669,6 +670,56 @@ class TestReversar:
     def test_asiento_que_no_existe(self, f):
         r = aa.reversar(f.client, f.empresa, 999_999)
         assert r.status_code == 404 and r.json() == {'error': T['no_existe_asiento'], 'codigo': 'no_existe'}
+
+
+# ---------------------------------------------------------------- la auditoría, dentro de la transacción de su acción
+
+class TestAuditoriaEnLaTransaccion:
+    """bloque3-minimo.md §5 (REV-P6-4): si la auditoría de una acción no se puede escribir, la acción no deja nada. Con la
+    auditoría fuera de su transacción, lo hecho quedaría guardado sin su rastro."""
+
+    @pytest.fixture
+    def sin_auditoria(self, monkeypatch):
+        def falla(*args, **kwargs):
+            raise RuntimeError('la auditoría no se pudo escribir')
+        return lambda: monkeypatch.setattr(asientos_manuales, 'audit', falla)
+
+    def test_alta(self, f, sin_auditoria):
+        sin_auditoria()
+        with pytest.raises(RuntimeError):
+            alta(f)
+        assert nada_escrito() == (0, 0, 0)
+
+    def test_edicion_y_descarte(self, f, sin_auditoria):
+        e = nuevo(f)
+        sin_auditoria()
+        with pytest.raises(RuntimeError):
+            aa.enviar(f.client, f'{MANUALES}{e["id"]}/', f.empresa, {'version': 1, 'concepto': 'Aporte corregido'}, 'patch')
+        with pytest.raises(RuntimeError):
+            aa.enviar(f.client, f'{MANUALES}{e["id"]}/descartar/', f.empresa, {'version': 1, 'motivo': 'No va'})
+        guardado = Contabilizacion.objects.get(pk=e['id'])
+        assert (guardado.estado, guardado.version, guardado.hecho) == (
+            'borrador', 1, {'concepto': 'Aporte de capital', 'referencia': aa.REFERENCIA})
+
+    def test_confirmar(self, f, sin_auditoria):
+        e = nuevo(f)
+        sin_auditoria()
+        with pytest.raises(RuntimeError):
+            aa.confirmar(f.client, f.empresa, e)
+        guardado = Contabilizacion.objects.get(pk=e['id'])
+        assert (guardado.estado, guardado.version, guardado.asiento_id, guardado.clave_confirmacion) == (
+            'borrador', 1, None, None)
+        assert (Asiento.objects.count(), saldo(f.c['caja'])) == (0, None)
+
+    def test_reversar(self, f, sin_auditoria):
+        e = aa.registrado(f.client, f.empresa, f.c)
+        sin_auditoria()
+        with pytest.raises(RuntimeError):
+            aa.reversar(f.client, f.empresa, e['asiento']['id'])
+        assert list(Asiento.objects.values_list('pk', 'reversado_por_id')) == [(e['asiento']['id'], None)]
+        guardado = Contabilizacion.objects.get(pk=e['id'])
+        assert (guardado.estado, guardado.version) == ('confirmado', 2)
+        assert saldo(f.c['caja']) == {'debe': '100.00', 'haber': '0.00'}
 
 
 # ---------------------------------------------------------------- el movimiento posterior del recorrido
