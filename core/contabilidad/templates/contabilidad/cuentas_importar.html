@@ -1,11 +1,92 @@
 {% extends 'contabilidad/_recorrido.html' %}{% load static %}
 {# Pantalla funcional «Importar el plan de cuentas» del recorrido contable (paquete U1). El diseño lo hace Codex después: campos, rutas, #}
 {# capacidades y mensajes no cambian. Lo compartido (cliente común, CSRF, datos de la página, mensajes) viene de la base. #}
-{% block fp_js %}<script src="{% static 'contabilidad/js/cuentas_importar.js' %}" defer></script>
+{# Los tres pasos de C3 (contrato v9): subir el archivo (POST cuentas/importar/, multipart `archivo`), elegir columnas #}
+{# (POST …/<id>/mapeo/, un select por dato de importar_cuentas.CAMPOS) y confirmar (POST …/<id>/confirmar/ con #}
+{# `duplicadas`). Un archivo rechazado pinta su error junto al campo (errores.archivo) y no toca nada más del formulario. #}
+{% block fp_css %}<link rel="stylesheet" href="{% static 'contabilidad/css/cuentas.css' %}">{% endblock %}
+{% block fp_js %}<script src="{% static 'contabilidad/js/cuentas_comun.js' %}" defer></script>
+<script src="{% static 'contabilidad/js/cuentas_importar.js' %}" defer></script>
 {% endblock %}
-{% block fp_intro %}<p class="text-muted">Sube el plan de cuentas en CSV o XLSX, revisa la vista previa fila por fila y confírmalo.</p>{% endblock %}
+{% block fp_intro %}<p class="text-muted">Sube el plan de cuentas en CSV o XLSX, revisa la vista previa fila por fila y confírmalo. No se crea ninguna cuenta hasta que lo confirmas.</p>{% endblock %}
 {% block fp_contenido %}
   <div id="fpCuentasImportar" data-fp-pantalla="cuentas_importar">
-    <p class="fp-work-empty" data-fp-esqueleto>Esta pantalla está en construcción.</p>
+    <div data-fp-importar-mensaje role="status" aria-live="polite" tabindex="-1" hidden></div>
+
+    <section class="fp-work-section" data-fp-paso="subir" aria-labelledby="fpImportarSubirTitulo">
+      <h2 id="fpImportarSubirTitulo">1. Sube el archivo</h2>
+      <p class="text-muted">Una fila por cuenta y los encabezados en la primera fila. Se reconocen las columnas Código (o Cuenta), Nombre (o Descripción), Padre, Tipo (G o Grupo, M o Movimiento) y Clase (activo, pasivo, patrimonio, ingreso, costo o gasto). Sin columna Padre, cada cuenta cuelga del código más largo que la contenga (1.1.01 de 1.1). El auxiliar se declara después, en el plan de cuentas.</p>
+      <form data-fp-subir novalidate enctype="multipart/form-data" aria-labelledby="fpImportarSubirTitulo">
+        <div class="form-group">
+          <label for="fpImportarArchivo">Archivo del plan de cuentas</label>
+          <input type="file" id="fpImportarArchivo" name="archivo" class="form-control-file" accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" aria-describedby="fpImportarLimite">
+          <small id="fpImportarLimite" class="form-text text-muted" data-fp-limite></small>
+          <small class="form-text text-muted" data-fp-elegido role="status">Ningún archivo elegido.</small>
+        </div>
+        <div class="fp-work-actions"><button type="submit" class="btn btn-primary" data-fp-leer>Leer el archivo</button></div>
+      </form>
+    </section>
+
+    <section class="fp-work-section" data-fp-paso="columnas" hidden aria-labelledby="fpImportarColumnasTitulo">
+      <h2 id="fpImportarColumnasTitulo">2. Revisa qué columna trae cada dato</h2>
+      <p class="text-muted" data-fp-archivo></p>
+      <form class="fp-work-form" data-fp-mapeo novalidate aria-labelledby="fpImportarColumnasTitulo">
+        <div class="form-group"><label for="fpMapeoCodigo">Código</label><select id="fpMapeoCodigo" name="codigo" class="form-control" data-fp-columna></select></div>
+        <div class="form-group"><label for="fpMapeoNombre">Nombre</label><select id="fpMapeoNombre" name="nombre" class="form-control" data-fp-columna></select></div>
+        <div class="form-group"><label for="fpMapeoPadre">Padre (opcional)</label><select id="fpMapeoPadre" name="padre" class="form-control" data-fp-columna></select></div>
+        <div class="form-group"><label for="fpMapeoTipo">Tipo (opcional)</label><select id="fpMapeoTipo" name="tipo" class="form-control" data-fp-columna></select></div>
+        <div class="form-group"><label for="fpMapeoClase">Clase (opcional)</label><select id="fpMapeoClase" name="clase" class="form-control" data-fp-columna></select></div>
+        <div class="fp-work-actions fp-work-wide"><button type="submit" class="btn btn-outline-primary">Aplicar las columnas</button></div>
+      </form>
+      <details>
+        <summary>Primeras filas del archivo, como se leyeron</summary>
+        <div class="table-responsive" tabindex="0" role="region" aria-label="Primeras filas del archivo">
+          <table class="table table-sm"><thead data-fp-muestra-encabezados></thead><tbody data-fp-muestra></tbody></table>
+        </div>
+      </details>
+    </section>
+
+    <section class="fp-work-section" data-fp-paso="revisar" hidden aria-labelledby="fpImportarRevisarTitulo">
+      <h2 id="fpImportarRevisarTitulo">3. Revisa las filas y confirma</h2>
+      <div class="fp-work-stats" data-fp-resumen role="group" aria-label="Filtrar las filas por estado"></div>
+      <p class="alert alert-warning" data-fp-faltan role="alert" hidden></p>
+      <p class="text-muted" data-fp-conteo role="status" aria-live="polite"></p>
+      <div class="table-responsive" tabindex="0" role="region" aria-label="Vista previa de la importación" data-fp-tabla>
+        <table class="table table-sm fp-work-cards" data-lista="filas">
+          <thead><tr><th scope="col">Fila</th><th scope="col">Código</th><th scope="col">Nombre</th><th scope="col">Padre</th>
+            <th scope="col">Tipo</th><th scope="col">Clase</th><th scope="col">Estado</th><th scope="col">Observaciones</th></tr></thead>
+          <tbody data-fp-filas></tbody>
+        </table>
+      </div>
+      <p class="fp-work-actions" data-fp-mas hidden><button type="button" class="btn btn-outline-secondary btn-sm" data-accion="todas">Mostrar todas las filas</button></p>
+      <form data-fp-confirmar novalidate aria-labelledby="fpImportarRevisarTitulo">
+        <fieldset class="form-group" data-campo="duplicadas" data-fp-duplicadas>
+          <legend>Cuentas del archivo que ya existen en la empresa</legend>
+          <p class="text-muted mb-1" data-fp-duplicadas-ayuda></p>
+          <div class="form-check">
+            <input type="radio" id="fpDuplicadasOmitir" name="eleccion_duplicadas" value="omitir" class="form-check-input">
+            <label for="fpDuplicadasOmitir" class="form-check-label">Omitirlas: quedan como están</label>
+          </div>
+          <div class="form-check" data-fp-actualizar-nombre>
+            <input type="radio" id="fpDuplicadasActualizar" name="eleccion_duplicadas" value="actualizar_nombre" class="form-check-input">
+            <label for="fpDuplicadasActualizar" class="form-check-label">Actualizar su nombre con el del archivo (su padre, su tipo y su clase no cambian)</label>
+          </div>
+        </fieldset>
+        <p class="text-muted" data-fp-confirmar-ayuda></p>
+        <div class="fp-work-actions">
+          <button type="submit" class="btn btn-primary" data-fp-crear>Crear las cuentas</button>
+          <button type="button" class="btn btn-outline-secondary" data-accion="otro">Subir otro archivo</button>
+        </div>
+      </form>
+    </section>
+
+    <section class="fp-work-section" data-fp-paso="resultado" hidden aria-labelledby="fpImportarResultadoTitulo">
+      <h2 id="fpImportarResultadoTitulo" tabindex="-1">Importación confirmada</h2>
+      <p data-fp-resultado></p>
+      <div class="fp-work-actions">
+        <a class="btn btn-primary" data-fp-ir-al-plan href="{{ pagina.paginas.cuentas }}">Ver el plan de cuentas</a>
+        <button type="button" class="btn btn-outline-secondary" data-accion="otro">Importar otro archivo</button>
+      </div>
+    </section>
   </div>
 {% endblock %}
