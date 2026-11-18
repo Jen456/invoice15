@@ -65,7 +65,7 @@
         const ids = selected(); if (!ids.length) {error(new Error('Elige al menos un documento.')); return;}
         const datos = new FormData(form), opciones = {}, proveedores = {};
         ['type_expense', 'date_joined'].forEach(k => opciones[k] = datos.get(k) || '');
-        ['confirmar_plazo_ats', 'confirmar_sin_verificar', 'confirmar_no_duplicada'].forEach(k => opciones[k] = datos.has(k));
+        ['confirmar_plazo_ats', 'confirmar_sin_verificar', 'confirmar_no_duplicada', 'confirmar_anterior_al_corte'].forEach(k => opciones[k] = datos.has(k));
         for (const [key, value] of datos.entries()) {const match = /^proveedor-(\d+)-(mobile|email|parte_relacionada)$/.exec(key); if (match) {(proveedores[match[1]] ||= {})[match[2]] = value;}}
         envio = {documentos: ids, opciones, proveedores}; total = ids.length; tratados = 0;
         document.getElementById('fpIncorporarResumen').textContent = 'Vas a incorporar ' + total + ' documentos con fecha de registro ' + (opciones.date_joined || 'según el servidor') + '.';

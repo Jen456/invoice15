@@ -15,6 +15,7 @@ from django.urls import reverse
 from django.utils import timezone
 from django.views.generic import TemplateView, View
 
+from core.contabilidad import historico
 from core.importacion import compras as desde_xml, limites, recibidos, reporte_sri, servicios as sv
 from core.importacion.forms import RetencionRecibidaDesdeDocumentoForm
 from core.importacion.models import ArchivoImportado, DocumentoImportado, EntradaLote, LoteImportacion, ReglaImportacion
@@ -773,7 +774,8 @@ class CompraDesdeDocumento(Pagina):
         filas = list(zip(propuesta['lineas'], lineas.forms)) if not propuesta['agrupar_obligatorio'] else []
         return self.get_context_data(documento=documento_dict(documento, detalle=True), propuesta=propuesta, form=form,
                                      lineas=lineas, filas=filas, puede_crear=not propuesta['bloqueos'],
-                                     url_documento=reverse('importacion_documento', args=[documento.pk]))
+                                     url_documento=reverse('importacion_documento', args=[documento.pk]),
+                                     anterior_al_corte_marcada=historico.confirmado(self.request.POST.get(historico.CONFIRMACION)))
 
     def get(self, request, pk):
         documento = get_object_or_404(DocumentoImportado, pk=pk)
@@ -790,6 +792,7 @@ class CompraDesdeDocumento(Pagina):
                 datos['lineas'] = [f.eleccion() for f in lineas.forms]
             if documento.proveedor_id or desde_xml.proveedor_del_documento(documento):
                 datos.pop('proveedor_nuevo')
+            datos[historico.CONFIRMACION] = request.POST.get(historico.CONFIRMACION, '')   # casilla de la guarda (si la pinta)
             try:
                 compra = desde_xml.crear_compra_desde_documento(documento, request.user, datos)
             except sv.ErrorImportacion as e:
@@ -830,10 +833,13 @@ class RetencionRecibidaDesdeDocumento(Pagina):
             leida = leida_dict(recibidos.retencion_recibida_de(documento))
         except sv.ErrorImportacion as e:
             error_lectura = str(e)
-        bloqueos = recibidos.bloqueos_retencion(documento)
+        guarda = {'bloqueos': recibidos.bloqueos_retencion(documento), 'confirmaciones': []}
+        historico.marcar(guarda, documento, historico.REGISTRAR_RETENCION)   # guarda de la importación: bloqueo o casilla
+        bloqueos = guarda['bloqueos']
         return self.get_context_data(
             documento=documento_dict(documento, detalle=True), leida=leida, error_lectura=error_lectura, bloqueos=bloqueos,
             exige_confirmar_sin_verificar=recibidos.exige_confirmar_sin_verificar(documento), form=form,
+            apertura=guarda['apertura'], exige_confirmar_anterior_al_corte=historico.CONFIRMACION in guarda['confirmaciones'],
             puede_registrar=leida is not None and not bloqueos,
             url_documento=reverse('importacion_documento', args=[documento.pk]),
             url_retenciones_recibidas=recibidos.URL_RETENCIONES_RECIBIDAS)
@@ -850,7 +856,8 @@ class RetencionRecibidaDesdeDocumento(Pagina):
             return self.render_to_response(self.contexto(documento, form))
         try:
             registradas = recibidos.registrar_en_retenciones_recibidas(
-                request.company, request.user, documento, confirmar_sin_verificar=form.cleaned_data['confirmar_sin_verificar'])
+                request.company, request.user, documento, confirmar_sin_verificar=form.cleaned_data['confirmar_sin_verificar'],
+                confirmar_anterior_al_corte=form.cleaned_data['confirmar_anterior_al_corte'])
         except sv.ErrorImportacion as e:
             messages.error(request, str(e))
             documento.refresh_from_db()

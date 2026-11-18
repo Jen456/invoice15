@@ -8,6 +8,7 @@
     <p class="fp-import-note">Se registra una retención recibida por cada factura sustento y se abona su cuenta por cobrar.</p>
     <p class="fp-import-note">Para deshacerlo, anula la retención en Retenciones recibidas: el documento vuelve a quedar pendiente.</p>
     {% if error_lectura %}<div class="alert alert-warning" role="status">{{ error_lectura }}</div>{% endif %}
+    {% if apertura and apertura.confirmacion %}<div class="alert alert-warning" role="status" data-guarda="{{ apertura.codigo }}"><b>{{ apertura.marca }}.</b> {{ apertura.texto }}</div>{% endif %}
     {% for b in bloqueos %}<div class="alert {% if b.codigo == 'ya_registrada' %}alert-success{% else %}alert-warning{% endif %}" role="status" data-bloqueo="{{ b.codigo }}">{% if b.codigo == 'ya_registrada' %}Registrada en Retenciones recibidas. <a href="{{ url_retenciones_recibidas }}">Ver las retenciones recibidas</a>{% else %}{{ b.texto }}{% endif %}</div>{% endfor %}
     {% if leida %}<section class="card fp-retencion-panel mb-3"><div class="card-body">
         <dl class="row mb-0">
@@ -30,6 +31,7 @@
     </div></section>{% endfor %}{% endif %}
     {% if puede_registrar and puede_revisar %}<form method="post" class="card fp-retencion-panel mb-3"><div class="card-body">{% csrf_token %}
         {% if exige_confirmar_sin_verificar %}<div class="form-check">{{ form.confirmar_sin_verificar }} <label class="form-check-label" for="{{ form.confirmar_sin_verificar.id_for_label }}">{{ form.confirmar_sin_verificar.label }}</label><small class="form-text text-muted">Esta excepción no permite registrar documentos no autorizados, no encontrados o con discrepancias.</small></div>{% endif %}
+        {% if exige_confirmar_anterior_al_corte %}<div class="form-check">{{ form.confirmar_anterior_al_corte }} <label class="form-check-label" for="{{ form.confirmar_anterior_al_corte.id_for_label }}">{{ apertura.casilla }}</label></div>{% endif %}
         <p class="mb-2">Si una factura sustento no es tuya o la retención trae ISD, no se registra ninguna.</p>
         <button type="submit" name="action" value="registrar" class="btn fpa-btn-pagar">Registrar retención recibida</button>
         <a href="{{ url_documento }}" class="btn btn-outline-secondary">Volver al documento</a>

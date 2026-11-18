@@ -198,9 +198,14 @@ def _servicio_registro():
     return registrar_desde_importacion, ErrorRetencionRecibida
 
 
-def registrar_en_retenciones_recibidas(company, usuario, documento, *, confirmar_sin_verificar=False) -> list:
+def registrar_en_retenciones_recibidas(company, usuario, documento, *, confirmar_sin_verificar=False,
+                                       confirmar_anterior_al_corte=False) -> list:
     """Registra el 07 en «Retenciones recibidas» con el servicio de Ventas (O2): una RetencionRecibida por sustento, todo o
-    nada, y la marca del documento una sola vez (la hace O2 con marcar_incorporado). Devuelve lo que devuelva O2."""
+    nada, y la marca del documento una sola vez (la hace O2 con marcar_incorporado). Devuelve lo que devuelva O2.
+
+    Con la guarda de la importación encendida (contabilidad, Parte F regla 4), un 07 que respalda la apertura no se
+    registra y uno emitido hasta el corte exige `confirmar_anterior_al_corte`; la guarda bloquea antes el documento, en la
+    misma transacción que O2."""
     bloqueos = bloqueos_retencion(documento)
     if bloqueos:
         raise _error(bloqueos[0]['texto'], bloqueos[0]['codigo'])
@@ -212,7 +217,10 @@ def registrar_en_retenciones_recibidas(company, usuario, documento, *, confirmar
         registrar, error_de_ventas = _servicio_registro()
     except ImportError:
         raise _error('El registro de retenciones recibidas todavía no está disponible', 'no_disponible')
-    try:
-        return registrar(company, usuario, documento, leida)
-    except error_de_ventas as e:
-        raise _error(str(e), getattr(e, 'codigo', '')) from e
+    from core.contabilidad import historico
+    with transaction.atomic():
+        historico.exigir(documento, confirmar_anterior_al_corte, historico.REGISTRAR_RETENCION, bloquear=True)
+        try:
+            return registrar(company, usuario, documento, leida)
+        except error_de_ventas as e:
+            raise _error(str(e), getattr(e, 'codigo', '')) from e
