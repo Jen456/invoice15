@@ -1,16 +1,294 @@
 {% extends 'contabilidad/_recorrido.html' %}{% load static %}
-{# Pantalla funcional «Apertura contable» del recorrido contable (paquete U2). El diseño lo hace Codex después: campos, rutas, #}
-{# capacidades y mensajes no cambian. Lo compartido (cliente común, CSRF, datos de la página, mensajes) viene de la base. #}
+{# Asistente «Apertura contable» del recorrido contable (paquete U2): el diseño aprobado de #}
+{# entregas/facturaporaqui/propuestas/apertura-contable/ (elegir, saldos, historial y validación) conectado a la API real del #}
+{# corte 1 (C6-A §6.6). Los `name` de los campos son los de la API; lo dinámico (lote, líneas, validación, respaldos, #}
+{# historial) lo pinta contabilidad/js/apertura.js con el cliente común. Codex puede rehacer el marcado sin cambiar los #}
+{# `name`, los `data-fp-*` ni los `data-panel` que usa el guion. El detalle de los saldos (auxiliares) lo pinta U4 en #}
+{# #fpAperturaAuxiliares con contabilidad/js/apertura_auxiliares.js (contrato por eventos: puntos-de-extension.md §8). #}
 {% block fp_css %}<link rel="stylesheet" href="{% static 'contabilidad/css/apertura.css' %}">
 <link rel="stylesheet" href="{% static 'contabilidad/css/apertura_auxiliares.css' %}">{% endblock %}
-{% block fp_js %}<script src="{% static 'contabilidad/js/apertura.js' %}" defer></script>
+{% block fp_js %}<script src="{% static 'contabilidad/js/apertura_comun.js' %}" defer></script>
+<script src="{% static 'contabilidad/js/apertura.js' %}" defer></script>
 <script src="{% static 'contabilidad/js/apertura_auxiliares.js' %}" defer></script>
 {% endblock %}
-{% block fp_intro %}<p class="text-muted">Cómo empieza la contabilidad de la empresa: saldos de apertura o historial, fecha de corte, saldos, su detalle, revisión y confirmación.</p>{% endblock %}
+{% block fp_intro %}<p class="text-muted">Empieza desde donde está tu empresa: trae los saldos respaldados por tus estados financieros o reconstruye el historial. No necesitas volver a registrar años que ya están cerrados.</p>{% endblock %}
 {% block fp_contenido %}
   <div id="fpApertura" data-fp-pantalla="apertura">
-    <p class="fp-work-empty" data-fp-esqueleto>Esta pantalla está en construcción.</p>
+    <div class="ap-cabecera" data-fp-cabecera hidden></div>
+    <nav class="ap-pasos" aria-label="Pasos de la apertura" data-fp-pasos>
+      <button type="button" class="ap-paso" data-paso="elegir">1 · Elegir inicio</button>
+      <button type="button" class="ap-paso" data-paso="saldos" disabled>2 · Corte y saldos</button>
+      <button type="button" class="ap-paso" data-paso="auxiliares" disabled>3 · Detalle de los saldos</button>
+      <button type="button" class="ap-paso" data-paso="revisar" disabled>4 · Revisar y confirmar</button>
+      <button type="button" class="ap-paso" data-paso="resultado" disabled>5 · Asiento inicial</button>
+    </nav>
+    <p class="fp-work-empty" data-fp-cargando>Cargando la apertura de la empresa…</p>
+
+    {# ---------------------------------------------------------------- 1 · Elegir inicio #}
+    <section data-panel="elegir" aria-labelledby="apTituloElegir" hidden>
+      <h2 id="apTituloElegir">¿Cómo quieres comenzar?</h2>
+      <div data-fp-configurada hidden></div>
+      <form data-fp-crear novalidate hidden>
+        <fieldset class="ap-opciones" data-campo="modalidad">
+          <legend class="sr-only">Forma de inicio contable</legend>
+          <label class="ap-opcion" data-opcion="saldos"><input type="radio" name="modalidad" value="saldos" checked>
+            <span><b>Ya tengo estados financieros</b><strong>Iniciar con saldos de apertura</strong>
+              <span class="ap-opcion-texto">Importa un balance de comprobación o escribe los saldos respaldados por tus estados. Continúa desde una fecha de corte.</span>
+              <small>No exige registrar todas las facturas de años anteriores.</small></span></label>
+          <label class="ap-opcion" data-opcion="historial"><input type="radio" name="modalidad" value="historial">
+            <span><b>Quiero reconstruir mis operaciones</b><strong>Iniciar con historial detallado</strong>
+              <span class="ap-opcion-texto">Elige el rango del historial. El saldo anterior al rango se confirma como apertura y los documentos del rango se destinan después, revisados uno a uno.</span>
+              <small>Si el historial empieza después del inicio de la empresa, también necesitas los saldos anteriores: no se suponen en cero.</small></span></label>
+        </fieldset>
+        <div class="ap-rejilla">
+          <section class="ap-tarjeta">
+            <h3>Define el punto de partida</h3>
+            <div class="ap-campos">
+              <div class="form-group" data-solo="saldos"><label for="apFechaCorte">Fecha de corte</label>
+                <input type="date" class="form-control" id="apFechaCorte" name="fecha_corte"></div>
+              <div class="form-group" data-solo="historial" hidden><label for="apHistorialDesde">Historial desde</label>
+                <input type="date" class="form-control" id="apHistorialDesde" name="historial_desde"></div>
+              <div class="form-group" data-solo="historial" hidden><label for="apHistorialHasta">Historial hasta</label>
+                <input type="date" class="form-control" id="apHistorialHasta" name="historial_hasta"></div>
+              <div class="form-group"><span class="ap-etiqueta">Operaciones nuevas desde</span>
+                <output class="ap-dato" data-fp-operaciones aria-live="polite">elige la fecha</output></div>
+              <div class="form-group"><label for="apFuente">Fuente de los saldos</label>
+                <select class="form-control" id="apFuente" name="fuente" data-fp-opciones="fuentes"></select></div>
+              <div class="form-group ap-ancho"><label for="apFuenteDetalle">Detalle de la fuente</label>
+                <input type="text" class="form-control" id="apFuenteDetalle" name="fuente_detalle" maxlength="300"
+                       placeholder="Por ejemplo: balance de comprobación al 31/12 firmado por el contador"></div>
+              <div class="form-check ap-ancho" data-solo-fuente="inicio_actividades" hidden>
+                <input type="checkbox" class="form-check-input" id="apSinSaldos" name="sin_saldos">
+                <label class="form-check-label" for="apSinSaldos">La empresa empieza sin saldos (declaración de inicio de actividades; explica por qué en el detalle)</label></div>
+            </div>
+            <p class="ap-nota" data-solo="saldos">El corte incluye ese día: los saldos son los del cierre de esa fecha y la actividad nueva empieza al día siguiente.</p>
+            <p class="ap-nota" data-solo="historial" hidden>El corte de la apertura es el día anterior al inicio del historial: la apertura es el saldo anterior al rango. El historial llega como mucho hasta ayer.</p>
+            <div class="ap-aviso">Después podrás incorporar documentos anteriores como respaldo o completar detalles, sin duplicar los saldos iniciales: ninguna venta, compra, cobro ni movimiento de inventario se registra otra vez.</div>
+            <div class="fp-work-actions"><button type="submit" class="btn btn-primary">Crear la apertura y continuar</button></div>
+          </section>
+          <section class="ap-tarjeta">
+            <h3>Lo necesario para operar</h3>
+            <ul class="ap-lista">
+              <li><b>Clientes y proveedores:</b> documentos y saldos pendientes.</li>
+              <li><b>Bancos:</b> saldo por cuenta y partidas pendientes.</li>
+              <li><b>Inventario:</b> cantidades y costo al corte.</li>
+              <li><b>Impuestos:</b> saldos anteriores con respaldo y período.</li>
+            </ul>
+            <p class="ap-nota">Puedes completar detalles por etapas. Cada paso dice qué falta y para qué se necesita.</p>
+          </section>
+        </div>
+      </form>
+    </section>
+
+    {# ---------------------------------------------------------------- 2 · Corte y saldos #}
+    <section data-panel="saldos" aria-labelledby="apTituloSaldos" hidden>
+      <div class="ap-encabezado"><h2 id="apTituloSaldos">Carga y revisa los saldos al corte</h2><span class="fp-work-tag" data-fp-fuente></span></div>
+      <div class="ap-aviso" data-fp-aviso-historial hidden></div>
+      <div class="ap-aviso">Un estado resumido sirve de punto de partida; el balance de comprobación facilita el detalle por cuenta. Un PDF es un respaldo para revisar: no alimenta líneas ni confirma una apertura.</div>
+      <div class="fp-work-stats ap-cifras" data-fp-cifras></div>
+      <div class="alert alert-info ap-pendiente" data-fp-lote-pendiente hidden></div>
+
+      <div class="ap-rejilla" data-fp-cargar hidden>
+        <section class="ap-tarjeta" aria-labelledby="apTituloImportar">
+          <h3 id="apTituloImportar">Importar el balance de comprobación</h3>
+          <form data-fp-importar novalidate>
+            <div class="form-group"><label for="apArchivoSaldos">Archivo de saldos</label>
+              <input type="file" class="form-control" id="apArchivoSaldos" name="archivo" accept=".csv,.xlsx"></div>
+            <p class="ap-nota" data-fp-limite="tabla"></p>
+            <p class="ap-nota">Columnas por encabezado: código, nombre o rubro, debe y haber (o una sola de saldo). Nada se escribe en la apertura hasta que lo revises y lo lleves.</p>
+            <div class="fp-work-actions"><button type="submit" class="btn btn-primary">Subir y revisar</button></div>
+          </form>
+        </section>
+        <section class="ap-tarjeta" aria-labelledby="apTituloEscribir">
+          <h3 id="apTituloEscribir">O escríbelos</h3>
+          <p>Para pocas cuentas: elige la cuenta de movimiento y escribe su saldo al debe o al haber. Un importe que no conoces se deja vacío (queda pendiente, nunca en cero).</p>
+          <div class="fp-work-actions"><button type="button" class="btn btn-outline-secondary" data-fp-abrir-captura>Escribir los saldos</button></div>
+        </section>
+      </div>
+
+      <section class="fp-work-section ap-lote" data-fp-lote aria-labelledby="apTituloLote" hidden>
+        <div class="ap-encabezado"><h3 id="apTituloLote">Revisa el archivo antes de llevarlo a la apertura</h3><span class="fp-work-tag" data-fp-lote-nombre></span></div>
+        <div class="fp-work-stats ap-cifras" data-fp-lote-resumen></div>
+        <form data-fp-mapear novalidate>
+          <fieldset class="ap-columnas" data-campo="columnas">
+            <legend>Qué columna trae cada dato</legend>
+            <div class="ap-campos ap-campos-5">
+              <div class="form-group"><label for="apColCodigo">Código</label><select class="form-control" id="apColCodigo" name="columnas.codigo" data-columna="codigo"></select></div>
+              <div class="form-group"><label for="apColRubro">Nombre o rubro</label><select class="form-control" id="apColRubro" name="columnas.rubro" data-columna="rubro"></select></div>
+              <div class="form-group"><label for="apColDebe">Debe</label><select class="form-control" id="apColDebe" name="columnas.debe" data-columna="debe"></select></div>
+              <div class="form-group"><label for="apColHaber">Haber</label><select class="form-control" id="apColHaber" name="columnas.haber" data-columna="haber"></select></div>
+              <div class="form-group"><label for="apColSaldo">Saldo (uno solo)</label><select class="form-control" id="apColSaldo" name="columnas.saldo" data-columna="saldo"></select></div>
+            </div>
+            <p class="ap-nota" data-fp-columnas-nota>Las columnas elegidas se aplican al llevar el archivo a la apertura: si alguna fila no se puede leer con ellas, se marca abajo.</p>
+          </fieldset>
+          <div class="ap-filtros" role="group" aria-label="Qué filas ver">
+            <label class="form-check-label"><input type="radio" name="ver_filas" value="corregir" checked> Solo las que hay que corregir</label>
+            <label class="form-check-label"><input type="radio" name="ver_filas" value="todas"> Todas</label>
+          </div>
+          <div class="table-responsive"><table class="table fp-work-cards ap-tabla ap-tabla-lote" aria-label="Filas del archivo">
+            <thead><tr><th scope="col">Fila</th><th scope="col">Rubro de origen</th><th scope="col">Cuenta de destino</th><th scope="col">Debe</th><th scope="col">Haber</th><th scope="col">Estado</th><th scope="col">Qué hacer</th></tr></thead>
+            <tbody data-lista="filas"></tbody>
+          </table></div>
+          <div class="ap-paginas" data-fp-paginas-lote></div>
+          <p class="ap-nota">Una fila de grupo o de subtotal se omite con su motivo; dos filas hacia la misma cuenta se suman solo si marcas «sumar»; una fila sin cuenta se lleva sin mapear o eliges su cuenta. No se inventa ninguna cuenta para cuadrar.</p>
+          <div class="fp-work-actions"><button type="submit" class="btn btn-primary">Llevar a la apertura</button>
+            <button type="button" class="btn btn-outline-secondary" data-fp-cerrar-lote>Cerrar sin llevarlo</button></div>
+        </form>
+      </section>
+
+      <section class="fp-work-section" data-fp-captura aria-labelledby="apTituloCaptura" hidden>
+        <h3 id="apTituloCaptura">Saldos escritos a mano</h3>
+        <p class="ap-nota">Se guarda el conjunto completo: lo que quites de aquí se retira de la apertura (no se borra: queda en su historia).</p>
+        <form data-fp-capturar novalidate>
+          <div class="table-responsive"><table class="table fp-work-cards ap-tabla ap-tabla-captura" aria-label="Saldos a mano">
+            <thead><tr><th scope="col">Cuenta</th><th scope="col">Rubro</th><th scope="col">Debe</th><th scope="col">Haber</th><th scope="col">Resultado del ejercicio</th><th scope="col"><span class="sr-only">Quitar</span></th></tr></thead>
+            <tbody data-lista="lineas"></tbody>
+          </table></div>
+          <div class="fp-work-actions"><button type="button" class="btn btn-outline-secondary" data-fp-agregar-linea>Añadir una cuenta</button>
+            <button type="submit" class="btn btn-primary">Guardar los saldos</button>
+            <button type="button" class="btn btn-outline-secondary" data-fp-cerrar-captura>Cancelar</button></div>
+        </form>
+      </section>
+      <datalist id="apCuentas"></datalist>
+
+      <section class="fp-work-section" data-fp-lineas aria-labelledby="apTituloLineas" hidden>
+        <div class="ap-encabezado"><h3 id="apTituloLineas">Líneas de la apertura</h3><span class="fp-work-tag" data-fp-lineas-cuenta></span></div>
+        <div class="table-responsive"><table class="table fp-work-cards ap-tabla" aria-label="Líneas de la apertura">
+          <thead><tr><th scope="col">Rubro de origen</th><th scope="col">Cuenta</th><th scope="col">Debe</th><th scope="col">Haber</th><th scope="col">Detalle necesario</th></tr></thead>
+          <tbody data-fp-lineas-cuerpo></tbody>
+        </table></div>
+        <div class="ap-paginas" data-fp-paginas-lineas></div>
+        <div class="fp-work-actions" data-fp-lineas-acciones></div>
+      </section>
+
+      <section class="fp-work-section" data-fp-bloque="encabezado" aria-labelledby="apTituloEncabezado" hidden>
+        <h3 id="apTituloEncabezado">Corte, fuente y declaraciones</h3>
+        <form data-fp-encabezado novalidate>
+          <div class="ap-campos">
+            <div class="form-group" data-solo="saldos"><label for="apCorteEditar">Fecha de corte</label>
+              <input type="date" class="form-control" id="apCorteEditar" name="fecha_corte"></div>
+            <div class="form-group" data-solo="historial" hidden><label for="apHastaEditar">Historial hasta</label>
+              <input type="date" class="form-control" id="apHastaEditar" name="historial_hasta"></div>
+            <div class="form-group"><label for="apFuenteEditar">Fuente de los saldos</label>
+              <select class="form-control" id="apFuenteEditar" name="fuente" data-fp-opciones="fuentes"></select></div>
+            <div class="form-group ap-ancho"><label for="apDetalleEditar">Detalle de la fuente</label>
+              <input type="text" class="form-control" id="apDetalleEditar" name="fuente_detalle" maxlength="300"></div>
+            <div class="form-group"><label for="apResultado">Resultado del ejercicio</label>
+              <select class="form-control" id="apResultado" name="resultado_ejercicio" data-fp-opciones="resultados"></select></div>
+            <div class="form-group"><label for="apResultadoAcumulado">Resultado acumulado declarado</label>
+              <input type="text" class="form-control" id="apResultadoAcumulado" name="resultado_acumulado" inputmode="decimal" placeholder="vacío si no se declara"></div>
+            <div class="form-group"><label for="apInventarioModo">Inventario inicial</label>
+              <select class="form-control" id="apInventarioModo" name="inventario_modo" data-fp-opciones="inventario"></select></div>
+          </div>
+          <fieldset class="ap-ambitos" data-campo="ambitos_no_aplican">
+            <legend>Detalle que no aplica a esta empresa</legend>
+            <p class="ap-nota">Solo si la empresa de verdad no tiene ese detalle al corte (por ejemplo, sin activos fijos), con la razón. Sin declarar, el detalle queda pendiente: no se supone que no aplica.</p>
+            <div data-lista="ambitos_no_aplican" data-fp-ambitos></div>
+          </fieldset>
+          <div class="fp-work-actions"><button type="submit" class="btn btn-primary">Guardar el encabezado</button></div>
+        </form>
+      </section>
+    </section>
+
+    {# ---------------------------------------------------------------- 3 · Detalle de los saldos (auxiliares: U4) #}
+    <section data-panel="auxiliares" aria-labelledby="apTituloAuxiliares" hidden>
+      <h2 id="apTituloAuxiliares">Detalle de los saldos</h2>
+      <p>Para operar después del corte, cada saldo que lo necesita se explica con su detalle: clientes y proveedores por documento, bancos por cuenta, inventario por producto y costo. Registrar el detalle no crea otra venta, compra, cobro ni movimiento de inventario: explica el saldo que ya está en la apertura.</p>
+      <div data-fp-cobertura></div>
+      <section id="fpAperturaAuxiliares" class="fp-work-section" aria-label="Detalle de los saldos" hidden></section>
+      <div class="fp-work-actions"><button type="button" class="btn btn-primary" data-ir="revisar">Continuar a revisar y confirmar</button></div>
+    </section>
+
+    {# ---------------------------------------------------------------- 4 · Revisar y confirmar #}
+    <section data-panel="revisar" aria-labelledby="apTituloRevisar" hidden>
+      <div class="ap-encabezado"><h2 id="apTituloRevisar">Confirma el alcance, no solo el total</h2><span class="fp-work-tag" data-fp-estado-revisar></span></div>
+      <div data-fp-aviso-revisar></div>
+      <div data-fp-validacion aria-live="polite"></div>
+      <div class="ap-rejilla">
+        <section class="ap-tarjeta" aria-labelledby="apTituloRespaldos">
+          <h3 id="apTituloRespaldos">Respaldo de los saldos</h3>
+          <p class="ap-nota">El balance firmado, los estados financieros, el acta u otro documento del que salen los saldos. El archivo de saldos importado no cuenta: es el dato, no su respaldo.</p>
+          <ul class="fp-work-list" data-fp-respaldos></ul>
+          <form data-fp-respaldo novalidate hidden>
+            <div class="form-group"><label for="apArchivoRespaldo">Archivo del respaldo</label>
+              <input type="file" class="form-control" id="apArchivoRespaldo" name="archivo" accept=".pdf,.jpg,.jpeg,.png,.xlsx,.csv"></div>
+            <div class="form-group"><label for="apDescripcionRespaldo">Qué es</label>
+              <input type="text" class="form-control" id="apDescripcionRespaldo" name="descripcion" maxlength="200" placeholder="Por ejemplo: balance firmado por el contador"></div>
+            <p class="ap-nota" data-fp-limite="respaldo"></p>
+            <div class="fp-work-actions"><button type="submit" class="btn btn-outline-secondary">Subir el respaldo</button></div>
+          </form>
+        </section>
+        <section class="ap-tarjeta" aria-labelledby="apTituloResponsables">
+          <h3 id="apTituloResponsables">Responsables</h3>
+          <dl class="fp-work-totals ap-responsables" data-fp-responsables></dl>
+        </section>
+      </div>
+
+      <section class="fp-work-section" data-fp-bloque="enviar" hidden>
+        <h3>Enviar a revisión</h3>
+        <p>Cuadrar no significa confirmar: quien revisa compara los saldos con su respaldo y confirma. Mientras está en revisión no se edita; se puede devolver a borrador con su motivo.</p>
+        <form data-fp-enviar novalidate><div class="fp-work-actions"><button type="submit" class="btn btn-primary">Enviar a revisión</button></div></form>
+      </section>
+
+      <section class="fp-work-section" data-fp-bloque="confirmar" aria-labelledby="apTituloConfirmar" hidden>
+        <h3 id="apTituloConfirmar">Confirmar la apertura</h3>
+        <p>Al confirmar se escribe un solo asiento inicial con la fecha del corte. No se envía nada al SRI ni se crea ninguna factura, cuenta por cobrar o por pagar, ni movimiento de inventario.</p>
+        <form data-fp-confirmar novalidate>
+          <fieldset class="ap-incompletas" data-campo="incompletos_aceptados" hidden>
+            <legend>Cuentas con el detalle incompleto</legend>
+            <p class="ap-nota">Para confirmar ahora, acepta una por una las cuentas cuyo detalle no explica todo su saldo. Quedan visibles como pendientes y limitan lo que necesita ese detalle (por ejemplo, cobrar una factura que no está en la cartera inicial).</p>
+            <div data-fp-incompletas></div>
+          </fieldset>
+          <fieldset class="ap-excepcion" data-fp-excepcion hidden>
+            <legend>Sin respaldo vigente</legend>
+            <p class="ap-nota">Sube el respaldo arriba o, si de verdad hay que confirmar sin él, marca la excepción y escribe por qué. Queda en la apertura con tu nombre y la hora.</p>
+            <div class="form-check"><input type="checkbox" class="form-check-input" id="apExcepcion" name="excepcion_respaldo">
+              <label class="form-check-label" for="apExcepcion">Confirmar sin respaldo (excepción expresa)</label></div>
+            <div class="form-group" data-fp-motivo-excepcion hidden><label for="apExcepcionMotivo">Por qué se confirma sin respaldo (de 20 a 500 caracteres)</label>
+              <textarea class="form-control" id="apExcepcionMotivo" name="excepcion_motivo" rows="3" maxlength="500"></textarea>
+              <small data-fp-contador-motivo></small></div>
+          </fieldset>
+          <div class="form-group"><label for="apNota">Nota de la revisión (opcional, hasta 500 caracteres)</label>
+            <textarea class="form-control" id="apNota" name="nota" rows="2" maxlength="500"></textarea></div>
+          <div class="form-check"><input type="checkbox" class="form-check-input" id="apRevisado" name="revisado">
+            <label class="form-check-label" for="apRevisado">Revisé los saldos, su respaldo y su detalle</label></div>
+          <div class="fp-work-actions"><button type="submit" class="btn btn-primary">Confirmar la apertura</button></div>
+        </form>
+      </section>
+
+      <div class="ap-rejilla">
+        <section class="fp-work-section" data-fp-bloque="devolver" hidden>
+          <h3>Devolver a borrador</h3>
+          <form data-fp-devolver novalidate>
+            <div class="form-group"><label for="apMotivoDevolver">Motivo</label>
+              <input type="text" class="form-control" id="apMotivoDevolver" name="motivo" maxlength="300"></div>
+            <div class="fp-work-actions"><button type="submit" class="btn btn-outline-secondary">Devolver a borrador</button></div>
+          </form>
+        </section>
+        <section class="fp-work-section" data-fp-bloque="descartar" hidden>
+          <h3>Descartar esta apertura</h3>
+          <p class="ap-nota">Para empezar de nuevo o cambiar de modalidad. Nada se borra: queda en su historia con el motivo.</p>
+          <form data-fp-descartar novalidate>
+            <div class="form-group"><label for="apMotivoDescartar">Motivo</label>
+              <input type="text" class="form-control" id="apMotivoDescartar" name="motivo" maxlength="300"></div>
+            <div class="fp-work-actions"><button type="submit" class="btn btn-outline-secondary">Descartar la apertura</button></div>
+          </form>
+        </section>
+      </div>
+      <details class="fp-work-section ap-historia">
+        <summary>Historia de la apertura</summary>
+        <ol class="fp-work-list ap-historial" data-fp-historial-revisar></ol>
+      </details>
+    </section>
+
+    {# ---------------------------------------------------------------- 5 · Asiento inicial #}
+    <section data-panel="resultado" aria-labelledby="apTituloResultado" hidden>
+      <div class="ap-encabezado"><h2 id="apTituloResultado">Apertura confirmada</h2><span class="fp-work-tag" data-state="completada">Confirmada</span></div>
+      <div data-fp-resultado></div>
+      <section class="fp-work-section" aria-labelledby="apTituloHistorial">
+        <h3 id="apTituloHistorial">Historia de la apertura</h3>
+        <ol class="fp-work-list ap-historial" data-fp-historial></ol>
+      </section>
+    </section>
   </div>
-  {# Detalle de los saldos (auxiliares) dentro del asistente: lo pinta contabilidad/js/apertura_auxiliares.js (paquete U4). #}
-  <section id="fpAperturaAuxiliares" class="fp-work-section" aria-label="Detalle de los saldos" hidden></section>
 {% endblock %}
