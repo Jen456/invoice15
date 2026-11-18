@@ -538,6 +538,54 @@ class TestCartera:
         assert 'vinculo_roto' not in codigos(validar(web, demo, apertura)['bloqueos'])
         rechazo(aa.sobre(web, demo, uno, 'desvincular', {'motivo': 'otra vez'}, apertura), 409, 'sin_vinculo')
 
+    def vinculado_en_una_confirmada(self, web, demo, cuentas, propietario, monkeypatch):
+        """Una factura de la cartera inicial vinculada con su cuenta por cobrar, todavía abierta, en la apertura confirmada
+        (con la ruta de cobro de la cartera inicial, P4, encendida)."""
+        from core.contabilidad import vistas_cartera_inicial
+        monkeypatch.setattr(vistas_cartera_inicial, 'CONSTRUIDO', ('cartera_inicial', 'cobrar'))
+        cxc, numero = aa.cuenta_por_cobrar(demo, propietario, '0912345678', '2000.00')
+        apertura, lineas = aa.confirmada(demo, cuentas)
+        uno = aa.agregados(web, demo, apertura, lineas['clientes'], [
+            {**aa.documento('2000.00', numero=numero), 'cxc_id': cxc.pk}])['ids'][0]
+        return cxc, numero, apertura, uno
+
+    def test_desvincular_con_la_cuenta_abierta_duplicaria_el_documento(self, web, demo, cuentas, propietario, monkeypatch):
+        """Confirmada la apertura, validar ya no corre: si desvincular dejara el documento propio con la cuenta por cobrar
+        abierta, se cobraría dos veces (por /pos/ctas/collect/ y por la cartera inicial). Es la regla 4: 409 y nada cambia."""
+        cxc, numero, apertura, uno = self.vinculado_en_una_confirmada(web, demo, cuentas, propietario, monkeypatch)
+        antes = en(demo, lambda: AuxiliarApertura.objects.filter(pk=uno).values()[0]), aa.version(demo, apertura)
+        cuerpo = rechazo(aa.sobre(web, demo, uno, 'desvincular', {'motivo': 'Se cobra por la cartera inicial.'}, apertura),
+                         409, 'auxiliar_duplica_operativo')
+        assert cuerpo['documentos'] == [{'auxiliar_id': uno, 'cxc_id': cxc.pk, 'numero': numero}]
+        assert cuerpo['error'] == T['desvincular_duplica'].format(numero=numero)
+        assert (en(demo, lambda: AuxiliarApertura.objects.filter(pk=uno).values()[0]), aa.version(demo, apertura)) == antes
+        assert not aa.eventos(demo, apertura, 'auxiliar_desvinculado')
+        assert not AuditLog.objects.filter(company=demo, action='apertura_auxiliar_vinculado').exists()
+        fila = aa.lista(web, demo, apertura)['auxiliares'][0]
+        assert (fila['vinculo']['id'], fila['vinculo']['estado'], fila['capacidades']['cobrar']) == (cxc.pk, 'vigente', False)
+        # declararlo distinto pide su nota (400 antes de mirar la cartera de la aplicación)
+        assert errores(aa.sobre(web, demo, uno, 'desvincular', {'motivo': 'Vinculada por error.',
+                                                                'distinto_de_operativo': True}, apertura)) == {
+            'nota': [T['distinto_con_nota']]}
+        assert en(demo, lambda: AuxiliarApertura.objects.filter(pk=uno).values()[0]) == antes[0]
+
+    def test_desvincular_declarando_que_es_distinto(self, web, demo, cuentas, propietario, monkeypatch):
+        cxc, numero, apertura, uno = self.vinculado_en_una_confirmada(web, demo, cuentas, propietario, monkeypatch)
+        nota = 'La factura de la aplicación es otra: el mismo número en otro punto de emisión.'
+        respuesta = aa.sobre(web, demo, uno, 'desvincular', {'motivo': 'Vinculada por error.', 'distinto_de_operativo': True,
+                                                             'nota': nota}, apertura)
+        assert respuesta.status_code == 200, respuesta.content
+        auxiliar = respuesta.json()['auxiliar']
+        assert (auxiliar['vinculo'], auxiliar['distinto_de_operativo'], auxiliar['nota']) == (None, True, nota)
+        assert auxiliar['capacidades']['cobrar'] is True   # propio por decisión expresa: se cobra por la cartera inicial
+        evento = aa.eventos(demo, apertura, 'auxiliar_desvinculado')[0].detalle
+        assert (evento['campo'], evento['anterior'], evento['nuevo'], evento['roto'], evento['motivo']) == (
+            'cxc_id', cxc.pk, None, False, 'Vinculada por error.')
+        assert evento['cambios'] == [{'campo': 'distinto_de_operativo', 'anterior': False, 'nuevo': True},
+                                     {'campo': 'nota', 'anterior': '', 'nuevo': nota}]
+        auditoria = AuditLog.objects.get(company=demo, action='apertura_auxiliar_vinculado').detail
+        assert (auditoria['accion'], auditoria['distinto']) == ('desvinculado', True)
+
     def test_cobrar_solo_un_documento_propio_con_saldo(self, web, demo, cuentas, propietario, monkeypatch):
         from core.contabilidad import vistas_cartera_inicial
         apertura, lineas = aa.confirmada(demo, cuentas)

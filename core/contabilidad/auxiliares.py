@@ -205,6 +205,9 @@ TEXTOS = {
     'falta_cuenta': 'Elige la cuenta por cobrar (clientes) o por pagar (proveedores) con la que se vincula.',
     'cuenta_ya_vinculada': 'Esa cuenta ya está vinculada con el auxiliar {id} de la apertura.',
     'sin_vinculo': 'El auxiliar no está vinculado con ninguna cuenta de la aplicación.',
+    'desvincular_duplica': 'La cuenta {numero} sigue abierta en la aplicación: sin el vínculo, el documento se cobraría o '
+                           'pagaría dos veces (por la aplicación y por la cartera inicial). Déjalo vinculado o, si de verdad '
+                           'es otro documento, declara que es distinto, con su nota.',
     'campos': 'Envía los campos como un objeto {vencimiento, documento_fecha, clave_acceso, documento_total}.',
     'campo_no_completable': 'Ese campo no se completa: solo la fecha, el vencimiento, la clave de acceso y el total del '
                             'documento.',
@@ -397,7 +400,7 @@ class Lector:
         self.datos, self.prefijo, self.errores = datos, prefijo, errores
 
     def clave(self, campo):
-        return f'{self.prefijo}.{campo}'
+        return f'{self.prefijo}.{campo}' if self.prefijo else campo
 
     def error(self, campo, texto):
         self.errores.agregar(self.clave(campo), texto)
@@ -1677,13 +1680,25 @@ def vincular(request, pk, datos):
 
 
 def desvincular(request, pk, datos):
-    """POST apertura/auxiliares/<aux>/desvincular/ `{empresa, version, motivo}` → `(auxiliar, apertura)`. Quita el vínculo
-    con la cuenta por cobrar o por pagar (también uno roto: es la única forma de que vuelva a ser propio y se pueda cobrar
-    por la cartera inicial). El evento guarda el vínculo que tenía, su número y su saldo al vincular."""
+    """POST apertura/auxiliares/<aux>/desvincular/ `{empresa, version, motivo, distinto_de_operativo?, nota?}` →
+    `(auxiliar, apertura)`. Quita el vínculo con la cuenta por cobrar o por pagar (también uno roto: es la única forma de
+    que vuelva a ser propio y se pueda cobrar por la cartera inicial). El evento guarda el vínculo que tenía, su número y su
+    saldo al vincular.
+
+    Cartera sin duplicar (Parte C, regla 4): si el vínculo no está roto y el documento, ya propio, coincidiría con una
+    cuenta abierta de la aplicación, es 409 `auxiliar_duplica_operativo` `{documentos: [{auxiliar_id, cxc_id | cxp_id,
+    numero}]}` y nada cambia (después de confirmar, validar ya no lo detectaría y el documento tendría dos saldos que
+    cobrar). La única salida es declararlo distinto en el mismo envío (`distinto_de_operativo: true` con su `nota`): los
+    dos campos se guardan y su cambio va en el evento (`cambios`)."""
     api.exigir_permiso(request, PREPARAR)
     errores = api.Errores()
     version = servicio._version(datos, errores)
     motivo = servicio._motivo(datos, errores)
+    leer = Lector(datos, '', errores)
+    distinto = leer.booleano('distinto_de_operativo')
+    nota = leer.texto('nota', NOTA_MAX) if distinto else ''
+    if distinto and not nota and 'nota' not in errores:
+        leer.error('nota', TEXTOS['distinto_con_nota'])
     with transaction.atomic():
         apertura, auxiliar = _bloquear(pk)
         _exigir_version(apertura, version)
@@ -1695,16 +1710,32 @@ def desvincular(request, pk, datos):
             raise _error('sin_vinculo', 409)
         errores.comprobar()
         roto = not _existe(vinculo)
+        declarar = distinto and not auxiliar.distinto_de_operativo
+        if not roto and not declarar and not auxiliar.distinto_de_operativo and auxiliar.naturaleza in CARTERA:
+            encontrados = duplicados_operativos([(auxiliar.pk, auxiliar.naturaleza, auxiliar.tercero_identificacion,
+                                                  auxiliar.documento_numero)])
+            if encontrados:
+                raise _error('auxiliar_duplica_operativo', 409, texto=TEXTOS['desvincular_duplica'].format(
+                    numero=encontrados[0][1]['numero']), documentos=[{'auxiliar_id': auxiliar.pk, **cuenta}
+                                                                     for _, cuenta in encontrados])
         anterior = {'numero': auxiliar.vinculo_numero, 'saldo_al_vincular': texto_importe(auxiliar.vinculo_saldo_corte)}
+        campos = [f'{vinculo[0]}_id', 'vinculo_numero', 'vinculo_saldo_corte']
+        cambios = []
+        if declarar:
+            cambios = [{'campo': 'distinto_de_operativo', 'anterior': False, 'nuevo': True},
+                       {'campo': 'nota', 'anterior': auxiliar.nota, 'nuevo': nota}]
+            auxiliar.distinto_de_operativo, auxiliar.nota = True, nota
+            campos += ['distinto_de_operativo', 'nota']
         setattr(auxiliar, f'{vinculo[0]}_id', None)
         auxiliar.vinculo_numero, auxiliar.vinculo_saldo_corte = '', None
-        auxiliar.save(update_fields=[f'{vinculo[0]}_id', 'vinculo_numero', 'vinculo_saldo_corte'])
+        auxiliar.save(update_fields=campos)
         _subir_version(apertura)
         servicio.evento(request, apertura, 'auxiliar_desvinculado', detalle={
             'version': apertura.version, 'auxiliar_id': auxiliar.pk, 'campo': f'{vinculo[0]}_id', 'anterior': vinculo[1],
-            'nuevo': None, 'motivo': motivo, 'roto': roto, **anterior})
+            'nuevo': None, 'motivo': motivo, 'roto': roto, **anterior, **({'cambios': cambios} if cambios else {})})
         audit(request, 'apertura_auxiliar_vinculado', company=request.company, apertura=apertura.pk, auxiliar=auxiliar.pk,
-              version=apertura.version, accion='desvinculado', tipo=vinculo[0], cuenta=vinculo[1], motivo=motivo, roto=roto)
+              version=apertura.version, accion='desvinculado', tipo=vinculo[0], cuenta=vinculo[1], motivo=motivo, roto=roto,
+              distinto=declarar)
     return auxiliar, apertura
 
 
