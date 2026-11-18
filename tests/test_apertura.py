@@ -466,7 +466,15 @@ class TestDetalleDeLaCuenta:
     (cuentas.modificar lo permite sin auxiliares vigentes ni líneas con tercero), también con la apertura en revisión.
     Mientras se prepara, validar, enviar, confirmar, la cobertura, la lista de líneas, el PATCH de los ámbitos y el aviso
     del registro miran la cuenta; confirmar fija la copia con el candado tomado. Antes se confirmaba con la copia vieja:
-    sin aceptar una línea cuya cuenta declara detalle, o pidiendo aceptar una que ya no lo declara."""
+    sin aceptar una línea cuya cuenta declara detalle, o pidiendo aceptar una que ya no lo declara.
+
+    Después de confirmar (P8, decisión C5) el auxiliar sigue pudiendo cambiar con las mismas condiciones (409
+    `cuenta_con_detalle` con auxiliares vigentes o líneas con tercero), pero no en silencio: un evento
+    `auxiliar_de_cuenta_cambiado` en la apertura confirmada (quién, cuándo, antes, después, el detalle fijado y el motivo
+    opcional) en la misma transacción que el cambio, el aviso `apertura_conserva_detalle` en el PATCH, `detalle_difiere` y
+    `auxiliar_de_la_cuenta` en su lista de líneas y el aviso `detalle_distinto_de_la_cuenta` en capacidades. Nada escrito
+    cambia: ni la apertura (tampoco su versión), ni sus líneas o auxiliares, ni el asiento inicial, ni los posteriores, ni
+    los acumulados. Adoptar el auxiliar nuevo en la apertura es una sustitución (Parte E, P12)."""
 
     def test_la_cuenta_declara_auxiliar_en_revision(self, web, empresa, cuentas):
         apertura = enviada(web, empresa, balance(cuentas))
@@ -558,6 +566,246 @@ class TestDetalleDeLaCuenta:
         assert (lista[caja]['detalle'], lista[caja]['auxiliares']['estado']) == ('', 'sin_declarar')
         assert leer(web, API, empresa)['cobertura']['cartera']['clientes']['cuenta'] is None
         assert 'auxiliares_incompletos' not in {a['codigo'] for a in web.get(CAPACIDADES).json()['funciones']['apertura']['avisos']}
+
+    # ------------------------------------------------ P8: el auxiliar de una cuenta después de confirmar (decisión C5)
+
+    @staticmethod
+    def patch_auxiliar(client, empresa, cuenta, auxiliar, version=None, **extra):
+        """PATCH /contabilidad/api/cuentas/<id>/ con el auxiliar (y lo que venga en `extra`, como `motivo`), con la versión
+        que la cuenta tiene ahora en su empresa si no se pasa otra. Devuelve la respuesta, sin comprobarla."""
+        if version is None:
+            version = en(cuenta.company, lambda: Cuenta.objects.get(pk=cuenta.pk).version)
+        return envio(client, f'/contabilidad/api/cuentas/{cuenta.pk}/', empresa,
+                     {'version': version, 'auxiliar': auxiliar, **extra}, 'patch')
+
+    @staticmethod
+    def rastros(empresa, apertura_id=None):
+        """El `detalle` de los eventos `auxiliar_de_cuenta_cambiado` de la empresa (de esa apertura, si se pasa), en orden."""
+        def leer_rastros():
+            filas = EventoApertura.objects.filter(accion='auxiliar_de_cuenta_cambiado').order_by('id')
+            if apertura_id is not None:
+                filas = filas.filter(apertura_id=apertura_id)
+            return list(filas.values_list('detalle', flat=True))
+        return en(empresa, leer_rastros)
+
+    @staticmethod
+    def avisos(client):
+        return {a['codigo']: a for a in client.get(CAPACIDADES).json()['funciones']['apertura']['avisos']}
+
+    @staticmethod
+    def foto_del_libro(empresa):
+        """Todo lo escrito que un cambio del auxiliar no debe tocar, fila por fila y campo por campo."""
+        from core.contabilidad.models import AplicacionAuxiliar, Contabilizacion
+        modelos = (Apertura, LineaApertura, AuxiliarApertura, AplicacionAuxiliar, Contabilizacion, Asiento, LineaAsiento,
+                   SaldoCuentaMes)
+        return en(empresa, lambda: {m.__name__: list(m.objects.order_by('id').values()) for m in modelos})
+
+    def test_cambio_tras_confirmar_deja_rastro_y_aviso(self, web, empresa, cuentas, admin):
+        """Quién, cuándo, antes, después y motivo, en la historia de la apertura confirmada; el PATCH lo avisa; la apertura
+        no cambia (tampoco su versión) y la auditoría de siempre se conserva, con el motivo."""
+        from datetime import datetime
+
+        from core.contabilidad import cuentas as plan
+        apertura = enviada(web, empresa, balance(cuentas))
+        confirmada(web, empresa, apertura)
+        caja = ids_de_lineas(empresa, apertura, cuentas['caja'])[0]
+        antes = leer(web, f'{API}{apertura["id"]}/', empresa)
+        respuesta = self.patch_auxiliar(web, empresa, cuentas['caja'], 'cliente', motivo='  La caja chica   pasa a clientes. ')
+        assert respuesta.status_code == 200, respuesta.content
+        cuerpo = respuesta.json()
+        assert (cuerpo['cuenta']['auxiliar'], cuerpo['cuenta']['version']) == ('cliente', 2)
+        assert cuerpo['avisos'] == [{
+            'codigo': 'apertura_conserva_detalle',
+            'texto': plan.TEXTOS['apertura_conserva_detalle'].format(fijado='sin auxiliar', nuevo='clientes'),
+            'apertura_id': apertura['id'], 'linea_id': caja, 'detalle_fijado': ''}]
+        despues = leer(web, f'{API}{apertura["id"]}/', empresa)
+        assert (despues['apertura'], despues['archivos'], despues['ajustes']) == (
+            antes['apertura'], antes['archivos'], antes['ajustes'])   # la apertura no cambió: ni su versión
+        assert despues['historial'][:-1] == antes['historial']
+        rastro = despues['historial'][-1]
+        assert datetime.fromisoformat(rastro['fecha']) >= datetime.fromisoformat(antes['historial'][-1]['fecha'])   # cuándo
+        assert {k: v for k, v in rastro.items() if k != 'fecha'} == {
+            'accion': 'auxiliar_de_cuenta_cambiado', 'de_estado': '', 'a_estado': '', 'usuario': admin.username,
+            'detalle': {'cuenta_id': cuentas['caja'].pk, 'codigo': '1.1.01', 'linea_id': caja, 'anterior': '',
+                        'nuevo': 'cliente', 'detalle_fijado': '', 'difiere': True, 'version_cuenta': 2,
+                        'motivo': 'La caja chica pasa a clientes.'}}
+        registro = AuditLog.objects.filter(company=empresa, action='cuenta_modificada').latest('id')
+        assert (registro.user, registro.detail) == (admin, {
+            'cuenta': cuentas['caja'].pk, 'codigo': '1.1.01', 'version': 2, 'cambios': {'auxiliar': ['', 'cliente']},
+            'motivo': 'La caja chica pasa a clientes.'})
+
+    def test_cambio_tras_confirmar_no_reescribe_nada(self, web, empresa, cuentas):
+        """La apertura didáctica con su cartera, confirmada, y un cobro posterior ya en el libro: quitar el auxiliar de
+        Bancos (sin auxiliares ni líneas con tercero: se puede) no cambia ni una fila de la apertura, de sus auxiliares,
+        de los cobros y sus expedientes, del asiento inicial, del asiento posterior ni de los acumulados."""
+        datos = ayudas.apertura_con_cartera(empresa, cuentas)
+        ayudas.cobro_contabilizado(empresa, datos['facturas'][0], '500.00', cuentas['bancos'])
+        foto = self.foto_del_libro(empresa)
+        assert [len(foto[m]) for m in ('Asiento', 'LineaAsiento', 'AuxiliarApertura', 'AplicacionAuxiliar')] == [2, 8, 2, 1]
+        respuesta = self.patch_auxiliar(web, empresa, cuentas['bancos'], '', motivo='Bancos se lleva sin detalle.')
+        assert respuesta.status_code == 200, respuesta.content
+        assert [a['detalle_fijado'] for a in respuesta.json()['avisos']] == ['banco']
+        assert self.foto_del_libro(empresa) == foto
+        for anio in (2025, 2026):   # el asiento inicial (corte 31/12/2025) y el cobro (10/01/2026)
+            integridad = leer(web, f'/contabilidad/api/integridad/?anio={anio}', empresa)
+            assert integridad['asientos'] == 1 and all(c['ok'] for c in integridad['comprobaciones']), integridad
+
+    def test_la_lista_de_lineas_y_los_avisos_dicen_que_difiere(self, web, empresa, cuentas):
+        from core.contabilidad import cuentas as plan
+        apertura = enviada(web, empresa, balance(cuentas))
+        confirmada(web, empresa, apertura)
+        caja, capital = ids_de_lineas(empresa, apertura, cuentas['caja'], cuentas['capital'])
+        ruta = f'{API}{apertura["id"]}/lineas/'
+        antes = {l['id']: l for l in leer(web, ruta, empresa)['lineas']}
+        assert [(antes[i]['auxiliar_de_la_cuenta'], antes[i]['detalle_difiere']) for i in (caja, capital)] == [
+            ('', False), ('', False)]
+        assert 'detalle_distinto_de_la_cuenta' not in self.avisos(web)
+        assert self.patch_auxiliar(web, empresa, cuentas['caja'], 'cliente').status_code == 200
+        despues = {l['id']: l for l in leer(web, ruta, empresa)['lineas']}
+        assert (despues[caja]['detalle'], despues[caja]['auxiliar_de_la_cuenta'], despues[caja]['detalle_difiere']) == (
+            '', 'cliente', True)
+
+        def sin_lo_nuevo(lineas):
+            return {i: {k: v for k, v in l.items() if k not in ('auxiliar_de_la_cuenta', 'detalle_difiere')}
+                    for i, l in lineas.items()}
+        assert sin_lo_nuevo(despues) == sin_lo_nuevo(antes)   # la línea sigue con su detalle fijado y su estado
+        assert despues[capital] == antes[capital]
+        assert self.avisos(web)['detalle_distinto_de_la_cuenta'] == {
+            'codigo': 'detalle_distinto_de_la_cuenta', 'texto': plan.TEXTOS['detalle_distinto_de_la_cuenta'].format(n=1),
+            'cantidad': 1, 'url': '/contabilidad/apertura/', 'decision': None,
+            'recurso': {'tipo': 'apertura', 'id': apertura['id'], 'api': f'/contabilidad/api/apertura/{apertura["id"]}/lineas/'}}
+        # volver al auxiliar fijado también deja su rastro (sin divergencia, sin aviso) y la lista vuelve a ser la de antes
+        vuelta = self.patch_auxiliar(web, empresa, cuentas['caja'], '')
+        assert vuelta.status_code == 200 and 'avisos' not in vuelta.json()
+        rastros = self.rastros(empresa, apertura['id'])
+        assert [(d['anterior'], d['nuevo'], d['difiere'], d['version_cuenta']) for d in rastros] == [
+            ('', 'cliente', True, 2), ('cliente', '', False, 3)]
+        assert {l['id']: l for l in leer(web, ruta, empresa)['lineas']} == antes
+        assert 'detalle_distinto_de_la_cuenta' not in self.avisos(web)
+
+    def test_sin_apertura_confirmada_que_la_tenga_no_hay_rastro(self, web, empresa, cuentas):
+        """En borrador y en revisión el cambio sigue como siempre (vale el auxiliar de la cuenta: sin evento, sin aviso y
+        la línea con su forma de preparación); confirmada, tampoco deja rastro una cuenta que no está en la apertura."""
+        apertura = preparada(web, empresa, balance(cuentas))
+        respuesta = self.patch_auxiliar(web, empresa, cuentas['caja'], 'cliente', motivo='Todavía en borrador.')
+        assert respuesta.status_code == 200 and respuesta.json() == {'cuenta': respuesta.json()['cuenta']}   # sin avisos
+        lineas = leer(web, f'{API}{apertura["id"]}/lineas/', empresa)['lineas']
+        assert all('detalle_difiere' not in l and 'auxiliar_de_la_cuenta' not in l for l in lineas)
+        en_revision = accion(web, empresa, apertura, 'enviar', version=apertura['version']).json()['apertura']
+        assert 'avisos' not in self.patch_auxiliar(web, empresa, cuentas['caja'], '').json()
+        assert self.rastros(empresa) == []
+        confirmada(web, empresa, en_revision)
+        respuesta = self.patch_auxiliar(web, empresa, cuentas['ventas'], 'tributario')   # ventas no está en la apertura
+        assert respuesta.status_code == 200 and respuesta.json() == {'cuenta': respuesta.json()['cuenta']}   # sin avisos
+        assert self.rastros(empresa) == []
+        assert 'detalle_distinto_de_la_cuenta' not in self.avisos(web)
+        # la que sí está en la apertura confirmada, sí lo deja: el rastro falta solo donde no corresponde
+        assert self.patch_auxiliar(web, empresa, cuentas['caja'], 'cliente').status_code == 200
+        assert [d['codigo'] for d in self.rastros(empresa)] == ['1.1.01']
+
+    def test_la_linea_retirada_no_cuenta(self, web, empresa, cuentas):
+        """Una línea retirada del borrador queda fuera de la apertura que se confirma: cambiar el auxiliar de su cuenta no
+        deja rastro en ella ni la marca como distinta."""
+        apertura = preparada(web, empresa, balance(cuentas))
+        caja = ids_de_lineas(empresa, apertura, cuentas['caja'])[0]
+        mapeada(web, empresa, apertura, [linea(cuentas['bancos'], '10000.00'), linea(cuentas['capital'], None, '10000.00')])
+        bancos = ids_de_lineas(empresa, apertura, cuentas['bancos'])[0]
+        apertura = leer(web, f'{API}{apertura["id"]}/', empresa)['apertura']
+        apertura = accion(web, empresa, apertura, 'enviar', version=apertura['version']).json()['apertura']
+        confirmada(web, empresa, apertura, aceptadas=[bancos])
+        respuesta = self.patch_auxiliar(web, empresa, cuentas['caja'], 'cliente')
+        assert respuesta.status_code == 200 and respuesta.json() == {'cuenta': respuesta.json()['cuenta']}   # sin avisos
+        assert self.rastros(empresa) == []
+        retirada = {l['id']: l for l in leer(web, f'{API}{apertura["id"]}/lineas/', empresa)['lineas']}[caja]
+        assert (retirada['retirada'], retirada['auxiliar_de_la_cuenta'], retirada['detalle_difiere']) == (True, 'cliente', False)
+        assert 'detalle_distinto_de_la_cuenta' not in self.avisos(web)
+
+    def test_con_auxiliares_o_con_tercero_sigue_siendo_409(self, web, empresa, cuentas):
+        datos = ayudas.apertura_con_cartera(empresa, cuentas)
+        ayudas.cobro_contabilizado(empresa, datos['facturas'][0], '500.00', cuentas['bancos'])
+        cuerpo = rechazo(self.patch_auxiliar(web, empresa, cuentas['clientes'], '', motivo='No se debe poder.'), 409,
+                         'cuenta_con_detalle')
+        assert (cuerpo['auxiliares'], cuerpo['lineas_con_tercero']) == (2, 1)
+        assert self.rastros(empresa) == []
+        assert en(empresa, lambda: Cuenta.objects.get(pk=cuentas['clientes'].pk).auxiliar) == 'cliente'
+        assert not AuditLog.objects.filter(company=empresa, action='cuenta_modificada').exists()
+        # Bancos, sin auxiliares ni líneas con tercero, sí cambia, con su rastro (las condiciones son las de siempre)
+        assert self.patch_auxiliar(web, empresa, cuentas['bancos'], '').status_code == 200
+        assert [(d['codigo'], d['detalle_fijado']) for d in self.rastros(empresa)] == [('1.1.02', 'banco')]
+
+    def test_el_motivo_es_opcional_y_se_valida(self, web, empresa, cuentas):
+        from core.contabilidad import cuentas as plan
+        apertura = enviada(web, empresa, balance(cuentas))
+        confirmada(web, empresa, apertura)
+        for motivo, texto in ((123, 'motivo'), (['lista'], 'motivo'), ('x' * 301, 'motivo_largo'),
+                              ('Con un\x00nulo', 'motivo_caracteres'), ('Con \x1b escape', 'motivo_caracteres')):
+            cuerpo = rechazo(self.patch_auxiliar(web, empresa, cuentas['caja'], 'cliente', motivo=motivo), 400, 'validacion')
+            assert cuerpo['errores'] == {'motivo': [plan.TEXTOS[texto]]}, motivo
+        assert en(empresa, lambda: Cuenta.objects.get(pk=cuentas['caja'].pk).version) == 1 and self.rastros(empresa) == []
+        # 300 caracteres caben; sin motivo, con null o solo espacios, también se guarda (con el motivo vacío)
+        for auxiliar, extra in (('cliente', {'motivo': 'y' * 300}), ('', {'motivo': None}), ('banco', {}),
+                                ('', {'motivo': '   '})):
+            assert self.patch_auxiliar(web, empresa, cuentas['caja'], auxiliar, **extra).status_code == 200
+        assert [d['motivo'] for d in self.rastros(empresa, apertura['id'])] == ['y' * 300, '', '', '']
+        assert [r.detail.get('motivo') for r in AuditLog.objects.filter(
+            company=empresa, action='cuenta_modificada').order_by('id')] == ['y' * 300, None, None, None]
+
+    def test_quien_lo_cambia_y_quien_no_puede(self, client, empresa, cuentas):
+        _, apertura = ayudas.apertura_confirmada(empresa, cuentas)
+        contador = entrar_como(client, empresa, ROLE_ACCOUNTANT)
+        assert self.patch_auxiliar(client, empresa, cuentas['caja'], 'cliente').status_code == 200
+        assert en(empresa, lambda: list(EventoApertura.objects.filter(accion='auxiliar_de_cuenta_cambiado').values_list(
+            'apertura_id', 'usuario_id', 'usuario_nombre'))) == [(apertura.pk, contador.pk, contador.username)]
+        client.logout()
+        entrar_como(client, empresa, ROLE_READONLY)
+        respuesta = self.patch_auxiliar(client, empresa, cuentas['caja'], '')
+        assert (respuesta.status_code, respuesta.json()['codigo']) == (403, 'sin_permiso')
+        assert len(self.rastros(empresa)) == 1
+        assert en(empresa, lambda: Cuenta.objects.get(pk=cuentas['caja'].pk).auxiliar) == 'cliente'
+
+    def test_el_rastro_y_el_cambio_van_juntos(self, empresa, cuentas, admin, monkeypatch):
+        """Un fallo después del evento (aquí, en la auditoría) deshace el cambio y el evento: existe el rastro si y solo si
+        existe el cambio. Con transacciones reales, en tests/test_zz_trazabilidad_auxiliar_pg.py."""
+        from core.contabilidad import cuentas as plan
+        ayudas.apertura_confirmada(empresa, cuentas)
+        vistos = []
+
+        def falla(*args, **kwargs):
+            vistos.append(EventoApertura.objects.filter(accion='auxiliar_de_cuenta_cambiado').count())
+            raise RuntimeError('Fallo provocado después del evento.')
+        monkeypatch.setattr(plan, 'audit', falla)
+        with company_context(empresa), pytest.raises(RuntimeError):
+            plan.modificar(ayudas.peticion(admin, empresa, 'patch'), cuentas['caja'].pk, {'version': 1, 'auxiliar': 'cliente'})
+        assert vistos == [1]   # el evento ya estaba escrito cuando falló lo que viene después…
+        assert self.rastros(empresa) == []   # …y no quedó, como tampoco el cambio
+        assert en(empresa, lambda: Cuenta.objects.filter(pk=cuentas['caja'].pk).values_list('auxiliar', 'version').get()) == (
+            '', 1)
+
+    def test_dos_empresas_y_la_pestana_vieja(self, client, empresa, empresa_b, admin, cuentas):
+        from django.contrib.auth.models import Group
+
+        from core.tenancy.models import Membership
+        cuentas_b = ayudas.plan_minimo(empresa_b)
+        Membership.objects.create(user=admin, company=empresa_b, group=Group.objects.get(name=ROLE_OWNER))
+        _, de_a = ayudas.apertura_confirmada(empresa, cuentas)
+        _, de_b = ayudas.apertura_confirmada(empresa_b, cuentas_b)
+        helpers.iniciar_sesion(client, admin, empresa=empresa)
+        client.post('/empresas/cambiar/', {'company': empresa_b.pk})
+        # la pestaña de A sigue abierta: 409, no cambia nada en A ni en B
+        rechazo(self.patch_auxiliar(client, empresa, cuentas['caja'], 'cliente'), 409, 'empresa_cambiada')
+        # desde B, la cuenta de A no existe
+        rechazo(self.patch_auxiliar(client, empresa_b, cuentas['caja'], 'cliente'), 404, 'cuenta')
+        assert self.rastros(empresa) == [] == self.rastros(empresa_b)
+        assert en(empresa, lambda: Cuenta.objects.get(pk=cuentas['caja'].pk).auxiliar) == ''
+        # el cambio de B deja su rastro en la apertura de B; A no lo ve ni recibe su aviso
+        respuesta = self.patch_auxiliar(client, empresa_b, cuentas_b['caja'], 'cliente')
+        assert respuesta.status_code == 200 and [a['apertura_id'] for a in respuesta.json()['avisos']] == [de_b.pk]
+        assert [d['cuenta_id'] for d in self.rastros(empresa_b, de_b.pk)] == [cuentas_b['caja'].pk]
+        assert self.rastros(empresa) == []
+        assert self.avisos(client)['detalle_distinto_de_la_cuenta']['recurso']['id'] == de_b.pk
+        client.post('/empresas/cambiar/', {'company': empresa.pk})
+        assert 'detalle_distinto_de_la_cuenta' not in self.avisos(client)
+        assert {l['detalle_difiere'] for l in leer(client, f'{API}{de_a.pk}/lineas/', empresa)['lineas']} == {False}
 
 
 # ---------------------------------------------------------------- aceptación 7: el resultado del ejercicio
