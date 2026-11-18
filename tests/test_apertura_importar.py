@@ -288,7 +288,11 @@ class TestSubir:
         assert rechazo(subir(web, empresa, apertura['id'], csv_de(*filas)), 400, 'demasiadas_filas')['error'] == TL['demasiadas_filas']
         rechazo(subir(web, empresa, apertura['id'], PDF, nombre='saldos.pdf'), 400, 'formato')   # un PDF respalda, no alimenta
         assert rechazo(subir(web, empresa, apertura['id'], csv_de(SALDOS[0])), 400, 'formato')['error'] == TL['sin_filas']
-        assert errores(subir(web, empresa, apertura['id'], csv_de(*SALDOS), tipo='auxiliares')) == {'tipo': [TI['tipo_auxiliares']]}
+        assert errores(subir(web, empresa, apertura['id'], csv_de(*SALDOS), tipo='otro')) == {'tipo': [TI['tipo']]}
+        # el detalle de una línea se importa con su línea (auxiliares_importar, tests/test_apertura_auxiliares.py)
+        from core.contabilidad import auxiliares_importar
+        assert errores(subir(web, empresa, apertura['id'], csv_de(*SALDOS), tipo='auxiliares')) == {
+            'linea_id': [auxiliares_importar.TEXTOS['linea_id']]}
         assert errores(subir(web, empresa, apertura['id'], None)) == {'archivo': [TI['archivo']]}
         assert en(empresa, ImportacionApertura.objects.count) == 0
 
