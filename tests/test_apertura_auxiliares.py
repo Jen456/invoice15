@@ -184,6 +184,10 @@ class TestAlta:
         assert (cuerpo['permitidos'], cuerpo['error']) == (['borrador'], T['reemplazar_confirmada'])
         assert errores(aa.agregar(web, demo, apertura, lineas['clientes'], [aa.documento('10.00')], modo='otro'))['modo'] == [
             T['modo']]
+        # un modo que no es texto (lista u objeto JSON) es el mismo error de campo, no un 500
+        for modo in (['agregar'], {'a': 1}):
+            assert errores(aa.agregar(web, demo, apertura, lineas['clientes'], [aa.documento('10.00')], modo=modo)) == {
+                'modo': [T['modo']]}
 
     def test_la_naturaleza_es_la_de_la_linea(self, web, demo, cuentas):
         apertura, lineas = aa.borrador(demo, cuentas)
@@ -305,6 +309,17 @@ class TestBancosActivosTributario:
             {'activo': {'descripcion': 'Computadora'}, 'saldo_inicial': '1200.00'}])['ids'][0]
         rechazo(aa.sobre(web, demo, otro, 'partidas', {'clave': ac.clave('p'), 'partidas': partidas}, apertura), 409,
                 'no_es_banco')
+
+    def test_un_envio_admite_hasta_mil_partidas(self, web, demo, cuentas):
+        apertura, lineas = aa.borrador(demo, cuentas, self.FILAS)
+        banco_id = aa.agregados(web, demo, apertura, lineas['bancos'], [
+            {'banco': {'nombre': 'BANCO FICTICIO', 'numero': '1'}, 'saldo_inicial': '5000.00'}])['ids'][0]
+        partida = {'tipo': 'deposito_transito', 'fecha': '2025-12-30', 'importe': '1.00'}
+        assert errores(aa.sobre(web, demo, banco_id, 'partidas', {
+            'clave': ac.clave('p'), 'partidas': [partida] * (auxiliares.MAX_PARTIDAS + 1)}, apertura)) == {
+            'partidas': ['Un envío admite hasta 1 000 partidas: divídelo.']}
+        assert T['demasiadas_partidas'] == 'Un envío admite hasta 1 000 partidas: divídelo.'
+        assert en(demo, PartidaBancoApertura.objects.count) == 0
 
     def test_activo_y_tributario(self, web, demo, cuentas):
         apertura, lineas = aa.borrador(demo, cuentas, self.FILAS)

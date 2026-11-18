@@ -75,6 +75,7 @@ MB = 1024 * 1024
 # (listar 500: 0,24 s; validar: 0,48 s). Por debajo de 20 s: quedan 5 MB y 20 000 filas.
 MAX_BYTES = 5 * MB
 MAX_FILAS = 20000
+MAX_PARTIDAS = 1000   # partidas de conciliación de un banco por envío
 
 VER, PREPARAR, COBRAR = servicio.VER, servicio.PREPARAR, servicio.COBRAR
 EDITABLE = (BORRADOR, CONFIRMADA)   # donde se escriben los auxiliares; en revisión no cambia lo que se revisa
@@ -126,6 +127,7 @@ TEXTOS = {
     'auxiliares_y_lote': 'Envía los auxiliares o el lote, no los dos.',
     'sin_auxiliares': 'No hay ningún auxiliar que escribir.',
     'demasiados': f'Un envío admite hasta {MAX_FILAS:,} auxiliares: divídelo.'.replace(',', ' '),
+    'demasiadas_partidas': f'Un envío admite hasta {MAX_PARTIDAS:,} partidas: divídelo.'.replace(',', ' '),
     'auxiliar': 'Cada auxiliar es un objeto con sus datos y su saldo.',
     'objeto': 'Envía estos datos como un objeto.',
     'texto': 'Escríbelo como texto, de hasta {maximo} caracteres.',
@@ -1426,7 +1428,7 @@ def agregar(request, pk, datos):
     errores = api.Errores()
     version = servicio._version(datos, errores)
     modo = datos.get('modo') or 'agregar'
-    if modo not in MODOS:
+    if not isinstance(modo, str) or modo not in MODOS:   # una lista o un objeto no se buscan en MODOS (no tienen hash)
         errores.agregar('modo', TEXTOS['modo'])
         modo = 'agregar'
     linea_id = servicio._entero(datos.get('linea_id')) if datos.get('linea_id') not in (None, '') else None
@@ -1847,8 +1849,8 @@ def _leer_partidas(enviadas, corte, errores):
     if not isinstance(enviadas, list) or not enviadas:
         errores.agregar('partidas', TEXTOS['partidas'])
         return []
-    if len(enviadas) > 1000:
-        errores.agregar('partidas', TEXTOS['demasiados'])
+    if len(enviadas) > MAX_PARTIDAS:
+        errores.agregar('partidas', TEXTOS['demasiadas_partidas'])
         return []
     leidas = []
     for i, enviada in enumerate(enviadas):
