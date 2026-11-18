@@ -143,7 +143,7 @@ def test_cada_empresa_solo_ve_y_cambia_su_cartera():
                         lambda: servicio.documento(ac.peticion(otros[0], otra, 'get'), cartera['facturas'][0].pk)):
             assert resultado(funcion) == 'no_existe'
         lista = servicio.cartera(ac.peticion(otros[0], otra, 'get'), {})
-        assert sorted(d['saldo'] for d in lista['cartera']) == ['700.00', '2000.00']
+        assert {d['saldo'] for d in lista['cartera']} == {'700.00', '2000.00'}
         assert lista['totales']['aplicado'] == '300.00'
     with company_context(demo):
         assert AplicacionAuxiliar.objects.get(pk=aplicacion).referencia == 'TRX-PG'
