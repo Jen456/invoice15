@@ -652,16 +652,50 @@ def clasificar(request, datos):
 
 
 # ---------------------------------------------------------------- ganchos de la apertura (core/contabilidad/ganchos.py)
-# Nacen sin hacer nada. Los rellena aquí el paquete que da trazabilidad al cambio de `Cuenta.auxiliar` después de
-# confirmar (P8), sin editar apertura.py ni capacidades.py.
+# Los rellena aquí el paquete que da trazabilidad al cambio de `Cuenta.auxiliar` después de confirmar (P8), sin editar
+# apertura.py ni capacidades.py.
 
 def completar_linea_de_apertura(datos, linea, en_preparacion):
     """Gancho de apertura.dict_linea (ganchos.LINEA): añade claves al dict de una línea de la apertura (`datos`, que se
-    modifica aquí; `linea` trae su cuenta leída). Para una apertura confirmada, la divergencia entre el detalle fijado y
-    el auxiliar que la cuenta declara hoy. Solo añade claves: no quita ni cambia las que ya hay. Sin consultas por línea
-    (se llama una vez por cada una, hasta 5 000)."""
+    modifica aquí; `linea` trae su cuenta leída). Solo añade claves: no quita ni cambia las que ya hay. Sin consultas por
+    línea (se llama una vez por cada una, hasta 5 000): `linea.cuenta` ya viene leída.
+
+    En preparación (`en_preparacion=True`) no añade nada: el detalle que vale es el auxiliar que la cuenta declara ahora,
+    y la forma de la línea en preparación está fijada (REV-EXT-3: `TestGanchos::test_la_linea_admite_claves_de_otros_modulos`,
+    que llama aquí con `linea=None`, y `TestMapear::test_alta_con_la_forma_de_la_respuesta`). Fuera de preparación
+    (confirmada, sustituida, reversada o descartada), la divergencia entre el detalle de la línea y el auxiliar de la
+    cuenta:
+
+    - `auxiliar_de_la_cuenta`: el auxiliar que la cuenta declara hoy (`''` = sin auxiliar; null si la línea no tiene cuenta);
+    - `detalle_difiere`: la línea, no retirada, tiene un detalle distinto de ese auxiliar (una retirada no cuenta: está
+      fuera de la apertura). La apertura sigue valiendo con su `detalle`; esto solo lo hace visible."""
+    if en_preparacion:
+        return
+    cuenta = linea.cuenta
+    datos['auxiliar_de_la_cuenta'] = cuenta.auxiliar if cuenta is not None else None
+    datos['detalle_difiere'] = cuenta is not None and not linea.retirada and linea.detalle != cuenta.auxiliar
 
 
 def avisos_de_la_apertura(request):
-    """Avisos de la función `apertura` del contrato de capacidades (ganchos.AVISOS): una lista de `capacidades.aviso(...)`."""
-    return []
+    """Avisos de la función `apertura` del contrato de capacidades (ganchos.AVISOS): una lista de `capacidades.aviso(...)`.
+
+    AVISO_DE_LA_APERTURA cuando alguna línea no retirada de la apertura confirmada tiene un detalle distinto del auxiliar
+    que su cuenta declara hoy (la misma regla que `detalle_difiere`), con cuántas y el recurso de sus líneas. Una consulta
+    agregada (hay como mucho una confirmada por empresa); sin empresa activa, `[]` sin consultar."""
+    from django.db.models import Count
+
+    from core.contabilidad import capacidades
+    from core.contabilidad.modelos_apertura import CONFIRMADA
+    from core.contabilidad.models import LineaApertura
+    from core.tenancy.context import current_company_id
+    if current_company_id() is None:   # sin empresa activa no hay apertura que mirar (el contrato siempre la tiene)
+        return []
+    fila = (LineaApertura.objects.filter(apertura__estado=CONFIRMADA, retirada=False, cuenta__isnull=False)
+            .exclude(detalle=F('cuenta__auxiliar')).values('apertura_id').annotate(n=Count('id'))
+            .order_by('apertura_id').first())
+    if fila is None:
+        return []
+    apertura_id, n = fila['apertura_id'], fila['n']
+    return [capacidades.aviso(AVISO_DE_LA_APERTURA, TEXTOS[AVISO_DE_LA_APERTURA].format(n=n), n, url=capacidades.URL_APERTURA,
+                              recurso={'tipo': 'apertura', 'id': apertura_id,
+                                       'api': f'/contabilidad/api/apertura/{apertura_id}/lineas/'})]
