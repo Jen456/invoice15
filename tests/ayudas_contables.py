@@ -367,28 +367,61 @@ def lineas_incompletas(empresa, apertura):
                 if detallado.get(pk, Decimal('0')) < (debe or Decimal('0')) + (haber or Decimal('0'))]
 
 
-def confirmar(empresa, apertura, *, usuario=None, aceptadas=None, nota='', clave_confirmacion=None):
+# El respaldo ficticio con que las ayudas confirman (respuesta 3 de la propietaria: confirmar una apertura con saldos exige
+# un respaldo vigente o una excepción expresa). Un PDF que respaldos.validar admite: trae su final (%%EOF).
+PDF_RESPALDO = b'%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\ntrailer << /Root 1 0 R >>\n%%EOF\n'
+
+
+def subir_respaldo(empresa, apertura, *, usuario=None, nombre='balance-firmado.pdf', contenido=PDF_RESPALDO,
+                   descripcion='Balance firmado (ficticio)'):
+    """Un respaldo de la apertura en preparación, con el servicio (apertura.subir_respaldo: validado por su contenido y
+    guardado en el almacén de las pruebas). Devuelve el RespaldoApertura."""
+    from django.core.files.uploadedfile import SimpleUploadedFile
+
+    from core.contabilidad import apertura as servicio
+    usuario = usuario or confirmador(empresa)
+    with company_context(empresa):
+        respaldo, _ = servicio.subir_respaldo(peticion(usuario, empresa), apertura.pk,
+                                              SimpleUploadedFile(nombre, contenido, content_type='application/pdf'),
+                                              {'clave': clave('respaldo'), 'descripcion': descripcion})
+        return respaldo
+
+
+def confirmar(empresa, apertura, *, usuario=None, aceptadas=None, nota='', clave_confirmacion=None, respaldo=True,
+              excepcion=None):
     """apertura.confirmar con el servicio. Sin `aceptadas`, acepta como incompletas las líneas cuya cuenta declara auxiliar
     y cuyo detalle no explica todo su saldo (`lineas_incompletas`: sin auxiliares, todas las que declaran auxiliar).
-    Devuelve `(apertura, repetido)`."""
+
+    Respaldo (respuesta 3 de la propietaria): si la apertura lleva saldos y no tiene ningún respaldo vigente, sube antes uno
+    ficticio (`PDF_RESPALDO`, con `subir_respaldo`), salvo con `respaldo=False` (para probar la regla: sin excepción,
+    400 `excepcion_respaldo`). `excepcion`: el motivo de la excepción expresa; se envía con la casilla marcada y no se sube
+    ningún respaldo. Devuelve `(apertura, repetido)`."""
     from core.contabilidad import apertura as servicio
     usuario = usuario or confirmador(empresa)
     with company_context(empresa):
         if aceptadas is None:
             aceptadas = lineas_incompletas(empresa, apertura)
         apertura = Apertura.objects.get(pk=apertura.pk)
-        return servicio.confirmar(peticion(usuario, empresa), apertura.pk, {
-            'version': apertura.version, 'clave': clave_confirmacion or clave('confirmar'), 'revisado': True, 'nota': nota,
-            'incompletos_aceptados': aceptadas})
+        pendiente = not apertura.sin_saldos and not RespaldoApertura.objects.filter(
+            apertura=apertura, anulado_en__isnull=True).exists()
+    if respaldo and excepcion is None and pendiente:
+        subir_respaldo(empresa, apertura, usuario=usuario)
+    datos = {'version': apertura.version, 'clave': clave_confirmacion or clave('confirmar'), 'revisado': True, 'nota': nota,
+             'incompletos_aceptados': aceptadas}
+    if excepcion is not None:
+        datos.update(excepcion_respaldo=True, excepcion_motivo=excepcion)
+    with company_context(empresa):
+        return servicio.confirmar(peticion(usuario, empresa), apertura.pk, datos)
 
 
 def apertura_confirmada(empresa, cuentas, *, usuario=None, fecha_corte=date(2025, 12, 31), importe='10000.00', filas=None,
-                        **campos):
+                        respaldo=True, excepcion=None, **campos):
     """La apertura didáctica de C6-A confirmada con los servicios (crear → mapear → enviar → confirmar): caja al debe y
-    capital social al haber por `importe` (10 000/10 000), o las `filas` que se pasen. Devuelve `(inicio, apertura)`."""
+    capital social al haber por `importe` (10 000/10 000), o las `filas` que se pasen. Con un respaldo ficticio (o, con
+    `excepcion`, la excepción expresa con ese motivo): lo de `confirmar`. Devuelve `(inicio, apertura)`."""
     filas = filas or [(cuentas['caja'], importe, None), (cuentas['capital'], None, importe)]
     apertura = apertura_en_revision(empresa, filas, usuario=usuario, fecha_corte=fecha_corte, **campos)
-    apertura, _ = confirmar(empresa, apertura, usuario=usuario)
+    apertura, _ = confirmar(empresa, apertura, usuario=usuario, respaldo=respaldo, excepcion=excepcion)
     with company_context(empresa):
         return InicioContable.objects.get(), apertura
 

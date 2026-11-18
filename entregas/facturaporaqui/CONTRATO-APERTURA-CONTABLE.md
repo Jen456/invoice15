@@ -70,6 +70,29 @@ verificar este contrato contra el commit integrado.
    `filas.<n>.rubro` (§6.1, «Textos libres», e importar). Antes esos controles llegaban a la línea y, al confirmar, al
    concepto del asiento inicial, que ya no se cambia.
 
+**17/11/2026 · Respaldo exigido (paquete P14 del recorrido; respuesta 3 de la propietaria, «trata de respaldar todo»).**
+Rama `rec/p14-respaldo` sobre `e8e6906` (la integración del recorrido con lo publicado, `f2f4e92`). Lo que cambia para
+quien conecte las pantallas; el detalle, en §6.5 (regla 10), §6.6 (`GET apertura/`, `GET apertura/<id>/`, validar y
+confirmar) y §6.10. Las formas nuevas se comprobaron con el cliente de pruebas de Django (SQLite, datos ficticios, el
+17/11/2026 a las 23:08 UTC); los ejemplos marcados «(P14)» salen de ahí.
+
+1. **Confirmar una apertura con saldos exige al menos un respaldo vigente** (el balance firmado, los estados
+   financieros, el acta u otro documento, subido con `POST apertura/<id>/respaldos/` y sin anular) **o una excepción
+   expresa**: la casilla `excepcion_respaldo: true` con `excepcion_motivo`, de 20 a 500 caracteres. Sin ninguno de los
+   dos, 400 `validacion` con el error en `errores.excepcion_respaldo`, y no cambia nada: ni la apertura ni su versión, así
+   que el mismo envío, completado, se repite. Antes se confirmaba sin respaldo y solo quedaba la advertencia.
+2. **El archivo de saldos importado ya no cuenta como respaldo** (es el dato, no su justificación), ni un lote de
+   auxiliares: la advertencia `sin_respaldo` de validar y de enviar sale mientras no haya un respaldo vigente, con texto
+   nuevo.
+3. La excepción queda, con quien confirma y la hora, en el evento `confirmada` (`excepcion_respaldo: {"motivo", "por",
+   "en"}`, junto a `respaldos` y `lotes_de_saldos`, que ya estaban y este documento no decía), en la auditoría
+   `apertura_confirmada` (`respaldos` y `excepcion_respaldo`, el motivo) y en la apertura: toda `apertura` con la forma de
+   `GET apertura/` y la de la respuesta de confirmar llevan, al final, `excepcion_respaldo` (`null` o `{"motivo", "por",
+   "en"}`). Los ejemplos anteriores a esta fecha no la traen.
+4. **Marca «sin respaldo»** del cobro o pago de cartera inicial y del asiento manual (rutas del recorrido que todavía no
+   están publicadas): se pide el respaldo o la referencia; si falta, el registro se guarda igual y lleva
+   `"sin_respaldo": true` en sus respuestas, en sus listados y en su detalle (§6.10).
+
 ## 1. Estado comprobado y prioridad
 
 Base revisada: `plataforma 96d39e1`. La URL de Contabilidad ofrece kardex e inventario; no existen todavía las rutas de cuentas, apertura, diario o mayor. Tributario sí tiene libros, revisión, ATS y borradores 104/103, con validación contable pendiente. La restricción se origina en `core/suscripciones/reglas.py`, `MENSAJE_COMPLEMENTO` y la lista `FPA_COMPLEMENTO_CONTABLE_REVISION`.
@@ -195,7 +218,8 @@ Son las de `CONTRATO-CONTABLE-V9.md` («Reglas comunes» y «Rutas nuevas de `/c
   más respondía 500, en la subida de los saldos, en mapear y en el PATCH (entrega «recorrido», 17/11/2026).
 - **Textos libres** (desde `72a68ee`): `fuente_detalle` (al crear y en el PATCH), `ambitos_no_aplican.<i>.nota`,
   `lineas.<i>.rubro` en la captura directa de mapear, `decisiones.<i>.motivo` al mapear desde un lote, `motivo` de
-  descartar, devolver y anular un respaldo, `nota` de confirmar y `descripcion` de un respaldo; y, desde `7a5c567`, el
+  descartar, devolver y anular un respaldo, `nota` y (desde P14, 17/11/2026) `excepcion_motivo` de confirmar y
+  `descripcion` de un respaldo; y, desde `7a5c567`, el
   código y el rubro de cada fila de un lote (abajo). Primero se colapsan los espacios: todo lo que Python trata como
   espacio pasa a ser un espacio (el tabulador, U+000A a U+000D —salto de línea, tabulador vertical, salto de página y
   retorno—, U+001C–U+001F, U+0085, el espacio duro y los demás espacios de Unicode). Después, un texto con un carácter
@@ -461,6 +485,13 @@ Lo que el servidor hace cumplir:
 7. **Un solo asiento inicial:** tipo `apertura`, fecha = corte, origen `('apertura', id, 'confirmacion')`, una línea por línea no retirada, sin tercero ni documento. Lo garantizan el candado del libro, el estado, `clave_confirmacion` y dos UNIQUE parciales.
 8. **Auxiliar ≤ cuenta.** En este corte no hay auxiliares: toda línea cuya cuenta declara `auxiliar` (ahora, regla 4) está incompleta y, para confirmar, `incompletos_aceptados` tiene que ser exactamente el conjunto de esas líneas. Si no lo es, 409 `auxiliar_incompleto` con `"lineas"`, los ids que faltan (siempre, aunque esté vacía), y `"sobran"`, los ids aceptados de más (**solo si hay alguno**), arriba y dentro de su entrada de `bloqueos`, más `"advertencias"`; la forma está en §6.6, confirmar. Quedan `incompleto_aceptado` y la cobertura de contabilidad `parcial`.
 9. Confirmar no llama al SRI, no envía correo y no crea ningún documento, cuenta por cobrar o por pagar, movimiento de kardex ni cambio de stock.
+10. **Respaldo** (desde P14, 17/11/2026; respuesta 3 de la propietaria). Una apertura con saldos (`sin_saldos: false`;
+    también la de la reconstrucción histórica, que es el saldo anterior al rango: la especificación no le pide nada
+    distinto) se confirma solo con al menos un respaldo vigente o con la excepción expresa de confirmar
+    (`excepcion_respaldo` y `excepcion_motivo`). No respaldan el archivo de saldos importado (es el dato, no su
+    justificación) ni un lote de auxiliares. Una apertura sin saldos no tiene qué respaldar. No es un bloqueo de la regla
+    5: enviar no lo exige y validar lo avisa con `sin_respaldo`; confirmar responde 400 en el campo (§6.6, confirmar).
+    La forma completa, y la marca de los cobros y del asiento manual, en §6.10.
 
 ### 6.6 Rutas de la apertura, con ejemplos
 
@@ -468,7 +499,10 @@ Los ejemplos son respuestas reales de las rutas sobre una base de pruebas, con d
 
 #### `GET apertura/`
 
-`apertura` es la que está en preparación si existe y, si no, la confirmada; `vigente` es siempre la confirmada o `null`. `acceso` es el objeto entero de `GET /contabilidad/api/capacidades/` (V9, «Capacidades»): se omite en los ejemplos. Sin configurar:
+`apertura` es la que está en preparación si existe y, si no, la confirmada; `vigente` es siempre la confirmada o `null`.
+Desde P14 (17/11/2026), `apertura` lleva al final `excepcion_respaldo`: `null` (siempre en preparación; y en la confirmada
+con respaldo o sin saldos) o `{"motivo", "por", "en"}` si se confirmó con la excepción expresa (§6.10). Los ejemplos de
+esta sección son anteriores y no la traen. `acceso` es el objeto entero de `GET /contabilidad/api/capacidades/` (V9, «Capacidades»): se omite en los ejemplos. Sin configurar:
 
 ```
 GET /contabilidad/api/apertura/?empresa=1
@@ -1054,6 +1088,32 @@ Desde `72a68ee`, el `detalle` del evento `confirmada` trae además **`detalle_fi
             "detalle_fijado": [{"linea_id": 1, "anterior": "", "nuevo": "cliente"}],
             "nota": "",
             "advertencias": ["sin_cuenta_declarada", …, "tributario_sin_saldos"]}
+```
+
+Y, al final del `detalle` del evento `confirmada`, con qué se confirmó: **`respaldos`** (cuántos respaldos vigentes tenía
+la apertura), **`lotes_de_saldos`** (cuántos archivos de saldos aplicados; informativo: no respaldan) y, desde P14
+(17/11/2026), **`excepcion_respaldo`**: `null` o `{"motivo", "por", "en"}` (quien confirma y la hora de la confirmación,
+la misma que `confirmado_en`). `sin_respaldo` está en `advertencias` exactamente cuando hay excepción. La apertura la
+muestra en `apertura.excepcion_respaldo`, leída de este evento (de solo inserción). (P14):
+
+```
+{"accion": "confirmada",
+ "de_estado": "en_revision",
+ "a_estado": "confirmada",
+ "usuario": "propietario.a",
+ "fecha": "2026-11-17T23:08:26.027101+00:00",
+ "detalle": {"version": 4,
+             "asiento": {"id": 1, "numero": "2025-000001", "debe": "10000.00", "haber": "10000.00"},
+             "sin_saldos": false,
+             "incompletos_aceptados": [],
+             "detalle_fijado": [],
+             "nota": "Revisada con el contador",
+             "advertencias": ["sin_cuenta_declarada", …, "tributario_sin_saldos", "sin_respaldo"],
+             "respaldos": 0,
+             "lotes_de_saldos": 0,
+             "excepcion_respaldo": {"motivo": "El contador entrega el balance firmado la próxima semana.",
+                                    "por": "propietario.a",
+                                    "en": "2026-11-17T23:08:26.025442+00:00"}}}
 ```
 
 (`apertura` tiene la forma de `GET apertura/`.) Recién creada:
@@ -1790,7 +1850,7 @@ Content-Type: application/json
 
 #### `POST apertura/<id>/validar/`
 
-`{empresa, version}`. **No escribe nada.** Evalúa todo con consultas agregadas (sin una consulta por línea: 5 000 líneas validan y confirman con un tope de consultas fijado en las pruebas). Advertencias: `auxiliar_incompleto` (una por línea, con `linea_id`), `tributario_sin_saldos`, `cartera_operativa_anterior_al_corte` (cuentas por cobrar o por pagar de la aplicación con saldo y fecha hasta el corte, sin vincular, con `documentos: {cuentas_por_cobrar, cuentas_por_pagar}`), `sin_resultados_acumulados`, `ejercicio_sin_cerrar` y `sin_cuenta_declarada` (con `ambito`). `reportes` dice qué necesita cada uno y si sale provisional en su rango: `estado_situacion` (hasta hoy), `f104_f103_ats` (el primer mes después del corte) y `resultado_anual_101` (el año del corte).
+`{empresa, version}`. **No escribe nada.** Evalúa todo con consultas agregadas (sin una consulta por línea: 5 000 líneas validan y confirman con un tope de consultas fijado en las pruebas). Advertencias: `auxiliar_incompleto` (una por línea, con `linea_id`), `tributario_sin_saldos`, `cartera_operativa_anterior_al_corte` (cuentas por cobrar o por pagar de la aplicación con saldo y fecha hasta el corte, sin vincular, con `documentos: {cuentas_por_cobrar, cuentas_por_pagar}`), `sin_resultados_acumulados`, `ejercicio_sin_cerrar` y `sin_cuenta_declarada` (con `ambito`); y, la última de las propias (detrás van las de los paquetes del recorrido), `sin_respaldo`: la apertura lleva saldos y no tiene ningún respaldo vigente (un archivo de saldos importado no la apaga desde P14; antes sí). Confirmar la exige resuelta, con un respaldo o con la excepción expresa (§6.6, confirmar; §6.10). (P14): `{"codigo": "sin_respaldo", "texto": "La apertura no tiene ningún respaldo vigente: para confirmarla, sube el balance firmado, los estados financieros, el acta u otro documento del que salen los saldos (el archivo de saldos importado no cuenta), o declara al confirmar la excepción con su motivo."}`. `reportes` dice qué necesita cada uno y si sale provisional en su rango: `estado_situacion` (hasta hoy), `f104_f103_ats` (el primer mes después del corte) y `resultado_anual_101` (el año del corte).
 
 Sin líneas:
 
@@ -2179,7 +2239,7 @@ Content-Type: application/json
 
 #### `POST apertura/<id>/confirmar/`
 
-`{empresa, version, clave, revisado: true, nota, incompletos_aceptados: [linea_id…]}`. `revisado`, `nota` (hasta 500), `incompletos_aceptados` y `version` se revisan antes de tomar el candado (400). Después: candado del libro → la apertura; la misma `clave_confirmacion` de una apertura ya confirmada devuelve el mismo cuerpo con `repetido: true` (también con la versión vieja); otra clave, 409 `apertura_confirmada`; `version`; estado distinto de `en_revision`, 409 `estado`; y vuelve a evaluar todo con el candado (409 con el primer bloqueo, `bloqueos` y `advertencias`). Escribe el asiento inicial (ninguno con `sin_saldos`), fija el `detalle` de cada línea con el auxiliar de su cuenta con que se acaba de validar (§6.5, regla 4; desde `72a68ee`), fija totales, `revisado_por/en` (quien confirma), `confirmado_por/en`, `incompleto_aceptado` de cada línea, `ambitos_no_aplican` con `declarado_por` y `declarado_en`, `resultado_ejercicio` según las líneas, sincroniza `InicioContable` con el corte, deja su historia (el evento `confirmada`, con `detalle_fijado`: §6.6, `GET apertura/<id>/`) y la auditoría `apertura_confirmada` con el asiento.
+`{empresa, version, clave, revisado: true, nota, incompletos_aceptados: [linea_id…], excepcion_respaldo?, excepcion_motivo?}` (los dos últimos desde P14, 17/11/2026: abajo, «Respaldo exigido»). `revisado`, `nota` (hasta 500), `incompletos_aceptados`, `version` y la forma de la casilla y del motivo de la excepción se revisan antes de tomar el candado (400). Después: candado del libro → la apertura; la misma `clave_confirmacion` de una apertura ya confirmada devuelve el mismo cuerpo con `repetido: true` (también con la versión vieja); otra clave, 409 `apertura_confirmada`; `version`; estado distinto de `en_revision`, 409 `estado`; y vuelve a evaluar todo con el candado (409 con el primer bloqueo, `bloqueos` y `advertencias`). Escribe el asiento inicial (ninguno con `sin_saldos`), fija el `detalle` de cada línea con el auxiliar de su cuenta con que se acaba de validar (§6.5, regla 4; desde `72a68ee`), fija totales, `revisado_por/en` (quien confirma), `confirmado_por/en`, `incompleto_aceptado` de cada línea, `ambitos_no_aplican` con `declarado_por` y `declarado_en`, `resultado_ejercicio` según las líneas, sincroniza `InicioContable` con el corte, deja su historia (el evento `confirmada`, con `detalle_fijado`: §6.6, `GET apertura/<id>/`) y la auditoría `apertura_confirmada` con el asiento.
 
 ```
 POST /contabilidad/api/apertura/2/confirmar/?empresa=1
@@ -2276,6 +2336,101 @@ Content-Type: application/json
 ```
 
 (El mismo envío repetido: mismo cuerpo, `repetido: true`, ningún asiento más; `cobertura` igual que arriba.)
+
+**Respaldo exigido** (desde P14, 17/11/2026; respuesta 3 de la propietaria; §6.5, regla 10). Desde entonces la `apertura`
+de la respuesta (también la del 409 `apertura_confirmada` y la del `repetido`) termina en `excepcion_respaldo`: `null` si
+se confirmó con respaldo o sin saldos, o `{"motivo", "por", "en"}`; los dos ejemplos de arriba son anteriores y no la
+traen. Una apertura con saldos se confirma con al menos un respaldo vigente o con la **excepción expresa**:
+
+| Campo | Qué es | Errores (400 `validacion`, antes del candado) |
+|---|---|---|
+| `excepcion_respaldo` | la casilla: booleano de JSON (en un formulario, `true`/`false`/`1`/`0`/`on`); ausente, `null` o falsa = sin excepción, y entonces `excepcion_motivo` no se lee | otro valor: `errores.excepcion_respaldo` «Indica si confirmas sin respaldo: verdadero o falso.» |
+| `excepcion_motivo` | por qué se confirma sin respaldo; con la casilla marcada, obligatorio: de 20 a 500 caracteres contados con los espacios colapsados (§6.1, «Textos libres»), sin caracteres de control | falta, no es texto o tiene menos de 20: `errores.excepcion_motivo` «Escribe por qué se confirma sin respaldo, con al menos 20 caracteres.»; más de 500: «El motivo de la excepción admite hasta 500 caracteres.»; un control: el texto de §6.1 |
+
+Después del candado, de la `clave` (la misma devuelve `repetido` sin volver a mirar nada), de `version`, del estado y de
+los 409 de los bloqueos (que ya traen `sin_respaldo` en `advertencias`), con la apertura bloqueada (subir o anular un
+respaldo la bloquean antes, así que no se cuelan): sin respaldo vigente ni excepción, 400 `validacion` con
+`errores.excepcion_respaldo` «La apertura lleva saldos y no tiene ningún respaldo vigente: sube el balance firmado, los
+estados financieros, el acta u otro documento del que salen los saldos, o marca la excepción y escribe por qué se
+confirma sin respaldo.»; con la excepción marcada y un respaldo vigente, «La apertura ya tiene un respaldo vigente: la
+excepción no hace falta. Desmárcala para confirmar.»; con la excepción marcada en una apertura sin saldos, «La apertura no
+lleva saldos: no hay nada que respaldar. Desmarca la excepción para confirmar.». En los tres, nada cambia (ni la versión):
+la pantalla conserva el formulario, muestra el error en su campo y el mismo envío, corregido, se repite con la misma
+`version` y la misma `clave`. No respaldan un respaldo anulado, el archivo de saldos importado y aplicado ni un lote de
+auxiliares. La excepción queda en el evento `confirmada` (`excepcion_respaldo`, con `respaldos` y `lotes_de_saldos`:
+§6.6, `GET apertura/<id>/`), en la auditoría `apertura_confirmada` (`respaldos`: cuántos vigentes; `excepcion_respaldo`:
+el motivo o `null`; el usuario y la hora son los de la auditoría) y en `apertura.excepcion_respaldo` de `GET apertura/`,
+`GET apertura/<id>/` y de esta respuesta. (P14):
+
+```
+POST /contabilidad/api/apertura/1/confirmar/?empresa=1
+Content-Type: application/json
+{"empresa": 1, "version": 3, "clave": "confirmar-apertura-0001", "revisado": true, "nota": "Revisada con el contador",
+ "incompletos_aceptados": []}
+
+400 {"error": "Revisa los datos marcados.",
+     "codigo": "validacion",
+     "errores": {"excepcion_respaldo": ["La apertura lleva saldos y no tiene ningún respaldo vigente: sube el balance firmado, los estados financieros, el acta u otro documento del que salen los saldos, o marca la excepción y escribe por qué se confirma sin respaldo."]}}
+```
+
+```
+POST /contabilidad/api/apertura/1/confirmar/?empresa=1
+Content-Type: application/json
+{"empresa": 1, "version": 3, "clave": "confirmar-apertura-0001", "revisado": true, "nota": "Revisada con el contador",
+ "incompletos_aceptados": [], "excepcion_respaldo": true, "excepcion_motivo": "Llega después"}
+
+400 {"error": "Revisa los datos marcados.",
+     "codigo": "validacion",
+     "errores": {"excepcion_motivo": ["Escribe por qué se confirma sin respaldo, con al menos 20 caracteres."]}}
+```
+
+```
+POST /contabilidad/api/apertura/1/confirmar/?empresa=1
+Content-Type: application/json
+{"empresa": 1, "version": 3, "clave": "confirmar-apertura-0001", "revisado": true, "nota": "Revisada con el contador",
+ "incompletos_aceptados": [], "excepcion_respaldo": "quizá", "excepcion_motivo": "El contador entrega el balance firmado la próxima semana."}
+
+400 {"error": "Revisa los datos marcados.",
+     "codigo": "validacion",
+     "errores": {"excepcion_respaldo": ["Indica si confirmas sin respaldo: verdadero o falso."]}}
+```
+
+```
+POST /contabilidad/api/apertura/1/confirmar/?empresa=1
+Content-Type: application/json
+{"empresa": 1, "version": 3, "clave": "confirmar-apertura-0001", "revisado": true, "nota": "Revisada con el contador",
+ "incompletos_aceptados": [], "excepcion_respaldo": true, "excepcion_motivo": "El contador entrega el balance firmado la próxima semana."}
+
+200 {"apertura": {"id": 1,
+                  "version": 4,
+                  "estado": "confirmada",
+                  "debe": "10000.00",
+                  "haber": "10000.00",
+                  "diferencia": "0.00",
+                  "revisado_por": "propietario.a",
+                  "confirmado_por": "propietario.a",
+                  "confirmado_en": "2026-11-17T23:08:26.025442+00:00",
+                  "asiento": {"id": 1, "numero": "2025-000001", "fecha": "2025-12-31", "debe": "10000.00", "haber": "10000.00"},
+                  "excepcion_respaldo": {"motivo": "El contador entrega el balance firmado la próxima semana.",
+                                         "por": "propietario.a",
+                                         "en": "2026-11-17T23:08:26.025442+00:00"}},
+     "cobertura": …,
+     "repetido": false}
+```
+
+(El mismo envío otra vez: el mismo cuerpo con `"repetido": true`.) Con un respaldo vigente y la casilla marcada (otra
+empresa de la misma prueba):
+
+```
+POST /contabilidad/api/apertura/2/confirmar/?empresa=2
+Content-Type: application/json
+{"empresa": 2, "version": 3, "clave": "confirmar-apertura-0002", "revisado": true, "nota": "", "incompletos_aceptados": [],
+ "excepcion_respaldo": true, "excepcion_motivo": "El contador entrega el balance firmado la próxima semana."}
+
+400 {"error": "Revisa los datos marcados.",
+     "codigo": "validacion",
+     "errores": {"excepcion_respaldo": ["La apertura ya tiene un respaldo vigente: la excepción no hace falta. Desmárcala para confirmar."]}}
+```
 
 ```
 POST /contabilidad/api/apertura/2/confirmar/?empresa=1
@@ -2568,6 +2723,35 @@ GET /contabilidad/api/capacidades/?empresa=1
 ```
 
 En `GET /contabilidad/api/inicio/`, `etapas.apertura` es `{"estado": "sin_configurar" | "pendiente" | "en_revision" | "confirmada", "fecha": corte | null, "causa": null}` (`no_disponible` con la causa del contrato de capacidades si el usuario no puede ver la apertura: sin licencia o sin permiso).
+
+### 6.10 Respaldo exigido y marca «sin respaldo» (desde P14, 17/11/2026)
+
+Respuesta 3 de la propietaria del 17/11 («trata de respaldar todo»), que sustituye a la advertencia sola. Servidor:
+`core/contabilidad/respaldo_exigido.py` (sin migración: la excepción se guarda en el evento `confirmada`, que es de solo
+inserción, y la marca se calcula con los campos que ya existen).
+
+**La apertura.** Lo de §6.5 (regla 10) y §6.6 (confirmar): con saldos, al menos un respaldo vigente o la excepción
+expresa (`excepcion_respaldo: true` y `excepcion_motivo` de 20 a 500 caracteres); sin ninguno, 400 en
+`errores.excepcion_respaldo` y nada cambia. La pantalla de «Revisar y confirmar» enseña la casilla y el campo del motivo
+cuando validar trae `sin_respaldo` (o la apertura no tiene ningún respaldo vigente en `archivos` de `GET apertura/<id>/`),
+lista los respaldos con su huella y, confirmada, muestra `apertura.excepcion_respaldo` («Confirmada sin respaldo por
+{por} el {en}: {motivo}»).
+
+**La marca de los cobros y del asiento manual.** Se pide el respaldo o la referencia; si falta, el registro **se guarda
+igual** y lleva `"sin_respaldo": true`. No es un error ni un bloqueo:
+
+| Registro | Lo que respalda | Dónde se guarda | Lo que responde | Función del servidor |
+|---|---|---|---|---|
+| Cobro, pago u otro descargo de cartera inicial (`AplicacionAuxiliar`; rutas de `api/apertura/cartera/`) | el archivo (`archivo`, validado con `respaldos.validar`) o la `referencia` no vacía; la `nota` no cuenta. Un `otro_descargo` sigue exigiendo su archivo (bloque 2, Parte D, regla 5) | en sus campos de siempre | `"sin_respaldo": bool` en cada `aplicacion` (la respuesta del registro, `aplicaciones[]` de `GET apertura/cartera/<aux>/`, anular, contabilizar y recontabilizar), junto a `archivo` y `referencia` | `aplicacion_sin_respaldo(aplicacion)`; en una lista, `SIN_RESPALDO_APLICACION` (una expresión `Q`, sin una consulta por fila) |
+| Asiento manual (expediente `Contabilizacion` con `origen_tipo='manual'`; rutas de `api/asientos/`) | `referencia` no vacía (sin archivo en esta entrega) | `hecho['referencia']` del expediente al guardar el borrador; al confirmar queda congelada con el resto de `hecho` | `"referencia": "…"` y `"sin_respaldo": bool` en el expediente (alta, edición, `GET asientos/<id>/`, confirmar) y en cada fila de `GET asientos/`; en las filas que no son de un manual, `"sin_respaldo": null` (su marca la da la cartera) | `expediente_sin_respaldo(expediente)` (`None` si no es manual); en una lista, `SIN_RESPALDO_MANUAL` |
+
+`referencia` se lee igual en los dos (`leer_referencia(datos, errores, campo='referencia')`): texto con los espacios
+colapsados, hasta 100 caracteres, sin caracteres de control; vacía o ausente = `''` (y el registro queda «sin
+respaldo»). Errores, en su campo: «La referencia es un texto de hasta 100 caracteres.» (más larga o no es texto) y el de
+los caracteres de control de §6.1. Una referencia de solo espacios no respalda. Las pantallas pintan «Sin respaldo» cuando
+`sin_respaldo === true`, en la lista y en el detalle; `null` no se pinta. Las rutas que la llevan son del recorrido y
+todavía no están publicadas: cuando se publiquen, sus ejemplos van en este documento (cartera inicial) y en V9 (asiento
+manual).
 
 ## 7. Documentos anteriores y cobertura tributaria
 

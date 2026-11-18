@@ -36,8 +36,8 @@ from django.utils import timezone
 from core.contabilidad import apertura as servicio
 from core.contabilidad import reportes
 from core.contabilidad.models import (Apertura, Asiento, AuxiliarApertura, Cuenta, EventoApertura, InicioContable,
-                                      LineaApertura, LineaAsiento, MovimientoManual, PeriodoContable, SaldoCuentaMes,
-                                      norma_codigo)
+                                      LineaApertura, LineaAsiento, MovimientoManual, PeriodoContable, RespaldoApertura,
+                                      SaldoCuentaMes, norma_codigo)
 from core.pos.models import Client, CtasCollect, DebtsPay, Product, Purchase, Sale
 from core.tenancy.context import company_context
 from core.tenancy.models import (ROLE_ACCOUNTANT, ROLE_ADMIN, ROLE_CLIENT, ROLE_OWNER, ROLE_READONLY, ROLE_SELLER, AuditLog)
@@ -90,7 +90,22 @@ def enviada(client, empresa, filas, **kw):
     return respuesta.json()['apertura']
 
 
-def confirmar(client, empresa, apertura, *, clave=None, aceptadas=(), **extra):
+def respaldar(empresa, apertura_id):
+    """Respuesta 3 de la propietaria (P14): confirmar una apertura con saldos exige un respaldo vigente o la excepción
+    expresa. Si la apertura está en revisión (la única que se confirma), lleva saldos y no tiene ningún respaldo vigente,
+    sube el PDF ficticio de las ayudas (no cambia su versión). La regla misma se prueba en tests/test_respaldo_exigido.py."""
+    with company_context(empresa):
+        fila = Apertura.objects.get(pk=apertura_id)
+        falta = (fila.estado == 'en_revision' and not fila.sin_saldos
+                 and not RespaldoApertura.objects.filter(apertura=fila, anulado_en__isnull=True).exists())
+    if falta:
+        ayudas.subir_respaldo(empresa, fila)
+
+
+def confirmar(client, empresa, apertura, *, clave=None, aceptadas=(), respaldo=True, **extra):
+    """POST confirmar. Con `respaldo` (por defecto), antes deja un respaldo vigente si falta (`respaldar`)."""
+    if respaldo:
+        respaldar(empresa, apertura['id'])
     datos = {'version': apertura['version'], 'clave': clave or ayudas.clave('confirmar'), 'revisado': True, 'nota': '',
              'incompletos_aceptados': list(aceptadas), **extra}
     return accion(client, empresa, apertura, 'confirmar', **datos)
@@ -154,7 +169,8 @@ class TestAceptacion1:
             'id': apertura['id'], 'version': apertura['version'] + 1, 'estado': 'confirmada', 'debe': '10000.00',
             'haber': '10000.00', 'diferencia': '0.00', 'revisado_por': 'propietario.a', 'confirmado_por': 'propietario.a',
             'confirmado_en': datos['apertura']['confirmado_en'],
-            'asiento': {'id': asiento.pk, 'numero': '2025-000001', 'fecha': '2025-12-31', 'debe': '10000.00', 'haber': '10000.00'}}
+            'asiento': {'id': asiento.pk, 'numero': '2025-000001', 'fecha': '2025-12-31', 'debe': '10000.00', 'haber': '10000.00'},
+            'excepcion_respaldo': None}   # confirmada con respaldo (P14): sin excepción
         # regla 7: tipo apertura, en el corte, con su origen, una línea por línea de la apertura, sin tercero ni documento
         assert (asiento.tipo, asiento.fecha, asiento.origen_tipo, asiento.origen_id, asiento.evento, asiento.sellado) == (
             'apertura', CORTE, 'apertura', apertura['id'], 'confirmacion', True)
@@ -185,7 +201,9 @@ class TestAceptacion1:
                 'apertura_confirmada')
         assert asientos(empresa) == [('apertura', CORTE, Decimal('10000.00'))]
         # historia y auditoría, una sola vez
-        assert eventos(empresa, apertura['id'])[-2:] == [('enviada_revision', 'borrador', 'en_revision'),
+        # (el respaldo ficticio que `confirmar` subió antes de confirmar: P14)
+        assert eventos(empresa, apertura['id'])[-3:] == [('enviada_revision', 'borrador', 'en_revision'),
+                                                         ('respaldo_subido', '', ''),
                                                          ('confirmada', 'en_revision', 'confirmada')]
         auditadas = acciones(empresa, 'apertura_confirmada')
         assert len(auditadas) == 1 and auditadas[0]['asiento'] == {'id': asiento.pk, 'numero': '2025-000001',
@@ -955,7 +973,8 @@ class TestRendimiento:
         assert datos['valida'] is True, datos['bloqueos']
         n_enviar, r = consultas(lambda: accion(web, empresa, todas, 'enviar', version=todas['version']))
         assert r.status_code == 200, r.content
-        n_confirmar, r = consultas(lambda: confirmar(web, empresa, r.json()['apertura']))
+        respaldar(empresa, todas['id'])   # el respaldo (P14) se sube antes: se cuentan solo las consultas de confirmar
+        n_confirmar, r = consultas(lambda: confirmar(web, empresa, r.json()['apertura'], respaldo=False))
         assert r.status_code == 200, r.content
         assert r.json()['apertura']['debe'] == '9998.00' and en(empresa, LineaAsiento.objects.count) == 5000
         # Validar y enviar no crecen con las líneas: las consultas son agregadas.

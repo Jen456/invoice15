@@ -88,7 +88,8 @@ class TestMotivosYNotas:
         antes = historia(empresa)
         assert errores(accion(web, empresa, apertura, 'devolver', version=apertura['version'], motivo='Falta\x00')) == {
             'motivo': [T]}
-        assert errores(confirmar(web, empresa, apertura, nota='Revisada\x00')) == {'nota': [T]}
+        # sin subir antes el respaldo (P14): el rechazo de la nota no deja nada, tampoco un respaldo
+        assert errores(confirmar(web, empresa, apertura, nota='Revisada\x00', respaldo=False)) == {'nota': [T]}
         guardada = en(empresa, lambda: Apertura.objects.get(pk=apertura['id']))
         assert (guardada.estado, guardada.version, guardada.nota_revision) == ('en_revision', apertura['version'], '')
         assert historia(empresa) == antes

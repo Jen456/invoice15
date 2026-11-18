@@ -179,7 +179,8 @@ class TestConsulta:
             'resultado_ejercicio': '', 'resultado_acumulado': None, 'inventario_modo': 'solo_conciliar', 'ambitos_no_aplican': [],
             'sustituye': None, 'ajustes': 0, 'asiento': None, 'enviado_por': None, 'enviado_en': None, 'revisado_por': None,
             'confirmado_por': None, 'confirmado_en': None, 'creado_por': 'propietario.a', 'creado_en': apertura['creado_en'],
-            'motivo': ''}
+            'motivo': '', 'excepcion_respaldo': None}
+        assert list(apertura)[-2:] == ['motivo', 'excepcion_respaldo']
         assert datos['vigente'] is None
         # Sin saldo anterior no se supone cero: la contabilidad sigue pendiente mientras no se confirme.
         assert datos['cobertura']['contabilidad']['causas_detalle'] == [
