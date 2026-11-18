@@ -719,6 +719,10 @@ class TestAnular:
         anulada = self.anular(web, empresa, datos['aplicacion']['id']).json()
         assert anulada['aplicacion']['contabilidad']['estado'] == 'anulado'
         assert anulada['aplicacion']['contabilidad']['asiento'] is None
+        # REV-P4-5: lo anulado ya no pide elegir la cuenta: el expediente no conserva la excepción.
+        assert anulada['aplicacion']['contabilidad']['excepciones'] == []
+        assert expediente(empresa, datos['aplicacion']['id']).codigo_excepcion == ''
+        assert leer(web, f'{API}{factura.pk}/', empresa)['aplicaciones'][0]['contabilidad']['excepciones'] == []
         assert en(empresa, lambda: Asiento.objects.count()) == 1   # solo el de apertura
         provisional, _, detalle = en(empresa, lambda: reportes.provisionalidad('diario', ENERO, date(2026, 1, 31)))
         assert 'aplicaciones_sin_contabilizar' not in [c['codigo'] for c in detalle]

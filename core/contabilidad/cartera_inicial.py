@@ -1068,9 +1068,11 @@ def anular(request, aplicacion_id, datos):
             if con_asiento:
                 expediente.anulacion_pendiente = True
             else:
+                # Lo anulado sin asiento ya no pide nada (como en _reversar): no conserva la excepción.
                 expediente.estado = ANULADO_EXPEDIENTE
+                expediente.excepciones, expediente.codigo_excepcion = [], ''
             expediente.version += 1
-            expediente.save(update_fields=['anulacion_pendiente', 'estado', 'version'])
+            expediente.save(update_fields=['anulacion_pendiente', 'estado', 'excepciones', 'codigo_excepcion', 'version'])
         audit(request, 'apertura_cobro_anulado', company=request.company, aplicacion=aplicacion.pk, motivo=motivo,
               importe=importe_texto(aplicacion.importe), asiento=expediente.asiento_id if con_asiento else None)
     if con_asiento:
