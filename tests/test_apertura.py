@@ -474,7 +474,9 @@ class TestDetalleDeLaCuenta:
     opcional) en la misma transacción que el cambio, el aviso `apertura_conserva_detalle` en el PATCH, `detalle_difiere` y
     `auxiliar_de_la_cuenta` en su lista de líneas y el aviso `detalle_distinto_de_la_cuenta` en capacidades. Nada escrito
     cambia: ni la apertura (tampoco su versión), ni sus líneas o auxiliares, ni el asiento inicial, ni los posteriores, ni
-    los acumulados. Adoptar el auxiliar nuevo en la apertura es una sustitución (Parte E, P12)."""
+    los acumulados. Adoptar el auxiliar nuevo en la apertura es una sustitución (Parte E, P12). Con detalle, el auxiliar
+    sí cambia hacia la naturaleza de todo ese detalle (REV-P8-1): la línea confirmada sigue admitiendo el de su copia aunque
+    la cuenta lo haya dejado, y la cuenta tiene que poder volver a él."""
 
     def test_la_cuenta_declara_auxiliar_en_revision(self, web, empresa, cuentas):
         apertura = enviada(web, empresa, balance(cuentas))
@@ -737,17 +739,84 @@ class TestDetalleDeLaCuenta:
         assert 'detalle_distinto_de_la_cuenta' not in self.avisos(web)
 
     def test_con_auxiliares_o_con_tercero_sigue_siendo_409(self, web, empresa, cuentas):
+        from core.contabilidad import cuentas as plan
         datos = ayudas.apertura_con_cartera(empresa, cuentas)
         ayudas.cobro_contabilizado(empresa, datos['facturas'][0], '500.00', cuentas['bancos'])
         cuerpo = rechazo(self.patch_auxiliar(web, empresa, cuentas['clientes'], '', motivo='No se debe poder.'), 409,
                          'cuenta_con_detalle')
         assert (cuerpo['auxiliares'], cuerpo['lineas_con_tercero']) == (2, 1)
+        assert cuerpo['error'] == plan.TEXTOS['cuenta_con_detalle']   # el único que vale es el que ya tiene: sin salida
         assert self.rastros(empresa) == []
         assert en(empresa, lambda: Cuenta.objects.get(pk=cuentas['clientes'].pk).auxiliar) == 'cliente'
         assert not AuditLog.objects.filter(company=empresa, action='cuenta_modificada').exists()
         # Bancos, sin auxiliares ni líneas con tercero, sí cambia, con su rastro (las condiciones son las de siempre)
         assert self.patch_auxiliar(web, empresa, cuentas['bancos'], '').status_code == 200
         assert [(d['codigo'], d['detalle_fijado']) for d in self.rastros(empresa)] == [('1.1.02', 'banco')]
+
+    def test_vuelve_al_auxiliar_de_su_detalle(self, web, empresa, cuentas):
+        """REV-P8-1. Tras confirmar, a Clientes (sus dos facturas anuladas) se le quita el auxiliar; su línea confirmada
+        sigue admitiendo detalle de clientes, el de su copia (agregar de P1 lo lee con apertura.detalle_de y el cobro de P4
+        no mira la cuenta). Con ese detalle, la cuenta vuelve a declarar clientes (vuelve a coincidir con la copia y no
+        deja nada sin su naturaleza); cualquier otro auxiliar, o uno cuando el detalle mezcla naturalezas, sigue en 409."""
+        from core.contabilidad import cuentas as plan
+        datos = ayudas.apertura_con_cartera(empresa, cuentas)
+        apertura, linea_clientes = datos['apertura'], datos['lineas']['clientes']
+        with company_context(empresa):
+            AuxiliarApertura.objects.filter(pk__in=[f.pk for f in datos['facturas']]).update(
+                estado='anulado', anulado_en=timezone.now(), motivo_anulacion='Facturas ficticias anuladas.')
+        quitar = self.patch_auxiliar(web, empresa, cuentas['clientes'], '', motivo='Clientes sin detalle.')
+        assert quitar.status_code == 200 and [a['detalle_fijado'] for a in quitar.json()['avisos']] == ['cliente']
+        # la línea confirmada recibe detalle de clientes (su copia) y un cobro posterior deja la línea con tercero
+        nueva = ayudas.auxiliar_de_cartera(empresa, linea_clientes, '100.00', naturaleza='cliente')
+        ayudas.cobro_contabilizado(empresa, nueva, '40.00', cuentas['bancos'])
+        otro = rechazo(self.patch_auxiliar(web, empresa, cuentas['clientes'], 'proveedor'), 409, 'cuenta_con_detalle')
+        assert (otro['auxiliares'], otro['lineas_con_tercero'], otro['error']) == (
+            1, 1, plan.TEXTOS['cuenta_con_detalle_salida'].format(nombre='clientes'))   # el texto nombra la salida
+        # con un auxiliar de otra naturaleza en la línea, ninguno deja todo su detalle coherente: sin salida
+        mezcla = ayudas.auxiliar_de_cartera(empresa, linea_clientes, '50.00', naturaleza='proveedor')
+        cuerpo = rechazo(self.patch_auxiliar(web, empresa, cuentas['clientes'], 'cliente'), 409, 'cuenta_con_detalle')
+        assert (cuerpo['auxiliares'], cuerpo['lineas_con_tercero'], cuerpo['error']) == (2, 1, plan.TEXTOS['cuenta_con_detalle'])
+        with company_context(empresa):
+            AuxiliarApertura.objects.filter(pk=mezcla.pk).update(estado='anulado', anulado_en=timezone.now(),
+                                                                motivo_anulacion='Naturaleza equivocada.')
+        foto = self.foto_del_libro(empresa)
+        vuelta = self.patch_auxiliar(web, empresa, cuentas['clientes'], 'cliente', motivo='Vuelve a clientes.')
+        assert vuelta.status_code == 200, vuelta.content
+        assert vuelta.json() == {'cuenta': vuelta.json()['cuenta']} and vuelta.json()['cuenta']['auxiliar'] == 'cliente'
+        assert self.foto_del_libro(empresa) == foto   # vuelve la cuenta; nada escrito cambia
+        assert [(d['anterior'], d['nuevo'], d['difiere'], d['motivo']) for d in self.rastros(empresa, apertura.pk)] == [
+            ('cliente', '', True, 'Clientes sin detalle.'), ('', 'cliente', False, 'Vuelve a clientes.')]
+        lineas = {l['id']: l for l in leer(web, f'{API}{apertura.pk}/lineas/', empresa)['lineas']}
+        assert (lineas[linea_clientes.pk]['detalle'], lineas[linea_clientes.pk]['auxiliar_de_la_cuenta'],
+                lineas[linea_clientes.pk]['detalle_difiere']) == ('cliente', 'cliente', False)
+        assert 'detalle_distinto_de_la_cuenta' not in self.avisos(web)
+        # de vuelta en clientes, con su detalle, ya no se quita
+        cuerpo = rechazo(self.patch_auxiliar(web, empresa, cuentas['clientes'], ''), 409, 'cuenta_con_detalle')
+        assert (cuerpo['auxiliares'], cuerpo['lineas_con_tercero'], cuerpo['error']) == (1, 1, plan.TEXTOS['cuenta_con_detalle'])
+
+    def test_la_salida_es_la_naturaleza_de_todo_su_detalle(self, web, empresa, cuentas):
+        """REV-P8-1: también cuentan las líneas del libro con tercero. Caja (sin auxiliar y fuera de la apertura) con una
+        línea con tercero cliente puede declararse de clientes; con otra con tercero proveedor, ningún auxiliar la deja
+        coherente con todo su detalle."""
+        from core.contabilidad import cuentas as plan
+        ayudas.apertura_con_cartera(empresa, cuentas)
+
+        def con_tercero(tipo, n):
+            tercero = {'tipo': tipo, 'identificacion': f'09{n:08d}', 'nombre': f'{tipo.upper()} FICTICIO {n}'}
+            ayudas.contabilizar(empresa, [(cuentas['caja'], 5, 0, {'tercero': tercero}), (cuentas['ventas'], 0, 5)])
+        con_tercero('cliente', 1)
+        cuerpo = rechazo(self.patch_auxiliar(web, empresa, cuentas['caja'], 'proveedor'), 409, 'cuenta_con_detalle')
+        assert (cuerpo['auxiliares'], cuerpo['lineas_con_tercero'], cuerpo['error']) == (
+            0, 1, plan.TEXTOS['cuenta_con_detalle_salida'].format(nombre='clientes'))
+        respuesta = self.patch_auxiliar(web, empresa, cuentas['caja'], 'cliente')
+        assert respuesta.status_code == 200 and respuesta.json() == {'cuenta': respuesta.json()['cuenta']}   # sin avisos
+        assert self.rastros(empresa) == []   # Caja no está en la apertura
+        con_tercero('proveedor', 2)
+        for auxiliar in ('', 'proveedor'):
+            cuerpo = rechazo(self.patch_auxiliar(web, empresa, cuentas['caja'], auxiliar), 409, 'cuenta_con_detalle')
+            assert (cuerpo['auxiliares'], cuerpo['lineas_con_tercero'], cuerpo['error']) == (
+                0, 2, plan.TEXTOS['cuenta_con_detalle']), auxiliar
+        assert en(empresa, lambda: Cuenta.objects.get(pk=cuentas['caja'].pk).auxiliar) == 'cliente'
 
     def test_el_motivo_es_opcional_y_se_valida(self, web, empresa, cuentas):
         from core.contabilidad import cuentas as plan

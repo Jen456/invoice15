@@ -112,6 +112,8 @@ TEXTOS = {
                            'balance y resultados. Corrige la apertura con un ajuste o una sustitución.',
     'cuenta_con_detalle': 'La cuenta tiene detalle que depende de su auxiliar (auxiliares de la apertura o líneas con tercero): '
                           'el auxiliar no se cambia.',
+    'cuenta_con_detalle_salida': 'La cuenta tiene detalle que depende de su auxiliar (auxiliares de la apertura o líneas con '
+                                 'tercero): el auxiliar no se cambia, salvo para declarar el de ese detalle ({nombre}).',
     'motivo': 'Escribe el motivo como texto.',
     'motivo_largo': f'El motivo admite hasta {MOTIVO_MAX} caracteres.',
     'motivo_caracteres': 'Quita los caracteres de control o no válidos del motivo (suelen llegar al copiarlo de otro '
@@ -481,7 +483,13 @@ def exigir_que_no_cambie_lo_validado(cuenta, clase=None, auxiliar=None):
       un ejercicio cerrado; `apertura_confirmada` si es cuenta de una línea de la apertura confirmada (su resultado del
       ejercicio se validó con esa clase);
     - auxiliar: no cambia mientras haya auxiliares vigentes en una línea de esa cuenta o líneas de asiento con tercero en
-      ella: `cuenta_con_detalle` `{"auxiliares": n, "lineas_con_tercero": n}`."""
+      ella: `cuenta_con_detalle` `{"auxiliares": n, "lineas_con_tercero": n}`, salvo hacia la naturaleza de todo ese
+      detalle (todos los vigentes y todos los terceros son de esa naturaleza): así vuelve a coincidir con él y no deja nada
+      sin la suya (REV-P8-1: tras quitarle el auxiliar a una cuenta de la apertura confirmada, su línea sigue admitiendo
+      el detalle de la copia fijada; sin esta salida, el primer auxiliar o cobro la dejaba distinta para siempre). Si hay
+      una salida así, el texto la nombra."""
+    from django.db.models import Count
+
     from core.contabilidad.modelos_apertura import CONFIRMADA, VIGENTE
     from core.contabilidad.modelos_libro import CERRADO
     from core.contabilidad.models import AuxiliarApertura, EjercicioContable, LineaApertura, LineaAsiento
@@ -495,11 +503,20 @@ def exigir_que_no_cambie_lo_validado(cuenta, clase=None, auxiliar=None):
         if LineaApertura.objects.filter(cuenta_id=cuenta.pk, retirada=False, apertura__estado=CONFIRMADA).exists():
             raise api.ErrorApi('apertura_confirmada', TEXTOS['apertura_confirmada'], 409, cuenta=dict_cuenta(cuenta))
     if auxiliar is not None and auxiliar != cuenta.auxiliar:
-        auxiliares = AuxiliarApertura.objects.filter(linea__cuenta_id=cuenta.pk, estado=VIGENTE).count()
-        con_tercero = LineaAsiento.objects.filter(cuenta_id=cuenta.pk).exclude(tercero_tipo='').count()
-        if auxiliares or con_tercero:
-            raise api.ErrorApi('cuenta_con_detalle', TEXTOS['cuenta_con_detalle'], 409, auxiliares=auxiliares,
-                               lineas_con_tercero=con_tercero, cuenta=dict_cuenta(cuenta))
+        # Lo que depende del auxiliar, por naturaleza (dos consultas agregadas, como antes): `{naturaleza: n}` de los
+        # auxiliares vigentes y `{tipo de tercero: n}` de las líneas del libro con tercero.
+        vigentes = dict(AuxiliarApertura.objects.filter(linea__cuenta_id=cuenta.pk, estado=VIGENTE).order_by()
+                        .values_list('naturaleza').annotate(n=Count('id')))
+        terceros = dict(LineaAsiento.objects.filter(cuenta_id=cuenta.pk).exclude(tercero_tipo='').order_by()
+                        .values_list('tercero_tipo').annotate(n=Count('id')))
+        auxiliares, con_tercero = sum(vigentes.values()), sum(terceros.values())
+        naturalezas = {*vigentes, *terceros}
+        if (auxiliares or con_tercero) and naturalezas != {auxiliar}:
+            unica = next(iter(naturalezas)) if len(naturalezas) == 1 else None
+            texto = (TEXTOS['cuenta_con_detalle_salida'].format(nombre=NOMBRE_AUXILIAR[unica])
+                     if unica in NOMBRE_AUXILIAR and unica != cuenta.auxiliar else TEXTOS['cuenta_con_detalle'])
+            raise api.ErrorApi('cuenta_con_detalle', texto, 409, auxiliares=auxiliares, lineas_con_tercero=con_tercero,
+                               cuenta=dict_cuenta(cuenta))
 
 
 def modificar(request, pk, datos):
