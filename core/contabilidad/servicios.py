@@ -4,6 +4,12 @@ ajustes de stock. Los movimientos manuales no cambian el stock: completan la his
 - Sin duplicados: cada envío lleva su `clave`. Repetirlo con el mismo contenido devuelve el mismo movimiento; con otro
   contenido, 409 `clave_usada`. Anular bloquea la fila (`select_for_update`): dos anulaciones a la vez dejan una sola.
 - Nada se borra: anular conserva el movimiento con quién, cuándo y por qué, y el kardex deja de contarlo.
+- Las claves que empiezan por `apertura-` son de la apertura contable (core/contabilidad/inventario_inicial.py: el saldo
+  inicial del kardex de cada producto al confirmarla con «reiniciar el kardex»). Una clave de usuario así se rechaza (400
+  `clave`) y esos movimientos no se anulan desde aquí (409 `movimiento_de_apertura`): los anula el flujo de la apertura.
+- Un saldo inicial manual se registra con el candado del libro de la empresa (si tiene inicio contable): confirmar una
+  apertura que reinicia el kardex comprueba con ese candado que ningún producto tenga un saldo inicial posterior
+  (`saldo_inicial_posterior`), y así ninguno entra entre esa comprobación y sus movimientos.
 """
 import re
 from decimal import Decimal, InvalidOperation
@@ -13,18 +19,21 @@ from django.utils import timezone
 
 from core.contabilidad.kardex import SEIS, fecha_de
 from core.contabilidad.models import (CON_COSTO, DOCUMENTO_MAX, MOTIVO_MAX, NOTA_MAX, TIPOS_MANUALES, AjusteInventario,
-                                      MovimientoManual)
+                                      InicioContable, MovimientoManual)
 from core.security.session import get_group
 from core.tenancy.models import audit
 
 VER, REGISTRAR, ANULAR = 'view_kardex', 'add_movimientomanual', 'change_movimientomanual'
 CLAVE = re.compile(r'^[A-Za-z0-9_-]{8,40}$')
+PREFIJO_APERTURA = 'apertura-'   # reservado: inventario_inicial.PREFIJO
 COSTO_MAX = Decimal('100000000')
 CANTIDAD_MAX = 1000000000
 MENSAJES = {
     'sin_permiso': 'Tu perfil no puede registrar movimientos del kardex.',
     'sin_permiso_anular': 'Tu perfil no puede anular movimientos del kardex.',
     'clave': 'Falta la clave del envío: vuelve a abrir el formulario.',
+    'clave_reservada': 'Las claves que empiezan por «apertura-» son de la apertura contable: vuelve a abrir el formulario e '
+                       'inténtalo de nuevo.',
     'clave_usada': 'Esta clave ya se usó para otro movimiento: vuelve a abrir el formulario e inténtalo de nuevo.',
     'producto': 'El producto no existe, es de otra empresa o no es inventariado.',
     'tipo': 'Elige saldo inicial, entrada o salida.',
@@ -37,6 +46,8 @@ MENSAJES = {
     'motivo': f'Indica el motivo de la anulación (hasta {MOTIVO_MAX} caracteres).',
     'movimiento': 'El movimiento no existe o es de otra empresa.',
     'ya_anulado': 'Este movimiento ya estaba anulado: no se cambió nada.',
+    'movimiento_de_apertura': 'Este saldo inicial lo registró la apertura contable: no se anula desde el kardex, sino '
+                              'reversando o sustituyendo la apertura.',
 }
 
 
@@ -44,6 +55,11 @@ class ErrorKardex(Exception):
     def __init__(self, codigo, mensaje=None, estado=400, movimiento=None, errores=None):
         super().__init__(mensaje or MENSAJES[codigo])
         self.codigo, self.estado, self.movimiento, self.errores = codigo, estado, movimiento, errores or {}
+
+
+def es_de_apertura(clave):
+    """La clave es de un movimiento de la apertura contable (prefijo reservado, sin distinguir mayúsculas)."""
+    return str(clave or '').lower().startswith(PREFIJO_APERTURA)
 
 
 def codigos(request):
@@ -98,7 +114,8 @@ def dict_movimiento(m):
             'nota': m.nota, 'creado_por': m.creado_por.username if m.creado_por_id else '',
             'creado_en': timezone.localtime(m.creado_en).strftime('%Y-%m-%d %H:%M'), 'anulado': m.anulado_en is not None,
             'anulado_en': timezone.localtime(m.anulado_en).strftime('%Y-%m-%d %H:%M') if m.anulado_en else '',
-            'anulado_por': m.anulado_por.username if m.anulado_por_id else '', 'motivo_anulacion': m.motivo_anulacion}
+            'anulado_por': m.anulado_por.username if m.anulado_por_id else '', 'motivo_anulacion': m.motivo_anulacion,
+            'de_apertura': es_de_apertura(m.clave)}
 
 
 def _validar(datos):
@@ -145,6 +162,12 @@ def _repetido(existente, datos):
     raise ErrorKardex('clave_usada', estado=409, movimiento=existente)
 
 
+def _candado_del_libro():
+    """La fila del candado del libro de la empresa activa (candado.libro, sin su marca: no se escribe en el libro), si la
+    empresa tiene inicio contable. Sin fila no hay apertura que confirmar: nada que esperar."""
+    InicioContable.objects.select_for_update(of=('self',)).filter().first()
+
+
 def registrar(request, datos):
     """Registra un movimiento manual. Devuelve (movimiento, repetido)."""
     if REGISTRAR not in codigos(request) or VER not in codigos(request):
@@ -155,6 +178,8 @@ def registrar(request, datos):
     clave = str(datos.get('clave') or '').strip()
     if not CLAVE.match(clave):
         raise ErrorKardex('clave')
+    if es_de_apertura(clave):
+        raise ErrorKardex('clave', MENSAJES['clave_reservada'])
     limpios = _validar(datos)
     existente = MovimientoManual.objects.filter(clave=clave).select_related('producto').first()
     if existente is not None:
@@ -162,6 +187,8 @@ def registrar(request, datos):
     movimiento = MovimientoManual(company=request.company, clave=clave, creado_por=request.user, **limpios)
     try:
         with transaction.atomic():
+            if movimiento.tipo == 'saldo_inicial':
+                _candado_del_libro()
             movimiento.save()
     except IntegrityError:
         existente = MovimientoManual.objects.filter(clave=clave).select_related('producto').first()
@@ -186,6 +213,8 @@ def anular(request, pk, motivo):
         movimiento = MovimientoManual.objects.select_for_update(of=('self',)).filter(pk=pk).first()
         if movimiento is None:
             raise ErrorKardex('movimiento', estado=404)
+        if es_de_apertura(movimiento.clave):
+            raise ErrorKardex('movimiento_de_apertura', estado=409, movimiento=movimiento)
         if movimiento.anulado_en is not None:
             raise ErrorKardex('ya_anulado', estado=409, movimiento=movimiento)
         movimiento.anulado_en, movimiento.anulado_por, movimiento.motivo_anulacion = timezone.now(), request.user, motivo
