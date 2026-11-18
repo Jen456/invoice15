@@ -435,9 +435,11 @@ def dict_aplicacion(aplicacion, expediente, permitidas):
 
 
 def _respuesta(request, aplicacion, repetido=None, **extra):
-    """El cuerpo de las respuestas de escritura: la aplicación, el saldo de su documento y el de su cartera."""
+    """El cuerpo de las respuestas de escritura: la aplicación, el saldo de su documento y el de su cartera. El documento
+    es el vigente de su linaje en la apertura confirmada (`_cartera_vigente`): tras un ajuste o una sustitución (Parte
+    E), el sucesor, no el auxiliar sobre el que se registró."""
     aplicacion = AplicacionAuxiliar.objects.select_related('cuenta_contrapartida').get(pk=aplicacion.pk)
-    auxiliar = AuxiliarApertura.objects.select_related('apertura').get(pk=aplicacion.auxiliar_id)
+    auxiliar = _cartera_vigente(aplicacion)
     datos = {'aplicacion': dict_aplicacion(aplicacion, _expedientes([aplicacion.pk]).get(aplicacion.pk), acciones(request)),
              'auxiliar': _saldo_del_auxiliar(auxiliar),
              'cartera': totales_de(auxiliar.apertura, auxiliar.naturaleza), **extra}
@@ -511,8 +513,14 @@ def cartera(request, consulta):
 
 def documento(request, auxiliar_id):
     """El cuerpo de GET apertura/cartera/<id>/: el documento con su saldo y todas las aplicaciones de su linaje (también
-    las anuladas), cada una con su contabilidad y su marca «sin respaldo»."""
+    las anuladas), cada una con su contabilidad y su marca «sin respaldo».
+
+    Pedido por un id que ya no vale (un antecesor que anuló un ajuste, el de la apertura sustituida, o la raíz a la que
+    apuntan la línea del asiento y el recurso de la bandeja), responde el documento vigente de su linaje en la apertura
+    confirmada, con el saldo de hoy (`auxiliar.id` dice cuál es); si el linaje no tiene ninguno, el pedido."""
     auxiliar = obtener_auxiliar(auxiliar_id)
+    if auxiliar.estado != VIGENTE or auxiliar.apertura.estado != CONFIRMADA:
+        auxiliar = _vigente_del_linaje(raiz_de(auxiliar)) or auxiliar
     permitidas = acciones(request)
     raiz = raiz_de(auxiliar)
     rotos = {auxiliar.pk} if _roto(auxiliar) else set()
@@ -807,13 +815,18 @@ def _guardar(request, auxiliar_id, clave, pedido, validado, contenido, errores):
 
 # ---------------------------------------------------------------- contabilizar (transacción 2)
 
+def _vigente_del_linaje(raiz):
+    """El documento vigente del linaje en la apertura confirmada (tras un ajuste o una sustitución, el sucesor), con su
+    apertura, su línea y su cuenta; None si no lo hay."""
+    return (AuxiliarApertura.objects.select_related('apertura', 'linea', 'cuenta')
+            .filter(Q(pk=raiz) | Q(raiz_id=raiz), estado=VIGENTE, apertura__estado=CONFIRMADA).order_by('-id').first())
+
+
 def _cartera_vigente(aplicacion):
-    """El documento del linaje que vale para contabilizar: el vigente de la apertura confirmada (tras una sustitución, su
-    sucesor) o, si no lo hay, aquel sobre el que se registró."""
-    raiz = aplicacion.raiz_id
-    vigente = (AuxiliarApertura.objects.select_related('cuenta').filter(Q(pk=raiz) | Q(raiz_id=raiz), estado=VIGENTE,
-                                                                        apertura__estado=CONFIRMADA).order_by('-id').first())
-    return vigente or AuxiliarApertura.objects.select_related('cuenta').get(pk=aplicacion.auxiliar_id)
+    """El documento del linaje que vale para contabilizar y para responder: el vigente de la apertura confirmada (tras un
+    ajuste o una sustitución, su sucesor) o, si no lo hay, aquel sobre el que se registró."""
+    return (_vigente_del_linaje(aplicacion.raiz_id)
+            or AuxiliarApertura.objects.select_related('apertura', 'linea', 'cuenta').get(pk=aplicacion.auxiliar_id))
 
 
 def _concepto(aplicacion, auxiliar):

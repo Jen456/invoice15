@@ -21,8 +21,9 @@ from core.comprobantes.models import RetencionRecibida
 from core.contabilidad import apertura as aperturas
 from core.contabilidad import cartera_inicial as servicio
 from core.contabilidad import diario, reportes
-from core.contabilidad.models import (AplicacionAuxiliar, Asiento, AuxiliarApertura, Contabilizacion, Cuenta, LineaApertura,
-                                      LineaAsiento, MovimientoManual, PeriodoContable, RegistroClave, SaldoCuentaMes)
+from core.contabilidad.models import (AplicacionAuxiliar, Apertura, Asiento, AuxiliarApertura, Contabilizacion, Cuenta,
+                                      LineaApertura, LineaAsiento, MovimientoManual, PeriodoContable, RegistroClave,
+                                      SaldoCuentaMes)
 from core.pos.models import CtasCollect, PaymentsCtaCollect, Purchase, Sale
 from core.suscripciones.models import SubscriptionPeriod
 from core.tenancy.context import company_context
@@ -152,6 +153,58 @@ def entrar(client, empresa, rol=ROLE_OWNER):
     usuario = helpers.crear_usuario(f'cartera.{empresa.pk}.{rol.lower()}', empresa, rol)
     helpers.iniciar_sesion(client, usuario, empresa=empresa)
     return usuario
+
+
+def relacionados_de(empresa, cuentas):
+    """La cuenta 1.1.06 «Clientes relacionados» (de movimiento, con auxiliar de clientes)."""
+    return en(empresa, lambda: Cuenta.objects.create(codigo='1.1.06', nombre='Clientes relacionados', tipo='movimiento',
+                                                     clase='activo', auxiliar='cliente', padre=cuentas['activo']))
+
+
+def sucesor_de(empresa, auxiliar, linea, saldo, *, anular=True):
+    """El sucesor de un documento (misma raíz, `antecesor`) con `saldo` en `linea`, por ORM, como lo dejan un ajuste o una
+    sustitución de la Parte E. `anular`: el antecesor queda anulado (un ajuste); sin anular sigue vigente en su apertura
+    (la sustituida, en una sustitución)."""
+    if anular:
+        en(empresa, lambda: AuxiliarApertura.objects.filter(pk=auxiliar.pk).update(
+            estado='anulado', anulado_en=timezone.now(), motivo_anulacion='Lo cambió la Parte E'))
+    return ac.auxiliar_de_cartera(empresa, linea, saldo, antecesor=auxiliar, raiz_id=auxiliar.raiz_id or auxiliar.pk,
+                                  identificacion=auxiliar.tercero_identificacion, nombre=auxiliar.tercero_nombre,
+                                  numero=auxiliar.documento_numero)
+
+
+def sustituir(empresa, cuentas, cartera):
+    """Lo que deja confirmar una apertura sustituta (paso 5 de la Parte E, que construye P12), por ORM: el asiento de la
+    sustituida reversado en su corte, ella `sustituida` y la nueva `confirmada` con su asiento, que lleva la factura de
+    2 000 a la cuenta 1.1.06 «Clientes relacionados» y la de 1 000 a Clientes. Los documentos de la sustituida siguen
+    vigentes en ella; los de la nueva son sus sucesores (misma raíz). Devuelve `{"apertura", "relacionados",
+    "sucesores"}`."""
+    original = cartera['apertura']
+    relacionados = relacionados_de(empresa, cuentas)
+    reverso, _ = ac.reversar(empresa, en(empresa, lambda: Asiento.objects.get(pk=original.asiento_id)),
+                             motivo='Sustitución de prueba')
+    filas = [(cuentas['bancos'], '5000.00', 0), (cuentas['clientes'], '1000.00', 0), (relacionados, '2000.00', 0),
+             (cuentas['inventario'], '2000.00', 0), (cuentas['proveedores'], 0, '2500.00'), (cuentas['capital'], 0, '6500.00'),
+             (cuentas['resultados'], 0, '1000.00')]
+    nueva = ac.apertura_directa(empresa, sustituye=original)
+    asiento = ac.contabilizar(empresa, filas, tipo='apertura', fecha=original.fecha_corte, concepto='Apertura sustituta',
+                              motivo='', origen=('apertura', nueva.pk, 'confirmacion'))
+    en(empresa, lambda: Apertura.objects.filter(pk=original.pk).update(
+        estado='sustituida', asiento_reverso=reverso, motivo='Sustituida en la prueba', cerrado_en=timezone.now()))
+    en(empresa, lambda: Apertura.objects.filter(pk=nueva.pk).update(
+        estado='confirmada', confirmado_en=timezone.now(), asiento=asiento, total_debe=Decimal('10000.00'),
+        total_haber=Decimal('10000.00')))
+    en(empresa, nueva.refresh_from_db)
+    lineas = [en(empresa, lambda cuenta=cuenta, orden=orden, debe=debe: LineaApertura.objects.create(
+        apertura=nueva, orden=orden, cuenta=cuenta, debe=Decimal(debe), haber=Decimal('0'), detalle='cliente'))
+        for orden, (cuenta, debe) in enumerate(((relacionados, '2000.00'), (cuentas['clientes'], '1000.00')), 1)]
+    sucesores = [sucesor_de(empresa, factura, linea, factura.saldo_inicial, anular=False)
+                 for factura, linea in zip(cartera['facturas'], lineas)]
+    return {'apertura': nueva, 'relacionados': relacionados, 'sucesores': sucesores}
+
+
+def importes(totales):
+    return {campo: totales[campo] for campo in ('saldo_inicial', 'aplicado', 'saldo')}
 
 
 @pytest.fixture
@@ -689,12 +742,85 @@ class TestRecontabilizar:
         e = expediente(empresa, aplicacion_id)
         assert (e.estado, e.asiento_id, e.divergente, e.excepciones, e.hecho['cuenta_cartera_id']) == (
             'confirmado', hecho['asiento']['id'], False, [], relacionados.pk)
-        assert hecho['auxiliar'] == {'id': factura.pk, 'saldo_inicial': '2000.00', 'aplicado': '500.00', 'saldo': '1500.00'}
+        # El documento que vale es el sucesor (REV-P4-1), no el antecesor anulado.
+        assert hecho['auxiliar'] == {'id': sucesor.pk, 'saldo_inicial': '2000.00', 'aplicado': '500.00', 'saldo': '1500.00'}
         assert leer(web, f'{API}{sucesor.pk}/', empresa)['auxiliar']['saldo'] == '1500.00'
         otra_vez = enviar(web, f'{API}aplicaciones/{aplicacion_id}/recontabilizar/', empresa, envio).json()
         assert otra_vez['repetido'] is True and otra_vez['asiento'] == hecho['asiento']
         assert en(empresa, lambda: RegistroClave.objects.filter(accion='cartera_recontabilizar').count()) == 1
         assert len(auditorias(empresa, 'apertura_cobro_recontabilizado')) == 1
+
+
+# ---------------------------------------------------------------- el documento vigente del linaje (Parte E)
+
+class TestLinaje:
+    """Después de un ajuste o de una sustitución de la Parte E, el documento que vale es el vigente de su linaje en la
+    apertura confirmada: lo dicen las respuestas de escritura (REV-P4-1) y el detalle pedido por cualquier id del linaje,
+    también por la raíz a la que apuntan el asiento y el recurso de la bandeja (REV-P4-2)."""
+
+    def test_anular_y_contabilizar_responden_el_documento_vigente(self, web, empresa, cuentas, cartera, factura):
+        """Un ajuste baja la factura de 2 000 a 1 800 (sucesor con la misma raíz en la misma línea; el antecesor,
+        anulado) con dos cobros ya registrados: 500 contabilizado y 300 sin cuenta."""
+        confirmado = cobrado(web, empresa, factura, cobro(cuentas))['aplicacion']['id']
+        sin_cuenta = cobrado(web, empresa, factura, cobro(cuentas, importe='300.00', cuenta_contrapartida_id=None))[
+            'aplicacion']['id']
+        sucesor = sucesor_de(empresa, factura, cartera['lineas']['clientes'], '1800.00')
+        lista = leer(web, API, empresa)
+        fila = next(d for d in lista['cartera'] if d['raiz'] == factura.pk)
+        assert (fila['id'], fila['saldo_inicial'], fila['aplicado'], fila['saldo']) == (sucesor.pk, '1800.00', '800.00',
+                                                                                         '1000.00')
+        hecho = enviar(web, f'{API}aplicaciones/{sin_cuenta}/contabilizar/', empresa,
+                       {'cuenta_contrapartida_id': cuentas['caja'].pk})
+        assert hecho.status_code == 200, hecho.content
+        assert hecho.json()['auxiliar'] == {'id': sucesor.pk, 'saldo_inicial': '1800.00', 'aplicado': '800.00',
+                                            'saldo': '1000.00'}
+        assert hecho.json()['cartera'] == {'tipo': 'cliente', **importes(lista['totales'])}
+        anulada = enviar(web, f'{API}aplicaciones/{confirmado}/anular/', empresa, {'motivo': 'Se registró dos veces.'})
+        assert anulada.status_code == 200, anulada.content
+        assert anulada.json()['auxiliar'] == {'id': sucesor.pk, 'saldo_inicial': '1800.00', 'aplicado': '300.00',
+                                              'saldo': '1500.00'}
+        assert anulada.json()['cartera'] == {'tipo': 'cliente', 'saldo_inicial': '2800.00', 'aplicado': '300.00',
+                                             'saldo': '2500.00'}
+        assert importes(leer(web, API, empresa)['totales']) == importes(anulada.json()['cartera'])
+
+    def test_el_detalle_de_un_antecesor_es_el_del_documento_vigente(self, web, empresa, cuentas, cartera, factura):
+        cobrado(web, empresa, factura, cobro(cuentas))
+        sucesor = sucesor_de(empresa, factura, cartera['lineas']['clientes'], '1800.00')
+        por_la_raiz = leer(web, f'{API}{factura.pk}/', empresa)
+        assert por_la_raiz == leer(web, f'{API}{sucesor.pk}/', empresa)
+        documento = por_la_raiz['auxiliar']
+        assert (documento['id'], documento['estado'], documento['raiz'], documento['saldo_inicial'], documento['aplicado'],
+                documento['saldo']) == (sucesor.pk, 'vigente', factura.pk, '1800.00', '500.00', '1300.00')
+        assert documento['recurso']['api'] == f'{API}{sucesor.pk}/'
+        assert [a['auxiliar_id'] for a in por_la_raiz['aplicaciones']] == [factura.pk]   # las del linaje entero
+
+    def test_recontabilizar_tras_una_sustitucion(self, web, empresa, cuentas, cartera, factura):
+        """La sustituta lleva la factura de 2 000 a «Clientes relacionados»: el cobro de 500 queda divergente (lo marca
+        P12) y recontabilizar responde el saldo del sucesor y los totales de la cartera de la apertura confirmada."""
+        datos = cobrado(web, empresa, factura, cobro(cuentas))
+        aplicacion_id = datos['aplicacion']['id']
+        nueva = sustituir(empresa, cuentas, cartera)
+        sucesor = nueva['sucesores'][0]
+        en(empresa, lambda: Contabilizacion.objects.filter(origen_tipo='aplicacion_auxiliar', origen_id=aplicacion_id).update(
+            divergente=True, excepciones=[{'codigo': 'cuenta_de_apertura_cambiada', 'texto': 'La cuenta cambió.'}]))
+        lista = leer(web, API, empresa)
+        assert (lista['apertura']['id'], importes(lista['totales'])) == (
+            nueva['apertura'].pk, {'saldo_inicial': '3000.00', 'aplicado': '500.00', 'saldo': '2500.00'})
+        # El detalle pedido por la raíz (la de la línea del asiento y del recurso de la bandeja) es el del sucesor, en la
+        # apertura confirmada.
+        detalle = leer(web, f'{API}{factura.pk}/', empresa)
+        assert (detalle['apertura']['id'], detalle['apertura']['estado'], detalle['auxiliar']['id'],
+                detalle['auxiliar']['linea']['cuenta']['codigo'], detalle['auxiliar']['saldo']) == (
+            nueva['apertura'].pk, 'confirmada', sucesor.pk, '1.1.06', '1500.00')
+        assert detalle['aplicaciones'][0]['capacidades']['recontabilizar'] is True
+        respuesta = enviar(web, f'{API}aplicaciones/{aplicacion_id}/recontabilizar/', empresa,
+                           {'clave': ac.clave('recontabilizar'), 'motivo': 'La sustituta movió la factura.'})
+        assert respuesta.status_code == 200, respuesta.content
+        hecho = respuesta.json()
+        assert [linea[:3] for linea in lineas_del(empresa, hecho['asiento']['id'])] == [
+            ('1.1.02', Decimal('500.00'), Decimal('0.00')), ('1.1.06', Decimal('0.00'), Decimal('500.00'))]
+        assert hecho['auxiliar'] == {'id': sucesor.pk, 'saldo_inicial': '2000.00', 'aplicado': '500.00', 'saldo': '1500.00'}
+        assert hecho['cartera'] == {'tipo': 'cliente', **importes(lista['totales'])}
 
 
 # ---------------------------------------------------------------- consulta
