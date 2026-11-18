@@ -25,7 +25,10 @@ Reglas (especificación, Parte C, reglas 1 a 4 y 6):
   bloqueos), comprueba que es de la empresa y del mismo tercero y guarda el número y el saldo operativo al corte
   (`saldos_operativos`); si ese saldo no es el saldo inicial, el aviso `vinculo_no_concilia`, que no bloquea. Un vínculo
   cuya fila ya no existe es `vinculo_roto` (lo decide apertura.evaluar); su primera detección al validar deja el evento
-  `vinculo_roto`, y solo `desvincular`, con motivo, lo deshace;
+  `vinculo_roto` (con la apertura bloqueada: una sola vez aunque validen dos a la vez), y solo `desvincular`, con
+  motivo, lo deshace. Desvincular un vínculo que no está roto, con la cuenta todavía abierta, dejaría el documento
+  duplicado (y confirmada la apertura nadie lo vería): 409 `auxiliar_duplica_operativo` salvo que se declare distinto
+  con su nota en el mismo envío;
 - linaje: en una apertura que sustituye a otra, cada auxiliar nuevo se une al de la vigente por `sucede_a` o, si no viene,
   por su clave natural exacta (naturaleza + identificación + tipo y número de documento; producto + almacén; banco y
   número; concepto + período + casillero): hereda `antecesor` y `raiz`. En un ajuste (Parte E, `crear(..., ajuste=…)`),
@@ -64,7 +67,7 @@ from core.contabilidad import (cobertura, construccion, ganchos, inicio_contable
                                saldos_operativos)
 from core.contabilidad.modelos_apertura import (ANULADO, BORRADOR, CONCEPTOS_TRIBUTARIOS, CONFIRMADA, DE_TERCERO,
                                                 EN_PREPARACION, NATURALEZAS, SENTIDOS, TIPOS_PARTIDA, VIGENTE)
-from core.contabilidad.models import (AplicacionAuxiliar, AuxiliarApertura, EventoApertura, LineaApertura,
+from core.contabilidad.models import (AplicacionAuxiliar, Apertura, AuxiliarApertura, EventoApertura, LineaApertura,
                                       PartidaBancoApertura)
 from core.tenancy.models import audit
 
@@ -1987,10 +1990,15 @@ def anular_partida(request, pk, datos):
 # ---------------------------------------------------------------- ganchos de la apertura
 
 def _anotar_vinculos_rotos(request, apertura, rotos):
-    """El evento `vinculo_roto` de la primera detección de cada vínculo roto (la única escritura que validar admite): una
-    consulta de los auxiliares, una de los eventos ya escritos y un evento por vínculo nuevo."""
+    """El evento `vinculo_roto` de la primera detección de cada vínculo roto (la única escritura que validar admite): el
+    bloqueo de la apertura, una consulta de los auxiliares, una de los eventos ya escritos y un evento por vínculo nuevo.
+
+    validar lee la apertura sin bloquearla: sin el bloqueo, dos validaciones a la vez leerían los eventos antes de que
+    ninguna escribiera y dejarían dos `vinculo_roto` del mismo vínculo. Se bloquea su fila antes de leer (solo cuando hay
+    rotos; en enviar y confirmar ya está bloqueada y el orden global, la apertura antes que los auxiliares, se mantiene)."""
     from core.importacion.models import DocumentoImportado
     from core.pos.models import CtasCollect, DebtsPay
+    Apertura.objects.select_for_update(of=('self',)).filter(pk=apertura.pk).values_list('id', flat=True).first()
     auxiliares = list(AuxiliarApertura.objects.filter(pk__in=rotos).values('id', 'cxc_id', 'cxp_id', 'documento_importado_id',
                                                                            'vinculo_numero'))
     anotados = {(d.get('auxiliar_id'), d.get('campo'), d.get('id')) for d in EventoApertura.objects.filter(

@@ -8,6 +8,8 @@
   carrera);
 - vincular bloquea primero la cuenta por cobrar (paso 0) y espera a un cobro en curso; una confirmación larga, que lee la
   cartera de la aplicación al validar sus auxiliares, no hace esperar a `cxc.registrar_cobro`;
+- dos validaciones a la vez de una apertura con un vínculo roto dejan un solo evento `vinculo_roto` (validar no bloquea la
+  apertura; al anotar el roto, sí);
 - K8: la medida de la importación de 20 000 filas de cartera (subir y aplicar, cada petición por separado) que fija los
   topes de `auxiliares.MAX_BYTES` y `MAX_FILAS` (marcada `tiempos`; `-rP` saca las cifras).
 
@@ -27,6 +29,7 @@ from django.test import Client
 from core.contabilidad import api, auxiliares, inicio_contable
 from core.contabilidad import apertura as servicio
 from core.contabilidad.models import Apertura, AuxiliarApertura, EventoApertura, InicioContable
+from core.pos.models import CtasCollect
 from core.tenancy.context import company_context
 from core.tenancy.models import ROLE_CLIENT, ROLE_OWNER
 from tests import ayudas_auxiliares as aa
@@ -128,6 +131,43 @@ def test_dos_altas_a_la_vez_no_pasan_del_saldo():
     assert errores == [] and sorted(resultados) == ['ok', 'version']
     with company_context(empresa):
         assert [a.saldo_inicial for a in AuxiliarApertura.objects.filter(apertura=apertura)] == [Decimal('2000.00')]
+
+
+def test_dos_validaciones_a_la_vez_dejan_un_solo_evento_del_vinculo_roto(monkeypatch):
+    """El evento `vinculo_roto` es de la primera detección, y validar lee la apertura sin bloquearla. La barrera retiene a
+    cada validación justo antes de escribir el evento: si las dos llegaran (las dos leyeron los eventos antes de que
+    ninguna escribiera), quedarían dos. Con el bloqueo de la apertura al anotar, la segunda espera a que la primera
+    termine, ve su evento y no escribe otro (la barrera de la primera vence sola)."""
+    empresa, usuarios, cuentas = preparar()
+    cuenta, numero = aa.cuenta_por_cobrar(empresa, usuarios[0], '0912345678', '2000.00')
+    apertura, lineas = aa.borrador(empresa, cuentas, usuario=usuarios[0])
+    uno = alta(usuarios[0], empresa, apertura, lineas['clientes'], [{**aa.documento('2000.00', numero=numero),
+                                                                     'cxc_id': cuenta.pk}], ac.clave('roto'), 2)[0]['ids'][0]
+    with company_context(empresa):
+        CtasCollect.objects.filter(pk=cuenta.pk).delete()
+        version = Apertura.objects.get(pk=apertura.pk).version
+    barrera, original = threading.Barrier(2, timeout=3), servicio.evento
+
+    def evento(request, apertura_, accion, *args, **kwargs):
+        if accion == 'vinculo_roto':
+            try:
+                barrera.wait()
+            except threading.BrokenBarrierError:
+                pass
+        return original(request, apertura_, accion, *args, **kwargs)
+    monkeypatch.setattr(servicio, 'evento', evento)
+
+    def tarea(usuario):
+        def validar():
+            with company_context(empresa):
+                datos = servicio.validar(ac.peticion(usuario, empresa), apertura.pk, {'version': version})
+            return [b['auxiliares'] for b in datos['bloqueos'] if b['codigo'] == 'vinculo_roto']
+        return validar
+    resultados, errores = ac.en_paralelo([tarea(u) for u in usuarios])
+    assert errores == [] and resultados == [[[uno]], [[uno]]]
+    with company_context(empresa):
+        assert [e.detalle for e in EventoApertura.objects.filter(apertura=apertura, accion='vinculo_roto')] == [
+            {'auxiliar_id': uno, 'campo': 'cxc_id', 'id': cuenta.pk, 'vinculo_numero': numero}]
 
 
 @pytest.mark.tiempos
