@@ -5,7 +5,7 @@ pruebas transaccionales vacían la base. Datos ficticios: dos empresas creadas a
 - dos confirmaciones a la vez del mismo borrador: con la misma clave, un asiento y la otra `repetido`; con claves
   distintas, un asiento y la otra 409 `ya_confirmado`;
 - confirmar y descartar a la vez: gana una y el expediente queda coherente con el libro (confirmado con su asiento, o
-  descartado sin ninguno);
+  descartado sin ninguno); la otra responde cómo quedó (`ya_confirmado` o `estado`);
 - dos altas a la vez con la misma clave: un expediente (la restricción única decide) y la otra `repetido`;
 - dos reversos a la vez desde el diario: un reverso;
 - seis confirmaciones a la vez en dos empresas: cada una numera 1…3 sin huecos (el candado es por empresa);
@@ -100,11 +100,13 @@ def test_confirmar_y_descartar_a_la_vez(libro):
     resultados, errores = ac.en_paralelo(tareas)
     assert not errores, errores
     rechazos = [r for r in resultados if isinstance(r, str)]
-    assert len(rechazos) == 1 and rechazos[0] in ('version', 'estado', 'ya_confirmado'), resultados
+    assert len(rechazos) == 1, resultados
     with company_context(a):
         expediente = Contabilizacion.objects.get(pk=borrador.pk)
         asientos = Asiento.objects.count()
     assert (expediente.estado, asientos) in (('confirmado', 1), ('descartado', 0)), (expediente.estado, asientos)
+    # La que pierde dice cómo quedó (el estado va antes que la versión, REV-P6-5): no «otra persona lo cambió».
+    assert rechazos[0] == ('ya_confirmado' if expediente.estado == 'confirmado' else 'estado'), resultados
     libro_en_verde(a)
 
 

@@ -9,7 +9,8 @@ confirmado → anulado` (reversado desde el diario) y `borrador → descartado`.
 
 - `crear` (POST asientos/manuales/, `add_asiento`): guarda el borrador. Sin inicio contable, 409 `datos_por_completar`.
   La `clave` del alta va en el expediente: repetida con el mismo contenido devuelve el mismo expediente (`repetido`); con
-  otro, 409 `clave_usada`. Se compara con el expediente como está ahora (como el alta de una cuenta).
+  otro, 409 `clave_usada` (si es la de un manual, «este formulario ya se guardó» y el `asiento` para abrirlo). Se compara
+  con el expediente como está ahora (como el alta de una cuenta).
 - `editar` (PATCH asientos/manuales/<id>/, `add_asiento`): `{version, …}` con lo que cambia; `lineas` sustituye el
   conjunto. Sin cambios no sube la versión.
 - `descartar` (POST asientos/manuales/<id>/descartar/, `add_asiento`): `{version, motivo}` → `descartado`.
@@ -83,6 +84,9 @@ TEXTOS = {
     'caracteres_de_control': 'Quita los caracteres de control o no válidos de este texto (suelen llegar al copiarlo de otro '
                              'programa).',
     'clave_usada': 'Esta clave ya se usó para otro asiento: vuelve a cargar la página e inténtalo de nuevo.',
+    # La clave del alta es la del formulario: si ya guardó un manual, es este mismo formulario (la respuesta se perdió, o
+    # se corrigió algo y se volvió a enviar). Recargar y escribirlo otra vez dejaría dos borradores del mismo asiento.
+    'formulario_guardado': 'Este formulario ya se guardó como borrador: ábrelo para revisarlo o corregirlo.',
     'no_es_manual': 'Este expediente no es un asiento manual: se contabiliza en su propio flujo.',
     'no_es_manual_cartera': 'Este expediente es de un cobro o un pago de la cartera inicial: se contabiliza y se anula '
                             'desde Cartera inicial.',
@@ -328,10 +332,13 @@ def _exigir_borrador(request, expediente):
 # ---------------------------------------------------------------- alta, edición y descarte del borrador
 
 def _repetido(request, existente, pedido, errores):
-    if existente.origen_tipo == MANUAL and not errores and _contenido(existente) == _contenido_pedido(pedido):
+    """La clave del alta ya está en un expediente: el mismo contenido → `(existente, True)`; si no, 409 `clave_usada`. Si
+    ese expediente es un manual, con su texto (`formulario_guardado`) y el `asiento` para abrirlo."""
+    if existente.origen_tipo != MANUAL:
+        raise api.ErrorApi('clave_usada', TEXTOS['clave_usada'], 409)
+    if not errores and _contenido(existente) == _contenido_pedido(pedido):
         return existente, True
-    detalle = {'asiento': bandeja.uno(request, existente)} if existente.origen_tipo == MANUAL else {}
-    raise api.ErrorApi('clave_usada', TEXTOS['clave_usada'], 409, **detalle)
+    raise api.ErrorApi('clave_usada', TEXTOS['formulario_guardado'], 409, asiento=bandeja.uno(request, existente))
 
 
 def crear(request, datos):
@@ -374,9 +381,9 @@ def editar(request, pk, datos):
     with transaction.atomic():
         expediente = _bloqueado(pk)
         _exigir_manual(expediente)
+        _exigir_borrador(request, expediente)   # antes que la versión: lo ya confirmado o descartado lo dice tal cual
         if version is not None and version != expediente.version:
             raise _rechazo_de_version(request, expediente)
-        _exigir_borrador(request, expediente)
         pedido = leer(datos, errores, inicio, actual=_actual(expediente))
         errores.comprobar()
         if _contenido_pedido(pedido) == _contenido(expediente):
@@ -398,9 +405,9 @@ def descartar(request, pk, datos):
     with transaction.atomic():
         expediente = _bloqueado(pk)
         _exigir_manual(expediente)
+        _exigir_borrador(request, expediente)   # el doble clic: «ya no está en borrador», no «otra persona lo cambió»
         if version is not None and version != expediente.version:
             raise _rechazo_de_version(request, expediente)
-        _exigir_borrador(request, expediente)
         errores.comprobar()
         _, por_nombre = inicio_contable.autor(request)
         hecho = expediente.hecho if isinstance(expediente.hecho, dict) else {}
@@ -425,10 +432,12 @@ def _lineas_del_libro(propuesta):
 def confirmar(request, pk, datos):
     """POST asientos/<id>/confirmar/ `{version, clave}` → `(expediente, repetido)`. Con el candado del libro:
 
-    1. ya confirmado con la misma `clave` → lo mismo, `repetido` (también si después se reversó); con otra → 409
-       `ya_confirmado` con su asiento;
-    2. no es un manual → 409 `no_es_manual` (el de un cobro de cartera inicial, con `recurso` hacia la cartera);
-    3. la clave ya confirmó otro expediente → 409 `clave_usada`; `version` → 409; no está en borrador → 409 `estado`;
+    1. ya confirmado con la misma `clave` → lo mismo, `repetido` (también si después se reversó);
+    2. no es un manual → 409 `no_es_manual` (el de un cobro de cartera inicial, con `recurso` hacia la cartera), esté
+       en el estado que esté: lo mismo que responden la edición y el descarte;
+    3. ya confirmado (con otra clave) → 409 `ya_confirmado` con su asiento; no está en borrador → 409 `estado` (antes
+       que la versión, como en la edición y el descarte); la clave ya confirmó otro expediente → 409 `clave_usada`;
+       `version` → 409;
     4. con excepciones que bloquean (descuadrado) → 409 `con_excepciones` con ellas;
     5. diario.contabilizar (sin origen; tipo = evento; motivo; autor = quien confirma; la clave del envío): cualquier
        rechazo del libro (409 `periodo_cerrado`, `anterior_al_corte`, `ejercicio_cerrado`, `clave_usada`; 400
@@ -445,15 +454,13 @@ def confirmar(request, pk, datos):
         expediente = _bloqueado(pk)
         if expediente.clave_confirmacion is not None and expediente.clave_confirmacion == clave:
             return expediente, True
-        if expediente.estado == CONFIRMADO:
-            raise api.ErrorApi('ya_confirmado', TEXTOS['ya_confirmado'], 409, asiento=bandeja.uno(request, expediente))
         _exigir_manual(expediente)
+        _exigir_borrador(request, expediente)
         otro = Contabilizacion.objects.filter(clave_confirmacion=clave).exclude(pk=expediente.pk).first()
         if otro is not None:
             raise api.ErrorApi('clave_usada', TEXTOS['clave_usada'], 409, recurso={'tipo': 'expediente', 'id': otro.pk})
         if version != expediente.version:
             raise _rechazo_de_version(request, expediente)
-        _exigir_borrador(request, expediente)
         excepciones = bandeja.bloqueantes(expediente)
         if excepciones:
             raise api.ErrorApi('con_excepciones', TEXTOS['con_excepciones'], 409, excepciones=excepciones)

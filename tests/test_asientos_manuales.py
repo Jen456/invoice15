@@ -8,7 +8,7 @@ API y con los servicios. Datos ficticios.
 - edición y descarte: versión, estado, nada cambia sin cambios;
 - confirmar: el asiento manual en el libro (sin origen, con motivo y autor), sus acumulados, doble confirmación con la misma
   clave y con otra, período cerrado, anterior al corte, cuenta desactivada entre guardar y confirmar (el borrador sigue
-  igual), lo que no es manual;
+  igual), lo que no es manual (también el cobro de cartera ya confirmado en su flujo);
 - reverso desde el diario: una vez, `repetido`, `ya_reversado`, `no_reversable` (apertura, reverso, cobro de cartera,
   ajuste de la apertura), los acumulados vuelven, la fecha y el período del reverso;
 - el movimiento posterior del recorrido sobre la apertura didáctica (C6-A §4);
@@ -118,15 +118,23 @@ class TestAlta:
         assert Contabilizacion.objects.count() == 1 and len(acciones('asiento_manual_guardado')) == 1
 
     def test_misma_clave_con_otro_contenido(self, f):
+        """REV-P6-5 (a): la clave es la del mismo formulario, que ya se guardó; el texto lleva a abrir ese borrador (viene
+        en `asiento`), no a recargar y escribirlo otra vez, que dejaría dos borradores del mismo asiento."""
         datos = aa.borrador(f.c)
         aa.enviar(f.client, MANUALES, f.empresa, datos)
         r = aa.enviar(f.client, MANUALES, f.empresa, {**datos, 'concepto': 'Otro concepto'})
         assert r.status_code == 409 and r.json()['codigo'] == 'clave_usada'
+        assert r.json()['error'] == T['formulario_guardado'] == (
+            'Este formulario ya se guardó como borrador: ábrelo para revisarlo o corregirlo.')
         assert r.json()['asiento']['concepto'] == 'Aporte de capital'
         # Mal escrito con la misma clave: tampoco es «el mismo envío».
         r = aa.enviar(f.client, MANUALES, f.empresa, {**datos, 'tipo': 'otro'})
-        assert r.status_code == 409 and r.json()['codigo'] == 'clave_usada'
-        assert Contabilizacion.objects.count() == 1
+        assert r.status_code == 409 and r.json()['codigo'] == 'clave_usada' and r.json()['error'] == T['formulario_guardado']
+        # El mismo cuerpo después de desactivar una de sus cuentas (la respuesta se perdió y se reenvía).
+        Cuenta.objects.filter(pk=f.c['capital'].pk).update(activa=False)
+        r = aa.enviar(f.client, MANUALES, f.empresa, datos)
+        assert r.status_code == 409 and r.json()['error'] == T['formulario_guardado']
+        assert r.json()['asiento']['id'] == Contabilizacion.objects.get().pk
 
     def test_la_clave_se_compara_con_el_borrador_como_esta_ahora(self, f):
         datos = aa.borrador(f.c)
@@ -140,7 +148,7 @@ class TestAlta:
         aplicacion = Contabilizacion.objects.create(origen_tipo='aplicacion_auxiliar', origen_id=7, evento='registro',
                                                     clave='usada-por-cartera', creado_por_nombre='x')
         r = alta(f, clave='usada-por-cartera')
-        assert r.status_code == 409 and r.json()['codigo'] == 'clave_usada' and 'asiento' not in r.json()
+        assert r.status_code == 409 and r.json() == {'error': T['clave_usada'], 'codigo': 'clave_usada'}
         assert list(Contabilizacion.objects.values_list('pk', flat=True)) == [aplicacion.pk]
 
     def test_sin_inicio_contable_antes_que_la_clave(self, client, empresa):
@@ -347,6 +355,11 @@ class TestEditar:
         r = aa.enviar(f.client, self.url(e), f.empresa, {'version': descartado['asiento']['version'], 'concepto': 'x'}, 'patch')
         assert r.status_code == 409 and r.json()['codigo'] == 'estado'
         assert (r.json()['estado'], r.json()['permitidos']) == ('descartado', ['borrador'])
+        # REV-P6-5 (b): con la versión que se tenía abierta, lo mismo; no «otra persona cambió este asiento».
+        r = aa.enviar(f.client, self.url(e), f.empresa, {'version': 1, 'concepto': 'x'}, 'patch')
+        assert r.status_code == 409 and r.json()['codigo'] == 'estado' and r.json()['error'] == T['estado']
+        r = aa.enviar(f.client, self.url(confirmado), f.empresa, {'version': 1, 'concepto': 'x'}, 'patch')
+        assert r.status_code == 409 and r.json()['codigo'] == 'ya_confirmado'
 
     def test_lo_que_no_es_manual_no_se_edita_desde_aqui(self, f):
         de_cartera = Contabilizacion.objects.create(origen_tipo='aplicacion_auxiliar', origen_id=123, evento='registro',
@@ -376,7 +389,13 @@ class TestDescartar:
         # Otra vez, o confirmarlo después: 409; nada llega al libro.
         assert aa.enviar(f.client, url, f.empresa, {'version': 2, 'motivo': 'otra vez'}).json()['codigo'] == 'estado'
         assert aa.confirmar(f.client, f.empresa, descartado).json()['codigo'] == 'estado'
-        assert Asiento.objects.count() == 0
+        # REV-P6-5 (b): el doble clic (el mismo envío, con la versión 1) dice que ya no está en borrador, no que otra
+        # persona lo cambió; confirmar con la versión que se tenía abierta, igual.
+        repetido = aa.enviar(f.client, url, f.empresa, {'version': 1, 'motivo': 'Se registró dos veces'})
+        assert repetido.status_code == 409 and repetido.json()['codigo'] == 'estado' and repetido.json()['error'] == T['estado']
+        assert (repetido.json()['estado'], repetido.json()['asiento']['version']) == ('descartado', 2)
+        assert aa.confirmar(f.client, f.empresa, descartado, version=1).json()['codigo'] == 'estado'
+        assert Asiento.objects.count() == 0 and len(acciones('asiento_manual_guardado')) == 2
 
     def test_un_borrador_cuenta_como_pendiente_de_confirmar_hasta_que_se_descarta(self, f):
         def causas():
@@ -485,6 +504,23 @@ class TestConfirmar:
         r = aa.confirmar(f.client, f.empresa, de_cartera)
         assert r.status_code == 409 and r.json()['codigo'] == 'no_es_manual' and 'recurso' in r.json()
         assert Asiento.objects.count() == 0
+        # REV-P6-1: ya confirmado en su flujo, las tres rutas del expediente responden lo mismo (se anula desde la
+        # cartera) y el diario también; no `ya_confirmado` («revérsalo desde el diario»), que el diario rechaza.
+        cobro = ac.contabilizar(f.empresa, [(f.c['bancos'], 7, 0), (f.c['clientes'], 0, 7)], tipo='origen', motivo='',
+                                origen=('aplicacion_auxiliar', 77, 'registro'))
+        confirmado = Contabilizacion.objects.create(origen_tipo='aplicacion_auxiliar', origen_id=77, evento='registro',
+                                                    estado='confirmado', asiento=cobro, creado_por_nombre='x')
+        for r in (aa.confirmar(f.client, f.empresa, confirmado, clave='confirmar-cartera-1'),
+                  aa.enviar(f.client, f'{MANUALES}{confirmado.pk}/', f.empresa, {'version': 1, 'concepto': 'x'}, 'patch'),
+                  aa.enviar(f.client, f'{MANUALES}{confirmado.pk}/descartar/', f.empresa, {'version': 1, 'motivo': 'x'})):
+            assert r.status_code == 409 and r.json() == {
+                'error': T['no_es_manual_cartera'], 'codigo': 'no_es_manual',
+                'recurso': {'tipo': 'auxiliar_apertura', 'id': None, 'api': '/contabilidad/api/apertura/cartera/'}}
+        r = aa.reversar(f.client, f.empresa, cobro.pk)
+        assert r.status_code == 409 and r.json()['codigo'] == 'no_reversable' and r.json()['error'] == T['no_reversable_cartera']
+        guardado = Contabilizacion.objects.get(pk=confirmado.pk)
+        assert (guardado.estado, guardado.version, guardado.clave_confirmacion) == ('confirmado', 1, None)
+        assert Asiento.objects.count() == 1
 
     def test_sin_respaldo_en_la_confirmacion(self, f):
         e = nuevo(f, referencia='')
