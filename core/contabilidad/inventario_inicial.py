@@ -15,8 +15,13 @@ Cómo se carga y cómo se cruza («inventario sin duplicación»):
 - `solo_conciliar` (por defecto): la apertura no escribe en el kardex. Validar, enviar y confirmar comparan, por producto,
   con un `kardex.cargar` por lote de productos: `kardex_difiere` (cantidad y valor iniciales frente al kardex a la fecha
   de corte) y `stock_no_concilia` (el stock de hoy frente a lo inicial más los movimientos del kardex desde
-  `contabilidad_desde` que no son saldo inicial: una venta posterior al corte no da aviso; una compra anterior al corte
-  registrada otra vez, sí). Son advertencias: la diferencia la resuelve quien sabe, con el ajuste de stock que ya existe.
+  `contabilidad_desde` que no son saldo inicial: una venta posterior al corte no da aviso; un stock que suma otra vez una
+  compra registrada con fecha anterior al corte, sí). El kardex y el stock fechan una compra por su registro
+  (`date_joined`, por defecto el día en que se registra), no por su emisión: una compra emitida hasta el corte y
+  registrada después, que es lo normal, entra en los movimientos posteriores y sube el esperado igual que el stock, así
+  que esas dos no la ven. La ve `compra_anterior_al_corte` (en los dos modos): si esa mercadería ya está en el inventario
+  inicial, está contada dos veces. Son advertencias: la diferencia la resuelve quien sabe, con el ajuste de stock que ya
+  existe o corrigiendo la compra o el detalle.
 - `reiniciar_kardex` (decisión expresa): al confirmar, **un** `MovimientoManual` `saldo_inicial` por producto (cantidad =
   Σ almacenes; costo = Σ saldo / cantidad, seis decimales) con fecha `contabilidad_desde` y la clave reservada
   `apertura-<apertura>-<producto>`. El kardex cuenta desde el último saldo inicial (kardex.calcular): por eso un saldo
@@ -36,7 +41,7 @@ comparación después de confirmar: cobertura y reconciliación), `movimientos_d
 sustituir) y `saldos_sin_efecto` (P3: un saldo inicial de la apertura anulado o reemplazado deja la cobertura `parcial`)."""
 from collections import defaultdict
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 
 from django.db import transaction
@@ -84,6 +89,17 @@ TEXTOS = {
     'stock_no_concilia_producto': '{codigo}: el stock difiere en {unidades} unidad(es) de lo esperado (inicial {inicial}, '
                                   'movimientos desde el corte {posteriores}, esperado {esperado}, stock {stock}): si la '
                                   'diferencia es real, regístrala con un ajuste de stock por {unidades} unidad(es).',
+    'compra_anterior_al_corte': '{n} producto(s) del inventario inicial tienen compras emitidas hasta el {corte:%d/%m/%Y} y '
+                                'registradas desde el {desde:%d/%m/%Y}: el kardex y el stock las cuentan después del corte. '
+                                'Si esa mercadería ya está en el inventario inicial, está contada dos veces: corrige la '
+                                'compra o el inventario inicial antes de confirmar.',
+    'compra_anterior_al_corte_reiniciar_kardex': ' Con «reiniciar el kardex», el kardex las sumará al saldo inicial de la '
+                                                 'apertura.',
+    'compra_anterior_al_corte_producto': '{codigo}: {compras} después del corte: si esa mercadería ya está en el inventario '
+                                         'inicial, está contada dos veces.',
+    'compra_anterior_al_corte_compra': 'la compra {numero} emitida el {emision} y registrada el {registro} suma {cantidad} '
+                                       'unidad(es)',
+    'compra_anterior_al_corte_producto_reiniciar_kardex': ' El kardex {la} sumará al saldo inicial.',
     'un_solo_almacen': 'La aplicación lleva un solo stock por producto: {n} producto(s) del inventario inicial vienen en '
                        'varios almacenes, que se suman en el kardex y en la comparación con el stock (el almacén queda '
                        'como etiqueta del detalle).',
@@ -199,20 +215,48 @@ def _sentido(tipo):
     return kardex.TIPOS[tipo][2]
 
 
+def _compras_anteriores_al_corte(lote, corte, desde, hasta):
+    """`{producto_id: [{id, numero, fecha_emision, fecha_registro, cantidad}]}`: las compras de esos productos emitidas
+    hasta el corte y registradas desde `contabilidad_desde` (date_joined, la fecha con la que el kardex y el stock las
+    cuentan), con las mismas líneas que cuenta kardex.cargar (inventariadas, cantidad > 0). Por registro y por id. Una
+    consulta."""
+    from core.pos.models import PurchaseDetail
+    compras = defaultdict(dict)
+    for linea in (PurchaseDetail.objects.filter(
+            product_id__in=lote, product__inventoried=True, cant__gt=0, purchase__date_joined__gte=desde,
+            purchase__date_joined__lte=hasta, purchase__fecha_emision__lte=corte)
+            .select_related('purchase').order_by('purchase__date_joined', 'purchase_id', 'id')):
+        compra = linea.purchase
+        fila = compras[linea.product_id].get(compra.pk)
+        if fila is None:
+            fila = compras[linea.product_id][compra.pk] = {
+                'id': compra.pk, 'numero': compra.numero_comprobante or f'#{compra.pk}',
+                'fecha_emision': compra.fecha_emision.isoformat(), 'fecha_registro': compra.date_joined.isoformat(),
+                'cantidad': 0}
+        fila['cantidad'] += linea.cant
+    return {pk: list(filas.values()) for pk, filas in compras.items()}
+
+
 def conciliacion(apertura, productos=None, hoy=None):
     """Lo que el inventario inicial dice frente al kardex y al stock, por producto existente: `{producto_id: {"kardex":
-    {"cantidad", "valor", "conocido"}, "inicial", "movimientos_posteriores", "esperado", "stock", "diferencia"}}`. El
-    kardex, a la fecha de corte; los movimientos posteriores, con signo, desde `contabilidad_desde` y sin los saldos
-    iniciales; `diferencia` = stock − esperado. Un `kardex.cargar` por lote de productos (lotes.TAMANO_LOTE). Sirve antes
-    de confirmar (los avisos de validar) y después (la cobertura y la reconciliación del inventario)."""
+    {"cantidad", "valor", "conocido"}, "inicial", "movimientos_posteriores", "esperado", "stock", "diferencia",
+    "compras_anteriores_al_corte"}}`. El kardex, a la fecha de corte; los movimientos posteriores, con signo, desde
+    `contabilidad_desde` y sin los saldos iniciales; `diferencia` = stock − esperado; `compras_anteriores_al_corte`
+    (`[{id, numero, fecha_emision, fecha_registro, cantidad}]`, fechas AAAA-MM-DD): las compras emitidas hasta el corte y
+    registradas después, que el kardex y el stock cuentan después del corte (ya están en los movimientos posteriores: si su
+    mercadería está en el inventario inicial, está contada dos veces). Un `kardex.cargar` y una lectura de compras por lote
+    de productos (lotes.TAMANO_LOTE). Sirve antes de confirmar (los avisos de validar) y después (la cobertura y la
+    reconciliación del inventario)."""
     productos = existencias(apertura) if productos is None else productos
     hoy = hoy or timezone.localdate()
     corte, desde = apertura.fecha_corte, _desde(apertura)
+    hasta = max(hoy, corte)
     ids = sorted(pk for pk, p in productos.items() if p.existe)
     resultado = {}
     for inicio in range(0, len(ids), lotes.TAMANO_LOTE):
         lote = ids[inicio:inicio + lotes.TAMANO_LOTE]
-        movimientos = kardex.cargar(lote, max(hoy, corte))
+        movimientos = kardex.cargar(lote, hasta)
+        compras = _compras_anteriores_al_corte(lote, corte, desde, hasta)
         for pk in lote:
             p, movs = productos[pk], movimientos.get(pk, [])
             _, al_corte, _ = kardex.calcular([m for m in movs if m['fecha'] <= corte])
@@ -222,7 +266,8 @@ def conciliacion(apertura, productos=None, hoy=None):
             resultado[pk] = {'kardex': {'cantidad': al_corte['cantidad'], 'valor': al_corte['valor'],
                                         'conocido': al_corte['conocido']},
                              'inicial': p.cantidad, 'movimientos_posteriores': posteriores, 'esperado': esperado,
-                             'stock': p.stock, 'diferencia': p.stock - esperado}
+                             'stock': p.stock, 'diferencia': p.stock - esperado,
+                             'compras_anteriores_al_corte': compras.get(pk, [])}
     return resultado
 
 
@@ -246,6 +291,11 @@ def _saldos_iniciales_posteriores(apertura):
     return manuales, de_otra
 
 
+def _dia(texto):
+    """'AAAA-MM-DD' → 'dd/mm/aaaa' (para los textos)."""
+    return f'{date.fromisoformat(texto):%d/%m/%Y}'
+
+
 # ---------------------------------------------------------------- ganchos
 
 def evaluar(ev):
@@ -256,9 +306,9 @@ def evaluar(ev):
       tiene su lugar en apertura.ORDEN_BLOQUEOS; `de_otra_apertura`: los movimientos de `movimientos` que registró otra
       apertura, con su propio texto, porque no se anulan desde el kardex) y `producto_no_inventariado` `{productos}` (el
       saldo inicial no se podría registrar).
-    - Advertencias: `producto_no_inventariado` (en `solo_conciliar`), `kardex_difiere`, `stock_no_concilia` y
-      `un_solo_almacen`, cada una con `productos: [{producto: {id, codigo, nombre}, …, texto}]` (sus cifras por producto,
-      por código)."""
+    - Advertencias: `producto_no_inventariado` (en `solo_conciliar`), `kardex_difiere`, `stock_no_concilia`,
+      `compra_anterior_al_corte` y `un_solo_almacen`, cada una con `productos: [{producto: {id, codigo, nombre}, …,
+      texto}]` (sus cifras por producto, por código)."""
     if not any(INVENTARIO in naturalezas for _, _, naturalezas in ev.auxiliares.values()):
         return
     apertura = ev.apertura
@@ -286,7 +336,7 @@ def evaluar(ev):
 
     existentes = sorted((p for p in productos.values() if p.existe), key=_orden)
     cruce = conciliacion(apertura, productos, ev.hoy)
-    difieren, sin_conciliar = [], []
+    difieren, sin_conciliar, contadas_dos_veces = [], [], []
     for p in existentes:
         c = cruce[p.id]
         k = c['kardex']
@@ -303,12 +353,28 @@ def evaluar(ev):
                 'texto': TEXTOS['stock_no_concilia_producto'].format(
                     codigo=p.codigo, unidades=abs(c['diferencia']), inicial=c['inicial'],
                     posteriores=c['movimientos_posteriores'], esperado=c['esperado'], stock=c['stock'])})
+        if c['compras_anteriores_al_corte']:
+            compras = c['compras_anteriores_al_corte']
+            texto = TEXTOS['compra_anterior_al_corte_producto'].format(codigo=p.codigo, compras='; '.join(
+                TEXTOS['compra_anterior_al_corte_compra'].format(
+                    numero=x['numero'], emision=_dia(x['fecha_emision']), registro=_dia(x['fecha_registro']),
+                    cantidad=x['cantidad']) for x in compras))
+            if reiniciar:
+                texto += TEXTOS['compra_anterior_al_corte_producto_reiniciar_kardex'].format(
+                    la='la' if len(compras) == 1 else 'las')
+            contadas_dos_veces.append({'producto': p.dict(), 'compras': compras,
+                                       'cantidad': sum(x['cantidad'] for x in compras), 'texto': texto})
     if difieren:
         ev.advertencia('kardex_difiere', TEXTOS[f'kardex_difiere_{apertura.inventario_modo}'].format(
             n=len(difieren), corte=apertura.fecha_corte, desde=desde), productos=difieren)
     if sin_conciliar:
         ev.advertencia('stock_no_concilia', TEXTOS['stock_no_concilia'].format(n=len(sin_conciliar), desde=desde),
                        productos=sin_conciliar)
+    if contadas_dos_veces:
+        texto = TEXTOS['compra_anterior_al_corte'].format(n=len(contadas_dos_veces), corte=apertura.fecha_corte, desde=desde)
+        if reiniciar:
+            texto += TEXTOS['compra_anterior_al_corte_reiniciar_kardex']
+        ev.advertencia('compra_anterior_al_corte', texto, productos=contadas_dos_veces)
     varios = [p for p in sorted(productos.values(), key=_orden) if len(p.almacenes) > 1]
     if varios:
         ev.advertencia('un_solo_almacen', TEXTOS['un_solo_almacen'].format(n=len(varios)), productos=[

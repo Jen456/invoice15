@@ -3,9 +3,11 @@ cómo se cruza con el kardex y con el stock, y qué sale si no cuadran, sin regi
 
 - Validar (y enviar y confirmar, que revalidan): `kardex_difiere` (cantidad y valor iniciales frente al kardex al corte),
   `stock_no_concilia` (el stock de hoy frente a lo inicial más los movimientos desde el corte: una venta posterior no
-  avisa; una compra anterior al corte registrada otra vez, sí, con sus tres cifras), `un_solo_almacen` y
-  `producto_no_inventariado`; con `reiniciar_kardex`, los bloqueos `saldo_inicial_posterior` (manual o de otra apertura,
-  cada uno con su texto; una clave antigua que solo empieza por «apertura-» es manual) y `producto_no_inventariado`.
+  avisa; una compra registrada con fecha anterior al corte que el stock suma otra vez, sí, con sus tres cifras),
+  `compra_anterior_al_corte` (una compra emitida hasta el corte y registrada después, lo normal: el kardex y el stock la
+  cuentan después del corte y las otras dos no la ven), `un_solo_almacen` y `producto_no_inventariado`; con
+  `reiniciar_kardex`, los bloqueos `saldo_inicial_posterior` (manual o de otra apertura, cada uno con su texto; una clave
+  antigua que solo empieza por «apertura-» es manual) y `producto_no_inventariado`.
 - Confirmar: con `solo_conciliar` nada en el kardex; con `reiniciar_kardex` un saldo inicial por producto (Σ almacenes) con
   fecha `contabilidad_desde` y clave reservada; repetir no añade; `Product.stock` no cambia en ningún modo.
 - Después: los saldos de la apertura se anulan solo por su camino (`anular_del_kardex`) y se sabe cuándo otro saldo
@@ -29,7 +31,7 @@ from core.contabilidad import apertura as servicio
 from core.contabilidad.models import (Apertura, AuxiliarApertura, EventoApertura, InicioContable, LineaApertura,
                                       MovimientoManual)
 from core.pos import compras
-from core.pos.models import Category, Product
+from core.pos.models import Category, Product, Purchase
 from core.tenancy.context import company_context
 from core.tenancy.models import ROLE_OWNER, AuditLog
 from tests import ayuda_compras, helpers
@@ -80,9 +82,12 @@ def vender(empresa, cliente_, producto_, cantidad, fecha=VENTA):
     return factura_autorizada(empresa, cliente_, ac.confirmador(empresa), producto_, cantidad=cantidad, fecha=fecha)
 
 
-def comprar(empresa, producto_, cantidad, precio, fecha):
+def comprar(empresa, producto_, cantidad, precio, fecha, registrada=None):
+    """Una compra emitida el `fecha` y registrada (date_joined: el día en que el kardex y el stock la cuentan) el
+    `registrada`, o el mismo día."""
     proveedor = ayuda_compras.crear_proveedor(empresa)
-    datos = ayuda_compras.datos_compra(proveedor, fecha_emision=fecha.isoformat(), date_joined=fecha.isoformat())
+    datos = ayuda_compras.datos_compra(proveedor, fecha_emision=fecha.isoformat(),
+                                       date_joined=(registrada or fecha).isoformat(), confirmar_plazo_ats='si')
     with company_context(empresa):
         return compras.crear_compra(empresa, ac.confirmador(empresa), datos,
                                     [ayuda_compras.linea_producto(producto_, cant=cantidad, price=precio)])
@@ -182,6 +187,57 @@ class TestCruce:
         assert 'kardex_difiere' not in advertencias
         item, = advertencias['stock_no_concilia']['productos']
         assert (item['inicial'], item['movimientos_posteriores'], item['esperado'], item['stock']) == (10, 0, 10, 20)
+        assert 'compra_anterior_al_corte' not in advertencias   # registrada antes del corte: la cuenta el kardex al corte
+
+    @pytest.mark.parametrize('modo', ['solo_conciliar', 'reiniciar_kardex'])
+    def test_una_compra_emitida_antes_del_corte_y_registrada_despues_avisa(self, empresa, cuentas, producto, modo):
+        """Lo normal: la compra de diciembre se registra hoy (date_joined, por defecto hoy en /pos/purchase/add/ y en la
+        incorporación de XML). El kardex y el stock la cuentan el día de su registro, después del corte: el esperado sube
+        igual que el stock y ni `kardex_difiere` ni `stock_no_concilia` la ven. Si esa mercadería ya está en el inventario
+        inicial, está contada dos veces: lo dice `compra_anterior_al_corte`, en los dos modos."""
+        ai.saldo_manual(empresa, producto, 10, '200', date(2025, 6, 30))   # el kardex al corte coincide con la apertura
+        apertura, _ = ai.apertura_con_inventario(empresa, cuentas, [(producto, 10, '200')], modo=modo)
+        hoy = timezone.localdate()
+        compra = comprar(empresa, producto, 10, '200.00', date(2025, 12, 20), registrada=hoy)
+        numero = en(empresa, lambda: Purchase.objects.get(pk=compra.pk).numero_comprobante)
+        assert stock(empresa, producto) == 20
+        bloqueos, advertencias = ai.evaluar(empresa, apertura)
+        assert not bloqueos and not {'kardex_difiere', 'stock_no_concilia'} & set(advertencias)   # lo que no la ve
+        aviso = advertencias['compra_anterior_al_corte']
+        reinicia = modo == 'reiniciar_kardex'
+        assert aviso['texto'] == (
+            '1 producto(s) del inventario inicial tienen compras emitidas hasta el 31/12/2025 y registradas desde el '
+            '01/01/2026: el kardex y el stock las cuentan después del corte. Si esa mercadería ya está en el inventario '
+            'inicial, está contada dos veces: corrige la compra o el inventario inicial antes de confirmar.'
+            + (' Con «reiniciar el kardex», el kardex las sumará al saldo inicial de la apertura.' if reinicia else ''))
+        compras_ = [{'id': compra.pk, 'numero': numero, 'fecha_emision': '2025-12-20', 'fecha_registro': hoy.isoformat(),
+                     'cantidad': 10}]
+        assert aviso['productos'] == [{
+            'producto': {'id': producto.pk, 'codigo': 'INV1', 'nombre': 'PRODUCTO INV1'}, 'compras': compras_, 'cantidad': 10,
+            'texto': f'INV1: la compra {numero} emitida el 20/12/2025 y registrada el {hoy:%d/%m/%Y} suma 10 unidad(es) '
+                     'después del corte: si esa mercadería ya está en el inventario inicial, está contada dos veces.'
+                     + (' El kardex la sumará al saldo inicial.' if reinicia else '')}]
+        # Es un aviso: confirmar sigue; la conciliación de después (P3) trae las mismas compras
+        apertura, _ = ac.confirmar(empresa, apertura)
+        assert apertura.estado == 'confirmada'
+        cruce = en(empresa, lambda: inventario_inicial.conciliacion(apertura))[producto.pk]
+        assert (cruce['compras_anteriores_al_corte'], cruce['diferencia']) == (compras_, 0)
+
+    @pytest.mark.parametrize('emitida, registrada, avisa', [
+        (DESDE, None, False),   # emitida después del corte: es una compra del período
+        (CORTE, CORTE, False),  # registrada hasta el corte: la cuenta el kardex al corte (kardex_difiere)
+        (CORTE, DESDE, True),   # los dos bordes
+    ])
+    def test_solo_las_emitidas_hasta_el_corte_y_registradas_despues(self, empresa, cuentas, producto, otro, emitida,
+                                                                      registrada, avisa):
+        apertura, _ = ai.apertura_con_inventario(empresa, cuentas, [(producto, 10, '200'), (otro, 5, '10')])
+        comprar(empresa, producto, 4, '200.00', emitida, registrada=registrada or timezone.localdate())
+        comprar(empresa, otro, 3, '10.00', date(2026, 2, 1), registrada=timezone.localdate())   # del período: nunca avisa
+        aviso = ai.evaluar(empresa, apertura)[1].get('compra_anterior_al_corte')
+        assert ([p['producto']['codigo'] for p in aviso['productos']] if aviso else []) == (['INV1'] if avisa else [])
+        cruce = en(empresa, lambda: inventario_inicial.conciliacion(apertura))
+        assert ([c['cantidad'] for c in cruce[producto.pk]['compras_anteriores_al_corte']],
+                cruce[otro.pk]['compras_anteriores_al_corte']) == ([4] if avisa else [], [])
 
     def test_varios_almacenes(self, empresa, cuentas, producto, otro):
         apertura, _ = ai.apertura_con_inventario(empresa, cuentas, [
@@ -486,7 +542,8 @@ class TestDespuesDeConfirmar:
         vender(empresa, cliente, producto, 4)
         cruce = en(empresa, lambda: inventario_inicial.conciliacion(apertura))
         assert cruce[producto.pk] == {'kardex': {'cantidad': 0, 'valor': Decimal('0.00'), 'conocido': True}, 'inicial': 10,
-                                      'movimientos_posteriores': -4, 'esperado': 6, 'stock': 6, 'diferencia': 0}
+                                      'movimientos_posteriores': -4, 'esperado': 6, 'stock': 6, 'diferencia': 0,
+                                      'compras_anteriores_al_corte': []}
 
 
 class TestRendimiento:
@@ -507,7 +564,8 @@ class TestRendimiento:
                 costo_unitario=Decimal('1'), creado_por_nombre='prueba') for p in productos])
         with company_context(empresa):
             inicio = InicioContable.objects.get()
-            with django_assert_max_num_queries(60):   # un kardex.cargar (7) y una lectura de productos por cada 1 000
+            # por cada 1 000 productos, un kardex.cargar (7) y una lectura de las compras anteriores al corte (54 en SQLite)
+            with django_assert_max_num_queries(60):
                 evaluacion = servicio.evaluar(apertura, inicio)
         assert evaluacion.valida, evaluacion.bloqueos
         ac.subir_respaldo(empresa, apertura)
