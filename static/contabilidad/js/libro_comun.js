@@ -200,15 +200,11 @@
     // ---------------------------------------------------------------- la consulta del diario
 
     /* Los filtros que trae la URL de la página (`location.search`): solo los del diario (nunca `empresa`, que pone el
-       cliente común), sin vacíos. */
+       cliente común), sin vacíos. Con URLSearchParams, que no lanza: un «%» suelto (un enlace roto o escrito a mano) queda
+       como texto y, si llega a la API, vuelve como error de su campo; la página no se queda en «Cargando…». */
     function consultaDesde(busqueda) {
-        const texto = String(busqueda || '').replace(/^\?/, '');
         const consulta = {};
-        texto.split('&').forEach(function (par) {
-            if (!par) return;
-            const i = par.indexOf('=');
-            const clave = decodeURIComponent((i === -1 ? par : par.slice(0, i)).replace(/\+/g, ' '));
-            const valor = i === -1 ? '' : decodeURIComponent(par.slice(i + 1).replace(/\+/g, ' '));
+        new URLSearchParams(String(busqueda || '')).forEach(function (valor, clave) {
             if (FILTROS.indexOf(clave) !== -1 && valor.trim()) consulta[clave] = valor.trim();
         });
         return consulta;
@@ -228,6 +224,21 @@
         if (pagina && Number(pagina) > 1) consulta.pagina = String(pagina);
         consulta.por_pagina = String(POR_PAGINA);
         return consulta;
+    }
+
+    // Los campos del formulario de filtros del diario.
+    const CAMPOS_DEL_FORMULARIO = ['desde', 'hasta', 'tipo', 'cuenta'];
+
+    /* Los filtros que aplicó la última consulta buena (la `consulta` enviada y el rango que respondió la API, que pone
+       el mes en curso si no se eligió): `{desde, hasta, tipo, cuenta}`. La paginación repite estos, no lo que se haya
+       escrito en el formulario sin pulsar «Ver asientos», y los devuelve al formulario. */
+    function filtrosAplicados(consulta, datos) {
+        const aplicados = {};
+        CAMPOS_DEL_FORMULARIO.forEach(function (campo) {
+            const valor = (campo === 'desde' || campo === 'hasta') && datos && datos[campo] ? datos[campo] : consulta && consulta[campo];
+            aplicados[campo] = valor ? String(valor) : '';
+        });
+        return aplicados;
     }
 
     /* La consulta que queda en la URL de la página (sin `por_pagina`): así un enlace o «atrás» vuelve a lo mismo. */
@@ -257,10 +268,11 @@
         });
     }
 
-    /* La paginación de la respuesta, para los botones: `{pagina, paginas, anterior, siguiente, texto}`. */
+    /* La paginación de la respuesta, para los botones: `{pagina, paginas, anterior, siguiente, texto}`. Más allá de la
+       última página (una URL vieja o escrita a mano), «anterior» lleva a la última, no a la página de al lado. */
     function paginas(paginacion) {
         const p = paginacion || {pagina: 1, paginas: 1, total: 0};
-        return {pagina: p.pagina, paginas: p.paginas, anterior: p.pagina > 1 ? p.pagina - 1 : null,
+        return {pagina: p.pagina, paginas: p.paginas, anterior: p.pagina > 1 ? Math.min(p.pagina - 1, p.paginas) : null,
             siguiente: p.pagina < p.paginas ? p.pagina + 1 : null,
             texto: 'Página ' + p.pagina + ' de ' + p.paginas + ' · ' + plural(p.total || 0, 'asiento', 'asientos')};
     }
@@ -472,7 +484,8 @@
         textoDelOrigen: textoDelOrigen, enlaceDelOrigen: enlaceDelOrigen,
         cuadra: cuadra, tercero: tercero, documento: documento,
         mesDe: mesDe, consultaDelMayor: consultaDelMayor, consultaDelAsientoInicial: consultaDelAsientoInicial,
-        consultaDesde: consultaDesde, consultaDelDiario: consultaDelDiario, busquedaDe: busquedaDe, paginas: paginas,
+        consultaDesde: consultaDesde, consultaDelDiario: consultaDelDiario, filtrosAplicados: filtrosAplicados,
+        busquedaDe: busquedaDe, paginas: paginas,
         causas: causas,
         abre: abre, pasos: pasos, textoDeLaEtapa: textoDeLaEtapa, avisos: avisos, origenesSinPendientes: origenesSinPendientes,
         textoDeComprobacion: textoDeComprobacion, detalleDeComprobacion: detalleDeComprobacion

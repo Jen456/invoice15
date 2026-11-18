@@ -21,6 +21,7 @@
     const alEntrar = L.consultaDesde(window.location.search);
     const extra = {origen_tipo: alEntrar.origen_tipo, origen_id: alEntrar.origen_id};
     let ultima = null;   // la última respuesta buena (rango y paginación)
+    let aplicados = null;   // sus filtros (FpLibro.filtrosAplicados): los que repite la paginación
 
     function vaciar(nodo) {
         while (nodo.firstChild) nodo.removeChild(nodo.firstChild);
@@ -173,8 +174,13 @@
         if (!datos.asientos.length) {
             const sinInicio = L.causas(datos, funciones).some(function (c) { return c.codigo === 'inicio_sin_configurar'; });
             vacio.appendChild(n('p', {class: 'mb-0', text: datos.totales.asientos
-                ? 'Esta página ya no tiene asientos: vuelve a la primera.'
+                ? 'Esta página ya no tiene asientos.'
                 : 'No hay asientos del ' + f.fecha(datos.desde) + ' al ' + f.fecha(datos.hasta) + ' con estos filtros.'}));
+            if (datos.totales.asientos) {
+                // Una página más allá de la última (una URL vieja o escrita a mano): la primera de los mismos filtros.
+                vacio.appendChild(n('button', {type: 'button', class: 'btn btn-outline-secondary btn-sm mt-2',
+                    'data-fp-primera': true, text: 'Ir a la primera página', onclick: function () { aLaPagina(1); }}));
+            }
             if (sinInicio) {
                 vacio.appendChild(n('p', {class: 'mb-0 mt-2'}, ['El libro empieza con la apertura contable. ',
                     n('a', {href: fp.paginaUrl('apertura'), text: 'Ir a la apertura'})]));
@@ -209,8 +215,18 @@
         try {
             window.history.replaceState(null, '', window.location.pathname + L.busquedaDe(enLaUrl));
         } catch (_) { /* sin historial (vista previa): no importa */ }
+        aplicados = L.filtrosAplicados(consulta, r.datos);
         pintar(r.datos, consulta);
         if (enfocar) $('#fpDiarioAsientosTitulo').focus();
+    }
+
+    /* Otra página de la consulta que se está viendo: los filtros que aplicó la última respuesta buena vuelven al
+       formulario (lo escrito sin pulsar «Ver asientos» no cuenta) y se piden con esa página. */
+    function aLaPagina(numero) {
+        if (aplicados) {
+            Object.keys(aplicados).forEach(function (campo) { filtros[campo].value = aplicados[campo]; });
+        }
+        consultar(numero, true);
     }
 
     // ---------------------------------------------------------------- comprobación del libro
@@ -263,11 +279,11 @@
     });
     $('[data-fp-anterior]').addEventListener('click', function () {
         const p = L.paginas(ultima && ultima.paginacion);
-        if (p.anterior) consultar(p.anterior, true);
+        if (p.anterior) aLaPagina(p.anterior);
     });
     $('[data-fp-siguiente]').addEventListener('click', function () {
         const p = L.paginas(ultima && ultima.paginacion);
-        if (p.siguiente) consultar(p.siguiente, true);
+        if (p.siguiente) aLaPagina(p.siguiente);
     });
 
     ['desde', 'hasta', 'tipo'].forEach(function (campo) {

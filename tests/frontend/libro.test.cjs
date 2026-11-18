@@ -110,6 +110,11 @@ test('la consulta del diario sale de la URL sin la empresa y vuelve a la URL sin
         {tipo: 'apertura', desde: '2025-12-31', hasta: '2025-12-31'});
     assert.deepEqual(L.consultaDesde('origen_tipo=aplicacion_auxiliar&origen_id=4&pagina=2'),
         {origen_tipo: 'aplicacion_auxiliar', origen_id: '4', pagina: '2'});
+    // Un «%» suelto (enlace roto o editado a mano) no lanza URIError: queda como texto y el resto se lee.
+    assert.doesNotThrow(() => L.consultaDesde('?tipo=%&desde=2026-01-01'));
+    assert.equal(L.consultaDesde('?tipo=%&desde=2026-01-01').desde, '2026-01-01');
+    assert.deepEqual(L.consultaDesde('?origen_tipo=aplicacion%5Fauxiliar&origen_id=4&concepto=a+b&cuenta=+'),
+        {origen_tipo: 'aplicacion_auxiliar', origen_id: '4'});
     const consulta = L.consultaDelDiario({desde: '2026-01-01', hasta: '', tipo: 'manual', cuenta: '3'},
         {origen_tipo: undefined, origen_id: '4'}, 2);
     assert.deepEqual(consulta, {desde: '2026-01-01', tipo: 'manual', cuenta: '3', origen_id: '4', pagina: '2', por_pagina: '50'});
@@ -124,6 +129,16 @@ test('la paginación dice dónde se está y qué botones valen', () => {
         {pagina: 1, paginas: 3, anterior: null, siguiente: 2, texto: 'Página 1 de 3 · 120 asientos'});
     assert.deepEqual(L.paginas({pagina: 3, por_pagina: 50, total: 120, paginas: 3}).anterior, 2);
     assert.equal(L.paginas({pagina: 1, por_pagina: 50, total: 1, paginas: 1}).texto, 'Página 1 de 1 · 1 asiento');
+    // Más allá de la última (una URL vieja o escrita a mano): «anterior» lleva a la última, no a la 39 de 2.
+    assert.deepEqual(L.paginas({pagina: 40, por_pagina: 50, total: 55, paginas: 2}),
+        {pagina: 40, paginas: 2, anterior: 2, siguiente: null, texto: 'Página 40 de 2 · 55 asientos'});
+});
+
+test('la paginación repite los filtros que aplicó la última respuesta, con el rango que respondió la API', () => {
+    assert.deepEqual(L.filtrosAplicados({tipo: 'manual', cuenta: '3', pagina: '2', por_pagina: '50', origen_id: '4'},
+        {desde: '2026-11-01', hasta: '2026-11-30'}), {desde: '2026-11-01', hasta: '2026-11-30', tipo: 'manual', cuenta: '3'});
+    assert.deepEqual(L.filtrosAplicados({desde: '2026-02-01', hasta: '2026-02-28', por_pagina: '50'},
+        {desde: '2026-02-01', hasta: '2026-02-28'}), {desde: '2026-02-01', hasta: '2026-02-28', tipo: '', cuenta: ''});
 });
 
 test('las causas de provisional llevan a la página donde se resuelven, si el rol la abre', () => {
@@ -407,4 +422,64 @@ test('la ficha (asiento.js) pinta «Reversar» solo en el asiento que lo admite 
         }
         if (!boton) assert.equal(p.$('[data-fp-reverso]').hidden, true, caso);
     }
+});
+
+// GET diario/ de mentira: 55 asientos en dos páginas; más allá de la segunda, ninguno.
+function diarioDe(ruta, consulta) {
+    if (ruta === 'cuentas/') return {ok: true, datos: {cuentas: []}};
+    const pagina = Number(consulta.pagina || 1);
+    return {ok: true, datos: {desde: consulta.desde || '2026-11-01', hasta: consulta.hasta || '2026-11-30',
+        asientos: pagina <= 2 ? [asiento({id: pagina})] : [], totales: {debe: '1.00', haber: '1.00', asientos: 55},
+        provisional: false, causas: [], causas_detalle: [], paginacion: {pagina, por_pagina: 50, total: 55, paginas: 2}}};
+}
+
+const delDiario = p => p.pedidos.filter(x => x.ruta === 'diario/').map(x => x.consulta);
+
+test('el diario pasa de página con los filtros de la consulta que se ve, no con lo escrito sin enviar', async () => {
+    const p = pantalla('diario.js', {busqueda: '?desde=2026-02-01&hasta=2026-02-28', responder: diarioDe});
+    await sinPendientes();
+    assert.deepEqual(delDiario(p), [{desde: '2026-02-01', hasta: '2026-02-28', por_pagina: '50'}]);
+    const filtros = p.$('[data-fp-filtros]');
+    filtros.desde.value = '2026-01-01';   // escrito sin pulsar «Ver asientos»
+    filtros.tipo.value = 'manual';
+    p.$('[data-fp-siguiente]').click();
+    await sinPendientes();
+    assert.deepEqual(delDiario(p).at(-1), {desde: '2026-02-01', hasta: '2026-02-28', pagina: '2', por_pagina: '50'});
+    assert.equal(filtros.desde.value, '2026-02-01');   // el formulario vuelve a decir lo que se ve
+    assert.equal(filtros.tipo.value, '');
+    assert.equal(p.ventana.url, '/contabilidad/diario/?desde=2026-02-01&hasta=2026-02-28&pagina=2');
+    filtros.hasta.value = '2026-03-31';
+    p.$('[data-fp-anterior]').click();
+    await sinPendientes();
+    assert.deepEqual(delDiario(p).at(-1), {desde: '2026-02-01', hasta: '2026-02-28', por_pagina: '50'});
+});
+
+test('más allá de la última página del diario se puede volver: a la primera o, con «anterior», a la última', async () => {
+    const p = pantalla('diario.js', {busqueda: '?desde=2026-02-01&hasta=2026-02-28&pagina=40', responder: diarioDe});
+    await sinPendientes();
+    const vacio = p.$('[data-fp-vacio]');
+    assert.equal(vacio.hidden, false);
+    assert.match(vacio.textContent, /Esta página ya no tiene asientos/);
+    const [primera] = vacio.buscar(e => e.getAttribute('data-fp-primera') !== null);
+    assert.ok(primera, 'sin botón para ir a la primera página');
+    assert.equal(primera.textContent, 'Ir a la primera página');
+    primera.click();
+    await sinPendientes();
+    assert.deepEqual(delDiario(p).at(-1), {desde: '2026-02-01', hasta: '2026-02-28', por_pagina: '50'});
+    const otra = pantalla('diario.js', {busqueda: '?desde=2026-02-01&hasta=2026-02-28&pagina=40', responder: diarioDe});
+    await sinPendientes();
+    otra.$('[data-fp-anterior]').click();
+    await sinPendientes();
+    assert.equal(delDiario(otra).at(-1).pagina, '2');
+});
+
+test('un «%» suelto en la dirección del diario no deja la página en «Cargando…»', async () => {
+    let p;
+    assert.doesNotThrow(() => {
+        p = pantalla('diario.js', {busqueda: '?desde=2026-01-01&hasta=2026-01-31&tipo=%', responder: diarioDe});
+    });
+    await sinPendientes();
+    assert.equal(delDiario(p).length, 1);
+    assert.equal(delDiario(p)[0].desde, '2026-01-01');
+    assert.equal(p.$('[data-fp-cargando]').hidden, true);
 });
