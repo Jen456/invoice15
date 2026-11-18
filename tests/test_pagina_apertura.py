@@ -34,7 +34,7 @@ from django.urls import resolve
 from core.contabilidad import apertura as servicio
 from core.contabilidad import apertura_importar, cobertura, inicio_contable, vistas_apertura, vistas_cuentas
 from core.contabilidad.modelos_apertura import FUENTES, MODOS_INVENTARIO, RESULTADOS_EJERCICIO
-from core.contabilidad.models import Apertura, Asiento
+from core.contabilidad.models import Apertura, Asiento, ImportacionApertura, LineaApertura
 from core.tenancy.context import company_context
 from core.tenancy.models import ROLE_ACCOUNTANT, ROLE_OWNER, ROLE_READONLY, Membership
 from tests import ayudas_contables as ac
@@ -253,6 +253,26 @@ class TestPlantilla:
         assert guion.index('raiz.fpEstado = detalle') < guion.index("new CustomEvent('fp-apertura:estado'")
         assert re.search(r'function irA\(.*?publicar\(\);', guion, re.S)
 
+    def test_repintar_y_enlazar_como_lo_comprobo_el_navegador(self):
+        """Guardas de lo que solo se ve en un navegador (registros-u2/navegador/revision_u2.mjs lo comprueba de verdad):
+        - REV-U2-2: al rehacer las filas del lote se vuelve a enfocar por su id el control que tenía el foco, y el cambio de
+          cuenta repinta después de que el Tab mueva el foco (se pinta ya antes de enviar, para no borrar las marcas);
+        - REV-U2-3: anular un respaldo olvida la validación (anular no cambia la versión) y el paso 4 vuelve a validar;
+        - REV-U2-7: el diario, el mayor y el balance del asiento inicial van con el rango del corte, y «Registrar un asiento
+          manual» pasa por `siguiente` con la acción `registrar`."""
+        guion = re.sub(r'/\*.*?\*/|//[^\n]*', '', PANTALLA.read_text(encoding='utf-8'), flags=re.S)
+        pintar = re.search(r'function pintarLote\(\) \{(.*?)\n    \}\n', guion, re.S).group(1)
+        assert pintar.index('formMapear.contains(activo)') < pintar.index("vaciar($('tbody[data-lista=\"filas\"]'") < pintar.index('.focus()')
+        cambio = re.search(r"campo\.name === 'cuenta_id'\) \{(.*?)\n        \}", guion, re.S).group(1)
+        assert 'repintarLoteDespues()' in cambio and 'pintarLote()' not in cambio
+        assert re.search(r'fp\.ocupado\(formMapear, async function \(\) \{\s*repintarLoteYa\(\);', guion)
+        anular = re.search(r"Respaldo anulado: el archivo se conserva con su motivo\.'.*?await cargar\('revisar'\);", guion, re.S).group(0)
+        assert 'estado.validacion = null;' in anular
+        for pagina in ('diario', 'mayor', 'balance'):
+            assert f"fp.paginaUrl('{pagina}', {{}}, consulta)" in guion, pagina
+        assert "siguiente('asientos_manuales', 'asiento_nuevo', 'Registrar un asiento manual', 'registrar')" in guion
+        assert "paginaUrl('asiento_nuevo')" not in guion
+
     @con_node
     def test_valores_del_modelo(self):
         assert [tuple(p) for p in js('A.FUENTES')] == list(FUENTES)
@@ -428,6 +448,42 @@ class TestSaldos:
         archivos = leer(client, empresa, f'apertura/{apertura_["id"]}/').json()['archivos']
         assert [a['estado'] for a in archivos if a['clase'] == 'importacion'] == ['aplicado']
         assert js(f'A.necesitaExcepcion({j(datos["apertura"])}, {j(archivos)})') is True   # el archivo de saldos no respalda
+
+    def test_solo_se_ofrece_el_ultimo_archivo_de_saldos_sin_llevar(self, client, empresa):
+        """REV-U2-1 y REV-U2-4, con los `archivos` reales de GET apertura/<id>/: lo que la pantalla ofrece volver a revisar
+        y llevar (`A.lotePendiente`) y lista como archivo de saldos (`A.lotesDeSaldos`). Un archivo que quedó sin llevar
+        deja de ofrecerse cuando se lleva uno más reciente (llevarlo sustituiría las líneas); un lote de auxiliares (el que
+        sube P1, `tipo='auxiliares'`, aquí escrito por ORM) no es de saldos: mapear no lo admite."""
+        cuentas = ac.plan_minimo(empresa)
+        entrar(client, empresa)
+        apertura_ = crear(client, empresa, SALDOS).json()['apertura']
+        importar, detalle = f'apertura/{apertura_["id"]}/importar/', f'apertura/{apertura_["id"]}/'
+        viejo = subir(client, empresa, importar, BALANCE, 'balance-2025.csv', tipo='saldos').json()['lote']
+        assert js(f'A.lotePendiente({j(leer(client, empresa, detalle).json()["archivos"])}).id') == viejo['id']
+        nuevo = subir(client, empresa, importar, BALANCE, 'balance-2025.csv', tipo='saldos').json()['lote']
+        locales = {2: {'omitir': True, 'motivo': 'Subtotal del grupo ACTIVO'}, 8: {'cuenta_id': cuentas['resultados'].pk}}
+        armado = js(f'A.decisionesDelLote({j(locales)})')
+        llevado = enviar(client, empresa, f'apertura/{apertura_["id"]}/mapear/', {
+            'version': apertura_['version'], 'lote_id': nuevo['id'], 'decisiones': armado['decisiones']})
+        assert llevado.status_code == 200, llevado.json()
+        archivos = leer(client, empresa, detalle).json()['archivos']
+        assert [(a['id'], a['estado']) for a in js(f'A.lotesDeSaldos({j(archivos)})')] == [(nuevo['id'], 'aplicado'),
+                                                                                           (viejo['id'], 'vista_previa')]
+        assert js(f'A.lotePendiente({j(archivos)})') is None
+        pequeno = subir(client, empresa, importar, 'Código;Nombre;Debe;Haber\r\n1.1.01;Caja;100,00;\r\n'.encode(), 'saldos-pequeno.csv',
+                        tipo='saldos').json()['lote']
+        with company_context(empresa):
+            linea = LineaApertura.objects.get(apertura_id=apertura_['id'], cuenta=cuentas['clientes'], retirada=False)
+            auxiliar = ImportacionApertura.objects.create(
+                company=empresa, apertura_id=apertura_['id'], tipo='auxiliares', naturaleza='cliente', linea=linea,
+                nombre='cartera-clientes.csv', tamano=120, sha256='0' * 64, clave='u2-auxiliares-clientes')
+        archivos = leer(client, empresa, detalle).json()['archivos']
+        assert (archivos[0]['id'], archivos[0]['tipo'], archivos[0]['estado']) == (auxiliar.pk, 'auxiliares', 'vista_previa')
+        assert js(f'A.lotePendiente({j(archivos)}).id') == pequeno['id']
+        assert auxiliar.pk not in [a['id'] for a in js(f'A.lotesDeSaldos({j(archivos)})')]
+        r = enviar(client, empresa, f'apertura/{apertura_["id"]}/mapear/', {
+            'version': llevado.json()['apertura']['version'], 'lote_id': auxiliar.pk, 'decisiones': []})
+        assert r.status_code == 404   # «Llevar a la apertura» con el de auxiliares: por eso no se ofrece
 
     def test_otras_columnas_y_un_control_en_una_fila(self, client, empresa):
         ac.plan_minimo(empresa)

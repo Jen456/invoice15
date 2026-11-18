@@ -114,6 +114,46 @@ test('captura directa: el conjunto completo, importes como se escribieron y vac�
     ]);
 });
 
+test('captura directa: una fila vacía se marca en su posición y no se envía (REV-U2-5)', () => {
+    const elegibles = [{id: 3, codigo: '1.1.02', nombre: 'Bancos', tipo: 'movimiento', activa: true},
+        {id: 11, codigo: '3.1.01', nombre: 'Capital social', tipo: 'movimiento', activa: true}];
+    assert.equal(A.filaVacia({}), true, 'la que añade «Añadir una cuenta»');
+    assert.equal(A.filaVacia({cuenta_texto: '  ', rubro: '', debe: ' ', haber: '', es_resultado_ejercicio: true}), true);
+    assert.equal(A.filaVacia({rubro: 'Sin cuenta todavía'}), false, 'una línea sin cuenta con su rubro sí va (queda pendiente)');
+    assert.equal(A.filaVacia({debe: '0'}), false);
+    const revision = A.revisarCaptura([
+        {cuenta_texto: '1.1.02 · Bancos', rubro: 'Bancos', debe: '5.000,00', haber: ''},
+        {},
+        {cuenta_texto: '', rubro: 'Sin cuenta', debe: '', haber: '10'},
+        {cuenta_texto: '3.1.01', rubro: '', debe: '', haber: '5.000,00'},
+        {cuenta_texto: '', rubro: '', debe: '', haber: ''}
+    ], elegibles);
+    assert.deepEqual(revision.errores, {'lineas.1.cuenta_id': ['Fila vacía: escribe la cuenta o quítala.'],
+        'lineas.4.cuenta_id': ['Fila vacía: escribe la cuenta o quítala.']}, 'en la posición de la tabla');
+    assert.equal(revision.desconocidas, 0, 'una fila vacía no es una cuenta desconocida: no hace volver a leer la lista');
+    assert.deepEqual(revision.filas.map(f => f.cuenta_id), [3, null, null, 11, null]);
+    assert.deepEqual(A.revisarCaptura([{cuenta_texto: '1.1.02', rubro: 'Bancos', debe: '1', haber: ''},
+        {cuenta_texto: '', rubro: 'Pendiente', debe: '', haber: ''}], elegibles).errores, {});
+});
+
+test('cuentas escritas que no están en la lista: error en su fila y cuántas son, para volver a leerla (REV-U2-6)', () => {
+    const antes = [{id: 3, codigo: '1.1.02', nombre: 'Bancos', tipo: 'movimiento', activa: true}];
+    const despues = antes.concat([{id: 40, codigo: '3.9.99', nombre: 'Utilidades de años anteriores', tipo: 'movimiento', activa: true}]);
+    const captura = [{cuenta_texto: '3.9.99', rubro: 'Utilidades', debe: '', haber: '1000'}, {cuenta_texto: '1.1.02', debe: '1', haber: ''}];
+    const vieja = A.revisarCaptura(captura, antes);
+    assert.equal(vieja.desconocidas, 1);
+    assert.deepEqual(vieja.errores, {'lineas.0.cuenta_id': ['Elige una cuenta de movimiento de la lista (código · nombre).']});
+    const nueva = A.revisarCaptura(captura, despues);
+    assert.deepEqual([nueva.desconocidas, nueva.errores, nueva.filas.map(f => f.cuenta_id)], [0, {}, [40, 3]],
+        'con la lista vuelta a leer, la cuenta creada en otra pestaña se acepta');
+    const decisiones = {2: {omitir: true, motivo: 'Subtotal'}, 8: {cuenta_texto: '3.9.99'}, 9: {cuenta_texto: '1.1.02 · Bancos'},
+        10: {cuenta_texto: ''}};
+    assert.deepEqual(A.cuentasDeLasDecisiones(decisiones, A.cuentasElegibles(antes)), {ids: {8: null, 9: 3, 10: null},
+        errores: {'filas.8.cuenta_id': ['Elige una cuenta de movimiento de la lista (código · nombre).']}, desconocidas: 1});
+    assert.deepEqual(A.cuentasDeLasDecisiones(decisiones, A.cuentasElegibles(despues)), {ids: {8: 40, 9: 3, 10: null}, errores: {},
+        desconocidas: 0});
+});
+
 test('decisiones de un lote: por fila, ordenadas, y sus errores vuelven a su fila', () => {
     const {decisiones, posiciones} = A.decisionesDelLote({
         8: {cuenta_id: 12},
@@ -176,6 +216,38 @@ test('respaldo: la excepción hace falta solo con saldos y sin respaldo vigente'
     assert.equal(A.necesitaExcepcion({...BORRADOR, sin_saldos: true}, []), false, 'sin saldos no hay nada que respaldar');
     assert.equal(A.necesitaExcepcion(null, []), false);
     assert.deepEqual(A.respaldosVigentes([lote, vigente, anulado]), [vigente]);
+});
+
+test('archivos de saldos: los de auxiliares no lo son y solo se ofrece el más reciente sin llevar (REV-U2-1 y REV-U2-4)', () => {
+    // `archivos[]` de GET apertura/<id>/: del más reciente al más antiguo, lotes y respaldos juntos (C6-A §6.6)
+    const lote = (id, tipo, estado, subido_en) => ({clase: 'importacion', id, tipo, estado, nombre: `lote-${id}.csv`, subido_en});
+    const auxiliares = lote(9, 'auxiliares', 'vista_previa', '2026-11-18T16:20:00.000000+00:00');
+    const respaldo = {clase: 'respaldo', id: 50, estado: 'vigente', subido_en: '2026-11-18T16:19:00.000000+00:00'};
+    const sinLlevar = lote(3, 'saldos', 'vista_previa', '2026-11-18T16:15:00.000000+00:00');
+    const llevado = lote(2, 'saldos', 'aplicado', '2026-11-18T16:10:00.000000+00:00');
+    const viejo = lote(1, 'saldos', 'vista_previa', '2026-11-18T16:05:00.000000+00:00');
+    assert.deepEqual(A.lotesDeSaldos([auxiliares, respaldo, sinLlevar, llevado, viejo]).map(a => a.id), [3, 2, 1]);
+    assert.equal(A.lotePendiente([auxiliares, respaldo, sinLlevar, llevado, viejo]).id, 3, 'el de saldos, no el de auxiliares');
+    assert.equal(A.lotePendiente([{...auxiliares, estado: 'aplicado'}, respaldo, llevado, viejo]), null,
+        'llevado uno más reciente, el viejo sin llevar ya no se ofrece');
+    assert.equal(A.lotePendiente([auxiliares]), null, 'un lote de auxiliares solo no es un archivo de saldos por llevar');
+    assert.equal(A.lotePendiente([viejo, sinLlevar]).id, 3, 'el más reciente por su fecha, aunque llegue en otro orden');
+    assert.equal(A.lotePendiente([viejo, llevado]), null);
+    assert.equal(A.lotePendiente([lote(4, 'saldos', 'descartado', '2026-11-18T16:30:00.000000+00:00'), viejo]), null);
+    assert.equal(A.lotePendiente(undefined), null);
+    assert.equal(A.necesitaExcepcion(BORRADOR, [auxiliares, sinLlevar]), true, 'ningún lote es respaldo');
+});
+
+test('lo que sigue al asiento inicial: enlace solo con la función disponible y, si se pide, con la acción del rol (REV-U2-7)', () => {
+    const manuales = {estado: 'disponible', texto: null, acciones: {ver: true, registrar: true, confirmar: true, reversar: true}};
+    assert.deepEqual(A.siguientePaso(manuales, 'registrar'), {enlace: true, nota: ''});
+    const consulta = {...manuales, acciones: {ver: true, registrar: false, confirmar: false, reversar: false}};
+    assert.deepEqual(A.siguientePaso(consulta, 'registrar'), {enlace: false, nota: 'tu perfil o el plan solo permiten consultarlo.'},
+        'a Consulta (o con el plan vencido) no se le ofrece «Registrar»');
+    assert.deepEqual(A.siguientePaso(consulta), {enlace: true, nota: ''}, 'sin acción pedida basta con que esté disponible (cartera)');
+    const pendiente = {estado: 'modulo_pendiente', texto: 'El registro de asientos manuales está en construcción.', acciones: {ver: false}};
+    assert.deepEqual(A.siguientePaso(pendiente, 'registrar'), {enlace: false, nota: pendiente.texto});
+    assert.deepEqual(A.siguientePaso(undefined, 'registrar'), {enlace: false, nota: 'todavía no disponible.'});
 });
 
 test('confirmar: el cuerpo, las cuentas aceptadas una por una y el motivo de la excepción', () => {

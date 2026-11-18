@@ -241,12 +241,15 @@
         }
     }
 
-    async function cuentas() {
-        if (estado.cuentas) return estado.cuentas;
+    /* La lista de cuentas para elegir (GET cuentas/), leída una vez; `otraVez` la vuelve a leer (una cuenta escrita que no
+       está en la lista pudo crearse, activarse o pasar a ser de movimiento en otra pestaña: REV-U2-6). Mientras tanto, y si
+       esa lectura falla, sigue valiendo la que había. */
+    async function cuentas(otraVez) {
+        if (estado.cuentas && !otraVez) return estado.cuentas;
         const r = await fp.leer(A.ruta('cuentas'));
         if (!r.ok) {
             fallo(r);
-            return [];
+            return estado.cuentas || [];
         }
         estado.cuentas = r.datos.cuentas || [];
         const lista = $('#apCuentas', document);
@@ -472,15 +475,13 @@
     }
 
     /* Un archivo de saldos subido y todavía sin llevar a la apertura (se salió de la página entre tanto): se puede volver
-       a revisar con GET apertura/importar/<lote>/. */
+       a revisar con GET apertura/importar/<lote>/. Solo el más reciente de saldos (FpApertura.lotePendiente): ni uno
+       anterior al que se llevó ni un lote de auxiliares. */
     function pintarLotePendiente() {
         const caja = vaciar($('[data-fp-lote-pendiente]'));
-        const pendientes = ((estado.detalle && estado.detalle.archivos) || []).filter(function (a) {
-            return a.clase === 'importacion' && a.estado === 'vista_previa';
-        });
-        caja.hidden = !pendientes.length || !!estado.lote || !puede().mapear;
+        const ultimo = A.lotePendiente(estado.detalle && estado.detalle.archivos);
+        caja.hidden = !ultimo || !!estado.lote || !puede().mapear;
         if (caja.hidden) return;
-        const ultimo = pendientes[0];
         caja.appendChild(nodo('span', {text: 'Hay un archivo de saldos subido y sin llevar a la apertura: ' + ultimo.nombre + ' (' + fechaHora(ultimo.subido_en) + '). '}));
         caja.appendChild(nodo('button', {type: 'button', class: 'btn btn-outline-secondary btn-sm', text: 'Revisarlo', onclick: async function () {
             const r = await fp.leer(A.ruta('lote', ultimo.id));
@@ -643,11 +644,17 @@
         const visibles = filasVisibles();
         const paginas = Math.max(1, Math.ceil(visibles.length / POR_PAGINA_LOTE));
         estado.paginaLote = Math.min(estado.paginaLote, paginas);
+        // Las filas se rehacen: el control que tenía el foco se vuelve a enfocar por su id (con teclado, quien corrige la
+        // fila 80 no vuelve al principio de la tabla; REV-U2-2).
+        const activo = document.activeElement;
+        const foco = activo && activo.id && formMapear.contains(activo) ? activo.id : '';
         const cuerpo = vaciar($('tbody[data-lista="filas"]', formMapear));
         visibles.slice((estado.paginaLote - 1) * POR_PAGINA_LOTE, estado.paginaLote * POR_PAGINA_LOTE).forEach(function (fila) {
             cuerpo.appendChild(filaDelLote(fila, editable));
         });
         if (!visibles.length) cuerpo.appendChild(nodo('tr', {}, [nodo('td', {colspan: '7', text: 'Ninguna fila tiene nada que corregir.'})]));
+        const enfocar = foco ? document.getElementById(foco) : null;
+        if (enfocar && enfocar !== document.activeElement) enfocar.focus();
         paginador($('[data-fp-paginas-lote]'), estado.paginaLote, paginas, visibles.length, function (p) {
             estado.paginaLote = p;
             pintarLote();
@@ -701,9 +708,28 @@
             d.cuenta_texto = campo.value;
             const id = A.resolverCuenta(campo.value, A.cuentasElegibles(estado.cuentas));
             d.cuenta_id = id || null;
-            pintarLote();
+            // Después de que el Tab mueva el foco: así se vuelve a enfocar el control siguiente, no este.
+            repintarLoteDespues();
         }
     });
+
+    let repintarLote = 0;
+    function repintarLoteDespues() {
+        clearTimeout(repintarLote);
+        repintarLote = setTimeout(function () {
+            repintarLote = 0;
+            pintarLote();
+        }, 0);
+    }
+
+    /* Lo que quedó por repintar se pinta ya (antes de enviar: un repintado posterior borraría las marcas de error). */
+    function repintarLoteYa() {
+        if (!repintarLote) return;
+        clearTimeout(repintarLote);
+        repintarLote = 0;
+        pintarLote();
+    }
+
     formMapear.addEventListener('input', function (evento) {
         const campo = evento.target, tr = campo.closest('tr[data-fila]');
         if (!tr) return;
@@ -720,19 +746,12 @@
     formMapear.addEventListener('submit', function (evento) {
         evento.preventDefault();
         fp.ocupado(formMapear, async function () {
+            repintarLoteYa();
             fp.quitarErrores(formMapear);
-            await cuentas();
-            const elegibles = A.cuentasElegibles(estado.cuentas);
-            const locales = {};
-            Object.keys(estado.decisiones).forEach(function (fila) {
-                const d = Object.assign({}, estado.decisiones[fila]);
-                if (d.cuenta_texto !== undefined) {
-                    const id = A.resolverCuenta(d.cuenta_texto, elegibles);
-                    if (id === null) locales['filas.' + fila + '.cuenta_id'] = ['Elige una cuenta de movimiento de la lista (código · nombre).'];
-                    d.cuenta_id = id || null;
-                }
-                estado.decisiones[fila].cuenta_id = d.cuenta_id;
-            });
+            let revision = A.cuentasDeLasDecisiones(estado.decisiones, A.cuentasElegibles(await cuentas()));
+            if (revision.desconocidas) revision = A.cuentasDeLasDecisiones(estado.decisiones, A.cuentasElegibles(await cuentas(true)));
+            Object.keys(revision.ids).forEach(function (fila) { estado.decisiones[fila].cuenta_id = revision.ids[fila]; });
+            const locales = revision.errores;
             if (Object.keys(locales).length) {
                 estado.erroresLote = locales;
                 estado.verFilas = 'corregir';
@@ -847,20 +866,15 @@
         fp.ocupado(formCapturar, async function () {
             fp.quitarErrores(formCapturar);
             leerCaptura();
-            await cuentas();
-            const elegibles = A.cuentasElegibles(estado.cuentas);
-            const locales = {};
-            const filas = estado.captura.map(function (fila, i) {
-                const id = A.resolverCuenta(fila.cuenta_texto, elegibles);
-                if (id === null) locales['lineas.' + i + '.cuenta_id'] = ['Elige una cuenta de movimiento de la lista (código · nombre).'];
-                return Object.assign({}, fila, {cuenta_id: id || null});
-            });
-            if (Object.keys(locales).length) {
-                const sueltos = fp.pintarErrores(formCapturar, locales);
-                fp.avisar('Revisa las cuentas marcadas.', 'error', {detalle: sueltos});
+            // Las filas vacías y las cuentas que no son de la lista se marcan en su fila sin enviar nada (REV-U2-5 y 6).
+            let revision = A.revisarCaptura(estado.captura, A.cuentasElegibles(await cuentas()));
+            if (revision.desconocidas) revision = A.revisarCaptura(estado.captura, A.cuentasElegibles(await cuentas(true)));
+            if (Object.keys(revision.errores).length) {
+                const sueltos = fp.pintarErrores(formCapturar, revision.errores);
+                fp.avisar('Revisa las filas marcadas: no se guardó nada.', 'error', {detalle: sueltos});
                 return;
             }
-            const r = await fp.enviar(A.ruta('mapear', apertura().id), {version: apertura().version, lineas: A.lineasDeCaptura(filas)});
+            const r = await fp.enviar(A.ruta('mapear', apertura().id), {version: apertura().version, lineas: A.lineasDeCaptura(revision.filas)});
             if (r.ok) {
                 estado.captura = null;
                 const a = r.datos.apertura;
@@ -1137,7 +1151,7 @@
         const lista = vaciar($('[data-fp-respaldos]'));
         const archivos = (estado.detalle && estado.detalle.archivos) || [];
         const respaldos = archivos.filter(function (a) { return a.clase === 'respaldo'; });
-        const lotes = archivos.filter(function (a) { return a.clase === 'importacion'; });
+        const lotes = A.lotesDeSaldos(archivos);   // los de auxiliares detallan los saldos: los lista U4
         const acciones = puede();
         if (!respaldos.length) lista.appendChild(nodo('li', {class: 'ap-nota', text: 'Todavía no hay ningún respaldo.'}));
         respaldos.forEach(function (r) {
@@ -1179,6 +1193,7 @@
                 const r = await fp.enviar(A.ruta('respaldo_anular', id), {motivo: form.elements.motivo.value});
                 if (r.ok) {
                     fp.avisar('Respaldo anulado: el archivo se conserva con su motivo.', 'exito');
+                    estado.validacion = null;   // anular no cambia la versión: sin esto quedaría la validación con el respaldo (REV-U2-3)
                     await cargar('revisar');
                     return;
                 }
@@ -1398,10 +1413,12 @@
         });
     }
 
-    function siguiente(codigo, pagina, texto) {
+    /* `accion`: la de escritura que exige el enlace (FpApertura.siguientePaso), para no ofrecer «Registrar» a Consulta. */
+    function siguiente(codigo, pagina, texto, accion) {
         const f = funcionesVivas()[codigo] || funciones[codigo] || {};
-        return nodo('li', {}, f.estado === 'disponible' ? [nodo('a', {href: fp.paginaUrl(pagina), text: texto})]
-            : [nodo('span', {text: texto + ': '}), nodo('small', {text: f.texto || 'todavía no disponible.'})]);
+        const destino = A.siguientePaso(f, accion);
+        return nodo('li', {}, destino.enlace ? [nodo('a', {href: fp.paginaUrl(pagina), text: texto})]
+            : [nodo('span', {text: texto + ': '}), nodo('small', {text: destino.nota})]);
     }
 
     function pintarResultado() {
@@ -1422,13 +1439,13 @@
         caja.appendChild(nodo('div', {class: 'fp-work-actions'}, [
             asiento ? nodo('a', {class: 'btn btn-primary', href: fp.paginaUrl('asiento', {id: asiento.id}), text: 'Ver el asiento inicial'}) : null,
             nodo('a', {class: 'btn btn-outline-secondary', href: fp.paginaUrl('diario', {}, consulta), text: 'Libro diario del corte'}),
-            nodo('a', {class: 'btn btn-outline-secondary', href: fp.paginaUrl('mayor'), text: 'Libro mayor'}),
+            nodo('a', {class: 'btn btn-outline-secondary', href: fp.paginaUrl('mayor', {}, consulta), text: 'Libro mayor'}),
             nodo('a', {class: 'btn btn-outline-secondary', href: fp.paginaUrl('balance', {}, consulta), text: 'Balance de comprobación'})]));
         caja.appendChild(nodo('div', {class: 'ap-rejilla'}, [
             nodo('section', {class: 'ap-tarjeta'}, [nodo('h3', {text: 'Lo que sigue'}), nodo('ul', {class: 'ap-lista'}, [
                 siguiente('cartera_inicial', 'cartera', 'Cobrar o pagar la cartera inicial'),
                 siguiente('historico', 'historico', 'Documentos anteriores al corte (respaldo y detalle, sin duplicar)'),
-                nodo('li', {}, [nodo('a', {href: fp.paginaUrl('asiento_nuevo'), text: 'Registrar un asiento manual'})])]),
+                siguiente('asientos_manuales', 'asiento_nuevo', 'Registrar un asiento manual', 'registrar')]),
                 nodo('p', {class: 'ap-nota', text: 'Las ventas, compras y cobros ordinarios todavía no generan asientos: los rangos posteriores al corte salen provisionales.'})]),
             nodo('section', {class: 'ap-tarjeta'}, [nodo('h3', {text: 'Cobertura de la apertura'}), tablaDeCobertura(estado.datos.cobertura)])]));
         if (confirmada) {

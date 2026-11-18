@@ -1,9 +1,10 @@
 /* Lógica sin DOM del asistente de «Apertura contable» (recorrido contable, paquete U2): las rutas de la API que consume,
    los pasos del asistente y cuál se abre, los textos de los valores del modelo, el cuerpo de cada envío (crear, cambiar
    el encabezado, captura directa, mapear desde un lote con las decisiones por fila, confirmar con su respaldo o con la
-   excepción), la traducción de los errores de una decisión a su fila, la revisión de un archivo antes de subirlo y lo que
-   dice la apertura de su respaldo. La usa apertura.js (`window.FpApertura`); con Node la prueba
-   tests/frontend/apertura.test.cjs.
+   excepción), la traducción de los errores de una decisión a su fila, lo que se revisa de la captura y de las cuentas
+   escritas antes de enviar, la revisión de un archivo antes de subirlo, qué archivo de saldos se puede volver a abrir, lo
+   que dice la apertura de su respaldo y qué enlaces de «Lo que sigue» se ofrecen. La usa apertura.js
+   (`window.FpApertura`); con Node la prueba tests/frontend/apertura.test.cjs.
 
    Aquí no hay ninguna regla contable: las decide el servidor (core/contabilidad/apertura.py, apertura_importar.py,
    inicio_contable.py y respaldo_exigido.py; contrato C6-A §6). Lo que se calcula aquí es presentación o la forma del
@@ -81,6 +82,8 @@
     const BLOQUEOS_DEL_PLAN = ['cuenta_de_grupo', 'cuenta_inactiva', 'cuenta_sin_clase', 'cuenta_no_aplica'];
     const MOTIVO_EXCEPCION_MIN = 20, MOTIVO_EXCEPCION_MAX = 500;   // respaldo_exigido.MOTIVO_MIN / MOTIVO_MAX
     const MB = 1024 * 1024;
+    const TEXTO_CUENTA_FUERA = 'Elige una cuenta de movimiento de la lista (código · nombre).';
+    const TEXTO_FILA_VACIA = 'Fila vacía: escribe la cuenta o quítala.';
 
     function ruta(nombre, id) {
         const plantilla = RUTAS[nombre];
@@ -232,6 +235,54 @@
         return cambios;
     }
 
+    /* Una fila de la captura sin cuenta, rubro, debe ni haber (la que se añadió y nadie llenó): no se envía como una línea
+       sin cuenta y con el importe pendiente; se marca para escribirla o quitarla (REV-U2-5). */
+    function filaVacia(fila) {
+        return !limpio(fila.cuenta_texto) && !limpio(fila.rubro) && !limpio(fila.debe) && !limpio(fila.haber);
+    }
+
+    /* Lo que se revisa de la captura antes de enviarla (el servidor lo vuelve a revisar todo), con los errores en la
+       posición de la tabla (`lineas.<i>.cuenta_id`, la misma que traen los errores de mapear): cada fila con su `cuenta_id`
+       resuelto de lo escrito (`cuenta_texto`), las filas vacías y las cuentas que no son de la lista `elegibles`.
+       `desconocidas`: cuántas cuentas escritas no están en la lista (quien envía vuelve a leerla una vez: pudo crearse o
+       activarse en otra pestaña, REV-U2-6). */
+    function revisarCaptura(filas, elegibles) {
+        const errores = {};
+        let desconocidas = 0;
+        const resueltas = (filas || []).map(function (fila, i) {
+            if (filaVacia(fila)) {
+                errores['lineas.' + i + '.cuenta_id'] = [TEXTO_FILA_VACIA];
+                return Object.assign({}, fila, {cuenta_id: null});
+            }
+            const id = resolverCuenta(fila.cuenta_texto, elegibles);
+            if (id === null) {
+                errores['lineas.' + i + '.cuenta_id'] = [TEXTO_CUENTA_FUERA];
+                desconocidas++;
+            }
+            return Object.assign({}, fila, {cuenta_id: id || null});
+        });
+        return {filas: resueltas, errores: errores, desconocidas: desconocidas};
+    }
+
+    /* La cuenta escrita en las filas de un lote (`decisiones`: `{fila: {cuenta_texto?, …}}`, lo decidido en la pantalla):
+       `ids` = `{fila: id | null}` de las filas con algo escrito, los errores `filas.<n>.cuenta_id` de las que no son de la
+       lista `elegibles` y cuántas son (`desconocidas`, como en revisarCaptura). */
+    function cuentasDeLasDecisiones(decisiones, elegibles) {
+        const ids = {}, errores = {};
+        let desconocidas = 0;
+        Object.keys(decisiones || {}).forEach(function (fila) {
+            const d = decisiones[fila] || {};
+            if (d.cuenta_texto === undefined) return;
+            const id = resolverCuenta(d.cuenta_texto, elegibles);
+            if (id === null) {
+                errores['filas.' + fila + '.cuenta_id'] = [TEXTO_CUENTA_FUERA];
+                desconocidas++;
+            }
+            ids[fila] = id || null;
+        });
+        return {ids: ids, errores: errores, desconocidas: desconocidas};
+    }
+
     /* `lineas` de la captura directa de mapear (el conjunto completo) con las filas del formulario
        `[{cuenta_id, rubro, debe, haber, es_resultado_ejercicio}]`: los importes tal como se escribieron (vacío = null). */
     function lineasDeCaptura(filas) {
@@ -350,6 +401,25 @@
         return (archivos || []).filter(function (a) { return a.clase === 'respaldo' && a.estado === 'vigente'; });
     }
 
+    /* Los archivos de saldos importados (`archivos[]` de GET apertura/<id>/, del más reciente al más antiguo). Los lotes de
+       auxiliares (`tipo: 'auxiliares'`, P1 y U4) detallan los saldos: no se llevan a la apertura ni se listan como archivo
+       de saldos (REV-U2-1). */
+    function lotesDeSaldos(archivos) {
+        return (archivos || []).filter(function (a) { return a.clase === 'importacion' && a.tipo === 'saldos'; });
+    }
+
+    /* El archivo de saldos que se puede volver a revisar y llevar: el más reciente, y solo si sigue en vista previa. Uno
+       anterior no se ofrece: el lote se lleva como conjunto completo y sustituiría las líneas que ya se llevaron o se
+       escribieron después (REV-U2-4). null si no hay ninguno. */
+    function lotePendiente(archivos) {
+        const ultimo = lotesDeSaldos(archivos).reduce(function (elegido, a) {
+            if (!elegido) return a;
+            const fecha = String(a.subido_en || ''), otra = String(elegido.subido_en || '');
+            return fecha > otra || (fecha === otra && a.id > elegido.id) ? a : elegido;
+        }, null);
+        return ultimo && ultimo.estado === 'vista_previa' ? ultimo : null;
+    }
+
     /* La apertura necesita la excepción expresa para confirmarse (respuesta 3 de la propietaria; C6-A §6.10): lleva saldos
        y no tiene ningún respaldo vigente (el archivo de saldos importado no cuenta). */
     function necesitaExcepcion(apertura, archivos) {
@@ -396,6 +466,17 @@
     function consultaDelDiario(apertura) {
         const corte = apertura && (apertura.asiento ? apertura.asiento.fecha : apertura.fecha_corte);
         return corte ? {desde: corte, hasta: corte} : {};
+    }
+
+    /* Un enlace de «Lo que sigue» del asiento inicial (`funcion` = la del contrato de capacidades, `fp.pagina.funciones` o
+       `acceso.funciones` de GET apertura/): va como enlace solo si la función está disponible y, si se pide `accion` (la de
+       escritura que ofrece el texto, como `registrar` de `asientos_manuales`), si el rol la tiene (REV-U2-7). Si no,
+       `{enlace: false, nota}` con lo que se muestra junto al texto. */
+    function siguientePaso(funcion, accion) {
+        const f = funcion || {};
+        if (f.estado !== 'disponible') return {enlace: false, nota: f.texto || 'todavía no disponible.'};
+        if (accion && !(f.acciones || {})[accion]) return {enlace: false, nota: 'tu perfil o el plan solo permiten consultarlo.'};
+        return {enlace: true, nota: ''};
     }
 
     // ---------------------------------------------------------------- archivos
@@ -447,12 +528,14 @@
         MOTIVO_EXCEPCION_MIN: MOTIVO_EXCEPCION_MIN, MOTIVO_EXCEPCION_MAX: MOTIVO_EXCEPCION_MAX,
         ruta: ruta, texto: texto, limpio: limpio, plural: plural, desplazar: desplazar, operacionesDesde: operacionesDesde,
         corteDelHistorial: corteDelHistorial, pasosDisponibles: pasosDisponibles, pasoInicial: pasoInicial, acciones: acciones,
-        cuerpoDeCrear: cuerpoDeCrear, cambiosDelEncabezado: cambiosDelEncabezado, lineasDeCaptura: lineasDeCaptura,
+        cuerpoDeCrear: cuerpoDeCrear, cambiosDelEncabezado: cambiosDelEncabezado, filaVacia: filaVacia,
+        revisarCaptura: revisarCaptura, cuentasDeLasDecisiones: cuentasDeLasDecisiones, lineasDeCaptura: lineasDeCaptura,
         decisionesDelLote: decisionesDelLote, erroresDelLote: erroresDelLote, filasConError: filasConError,
         columnasCambiadas: columnasCambiadas, filaPorCorregir: filaPorCorregir, etiquetaDeCuenta: etiquetaDeCuenta,
         cuentasElegibles: cuentasElegibles, resolverCuenta: resolverCuenta, vigentes: vigentes, respaldosVigentes: respaldosVigentes,
+        lotesDeSaldos: lotesDeSaldos, lotePendiente: lotePendiente,
         necesitaExcepcion: necesitaExcepcion, incompletas: incompletas, cuerpoDeConfirmar: cuerpoDeConfirmar,
         revisarMotivo: revisarMotivo, textoDeExcepcion: textoDeExcepcion, consultaDelDiario: consultaDelDiario,
-        revisarArchivo: revisarArchivo, erroresDelArchivo: erroresDelArchivo, arreglo: arreglo
+        siguientePaso: siguientePaso, revisarArchivo: revisarArchivo, erroresDelArchivo: erroresDelArchivo, arreglo: arreglo
     };
 }));
