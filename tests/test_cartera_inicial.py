@@ -591,6 +591,9 @@ class TestConExcepcion:
         assert lineas_del(empresa, contabilidad['asiento']['id'])[0][:2] == ('1.1.01', Decimal('500.00'))
         assert hecho.json()['aplicacion']['cuenta_contrapartida']['codigo'] == '1.1.01'
         assert expediente(empresa, datos['aplicacion']['id']).intentos == 2
+        registrado, contabilizado = (d for d in auditorias(empresa, 'apertura_cobro') if d['accion'] != 'con_excepcion')
+        assert registrado['cuenta_contrapartida'] is None
+        assert (contabilizado['cuenta_anterior'], contabilizado['cuenta_nueva']) == (None, cuentas['caja'].pk)
         rechazo(enviar(web, ruta, empresa, {'cuenta_contrapartida_id': cuentas['caja'].pk}), 409, 'ya_confirmado')
 
     def test_cuenta_desactivada(self, web, empresa, cuentas, factura):
@@ -601,6 +604,12 @@ class TestConExcepcion:
         assert errores(enviar(web, ruta, empresa, {}))['cuenta_contrapartida_id'] == [
             T['cuenta_desactivada'].format(codigo='1.1.01')]
         assert enviar(web, ruta, empresa, {'cuenta_contrapartida_id': cuentas['bancos'].pk}).status_code == 200
+        # REV-P4-6: la cuenta declarada al registrar (Caja) no se pierde al contabilizar con otra (Bancos).
+        registrado, con_excepcion, contabilizado = auditorias(empresa, 'apertura_cobro')
+        assert (registrado['accion'], registrado['cuenta_contrapartida']) == ('registrado', cuentas['caja'].pk)
+        assert con_excepcion['accion'] == 'con_excepcion'
+        assert (contabilizado['accion'], contabilizado['cuenta_anterior'], contabilizado['cuenta_nueva']) == (
+            'contabilizado', cuentas['caja'].pk, cuentas['bancos'].pk)
 
     def test_periodo_cerrado(self, web, empresa, cuentas, factura):
         cerrar(empresa)

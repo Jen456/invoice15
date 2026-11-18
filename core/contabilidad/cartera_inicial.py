@@ -826,7 +826,8 @@ def _guardar(request, auxiliar_id, clave, pedido, validado, contenido, errores):
             audit(request, 'apertura_cobro', company=request.company, accion='registrado', aplicacion=aplicacion.pk,
                   auxiliar=auxiliar.pk, raiz=raiz, tipo=aplicacion.tipo, subtipo=aplicacion.subtipo,
                   importe=importe_texto(aplicacion.importe), sin_respaldo=aplicacion_sin_respaldo(aplicacion),
-                  sha256=aplicacion.archivo_sha256 or None)
+                  sha256=aplicacion.archivo_sha256 or None,
+                  cuenta_contrapartida=cuenta.pk if cuenta is not None else None)   # la declarada, aunque luego cambie
         return aplicacion, False
     except IntegrityError:
         if guardado:
@@ -932,9 +933,10 @@ def _excepciones_previas(aplicacion, auxiliar, contrapartida):
     return malas
 
 
-def _intentar(request, aplicacion, expediente, estricto=False):
+def _intentar(request, aplicacion, expediente, estricto=False, auditoria=None):
     """Contabiliza la aplicación (con el candado y el expediente bloqueado) o deja el expediente `con_excepcion`. Con
-    `estricto` (las rutas a pedido) no guarda la excepción: la lanza como 409 y la transacción se deshace."""
+    `estricto` (las rutas a pedido) no guarda la excepción: la lanza como 409 y la transacción se deshace. `auditoria`:
+    lo que quien llama añade a la auditoría (contabilizar a pedido: la cuenta de antes y la nueva)."""
     auxiliar = _cartera_vigente(aplicacion)
     contrapartida = (Cuenta.objects.filter(pk=aplicacion.cuenta_contrapartida_id).first()
                      if aplicacion.cuenta_contrapartida_id is not None else None)
@@ -969,7 +971,7 @@ def _intentar(request, aplicacion, expediente, estricto=False):
     audit(request, 'apertura_cobro', company=request.company, aplicacion=aplicacion.pk,
           accion='contabilizado' if asiento is not None else 'con_excepcion',
           asiento=asiento.pk if asiento is not None else None,
-          excepciones=[x['codigo'] for x in excepciones])
+          excepciones=[x['codigo'] for x in excepciones], **(auditoria or {}))
     return expediente
 
 
@@ -1033,10 +1035,13 @@ def contabilizar(request, aplicacion_id, datos):
             cuenta = Cuenta.objects.get(pk=aplicacion.cuenta_contrapartida_id)
         _exigir_contrapartida(_cartera_vigente(aplicacion), aplicacion.tipo, cuenta, errores, activa=True)
         errores.comprobar()
-        if cuenta.pk != aplicacion.cuenta_contrapartida_id:
+        # La cuenta declarada al registrar se reemplaza: queda en la auditoría (la del registro y esta).
+        anterior = aplicacion.cuenta_contrapartida_id
+        if cuenta.pk != anterior:
             aplicacion.cuenta_contrapartida = cuenta
             aplicacion.save(update_fields=['cuenta_contrapartida'])
-        _intentar(request, aplicacion, expediente, estricto=True)
+        _intentar(request, aplicacion, expediente, estricto=True,
+                  auditoria={'cuenta_anterior': anterior, 'cuenta_nueva': cuenta.pk})
     return _respuesta(request, aplicacion)
 
 
