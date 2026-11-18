@@ -610,6 +610,18 @@ def _cuenta(cuenta_id, errores, campo='cuenta_contrapartida_id'):
     return cuenta
 
 
+def _opcional(datos, campo, errores, texto):
+    """Un campo de texto opcional del envío, sin espacios en los extremos: '' si no vino; si no es texto (un número o un
+    booleano en JSON), su error y ''. Así nunca se guarda como «0» o «False»."""
+    valor = datos.get(campo)
+    if valor is None:
+        return ''
+    if not isinstance(valor, str):
+        errores.agregar(campo, texto)
+        return ''
+    return valor.strip()
+
+
 def _leer(datos, archivo, errores):
     """Los campos del registro (sin mirar el documento todavía) y el archivo validado. Devuelve `(pedido, validado,
     contenido)`; los errores de cada campo quedan en `errores`."""
@@ -619,8 +631,9 @@ def _leer(datos, archivo, errores):
         tipo = None
     elif tipo not in TIPOS:
         errores.agregar('tipo', TEXTOS['tipo'])
-    subtipo = datos.get('subtipo')
-    subtipo = subtipo.strip() if isinstance(subtipo, str) else ('' if subtipo is None else subtipo)
+    # Un subtipo o un medio que no son texto: el mismo error que daría un texto equivocado para ese tipo.
+    descargo = tipo == DESCARGO
+    subtipo = _opcional(datos, 'subtipo', errores, TEXTOS['subtipo' if descargo else 'subtipo_sobra'])
     fecha = _fecha(datos, 'fecha', errores, TEXTOS['fecha'])
     if fecha is not None and fecha > inicio_contable.hoy():
         errores.agregar('fecha', TEXTOS['fecha_futura'])
@@ -631,8 +644,7 @@ def _leer(datos, archivo, errores):
     if importe is None or importe <= 0:
         errores.agregar('importe', TEXTOS['importe'])
         importe = None
-    medio = datos.get('medio')
-    medio = medio.strip() if isinstance(medio, str) else ('' if medio is None else medio)
+    medio = _opcional(datos, 'medio', errores, TEXTOS['medio_sobra' if descargo else 'medio'])
     referencia = leer_referencia(datos, errores)
     nota = aperturas._texto(datos.get('nota'))
     if nota is None or len(nota) > NOTA_MAX:
@@ -671,9 +683,11 @@ def _contra_el_documento(auxiliar, pedido, errores):
     if _lado(auxiliar.linea.debe, auxiliar.linea.haber) != lado:
         errores.agregar('tipo', TEXTOS['lado'])
         no_soportada = True
+    # Un subtipo o un medio que no eran texto ya tienen su error (_leer): no se repite.
     if tipo == DESCARGO:
         if pedido['subtipo'] not in SUBTIPOS:
-            errores.agregar('subtipo', TEXTOS['subtipo'])
+            if 'subtipo' not in errores:
+                errores.agregar('subtipo', TEXTOS['subtipo'])
             no_soportada = True
         elif pedido['subtipo'] == RETENCION and auxiliar.naturaleza != 'cliente':
             errores.agregar('subtipo', TEXTOS['subtipo_proveedor'])
@@ -688,7 +702,8 @@ def _contra_el_documento(auxiliar, pedido, errores):
         if pedido['subtipo']:
             errores.agregar('subtipo', TEXTOS['subtipo_sobra'])
         if pedido['medio'] not in MEDIOS:
-            errores.agregar('medio', TEXTOS['medio'])
+            if 'medio' not in errores:
+                errores.agregar('medio', TEXTOS['medio'])
         elif pedido['medio'] == 'cheque' and not pedido['referencia']:
             errores.agregar('referencia', TEXTOS['referencia_cheque'])
     inicio = InicioContable.objects.first()

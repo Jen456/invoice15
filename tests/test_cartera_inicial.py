@@ -367,6 +367,16 @@ class TestReglas:
             'errores']['tipo'] == [T['tipo_proveedor']]
         assert errores(cobrar(web, empresa, factura, cobro(cuentas, tipo='regalo')))['tipo'] == [T['tipo']]
         assert errores(cobrar(web, empresa, factura, cobro(cuentas, subtipo='ajuste')))['subtipo'] == [T['subtipo_sobra']]
+        # REV-P4-4: en JSON, un subtipo o un medio que no son texto no se guardan como «0» o «False»: son el mismo error
+        # que su texto equivocado, una sola vez.
+        for valor in (0, False, 1, ['ajuste']):
+            assert errores(cobrar(web, empresa, factura, cobro(cuentas, subtipo=valor)))['subtipo'] == [T['subtipo_sobra']]
+            descargo = cobro(cuentas, tipo='otro_descargo', subtipo=valor, medio=None, nota='Ajuste acordado.')
+            assert rechazo(cobrar(web, empresa, factura, descargo), 400, 'aplicacion_no_soportada')['errores']['subtipo'] == [
+                T['subtipo']]
+            assert errores(cobrar(web, empresa, factura, cobro(cuentas, medio=valor)))['medio'] == [T['medio']]
+            descargo = cobro(cuentas, tipo='otro_descargo', subtipo='ajuste', medio=valor, nota='Ajuste acordado.')
+            assert errores(cobrar(web, empresa, factura, descargo))['medio'] == [T['medio_sobra']]
         self.nada_guardado(empresa)
 
     def test_un_saldo_en_el_lado_contrario_no_se_cobra(self, web, empresa, cuentas, cartera):
