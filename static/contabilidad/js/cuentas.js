@@ -263,6 +263,7 @@
         fp.quitarErrores(formCuenta);
         fp.quitarErrores(formClasificar);
         fp.avisar('', null, {caja: mensajeDelEditor});
+        if (!o.conservarAviso) fp.avisar('');   // el aviso de la acción anterior ya no es de esta cuenta
         if (!o.conservar) {
             formCuenta.reset();
             campos.codigo.value = nueva ? '' : cuenta.codigo;
