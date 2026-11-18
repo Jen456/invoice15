@@ -206,7 +206,10 @@ class TestPantallasYApi:
         pagina = client.get(f'/contabilidad/kardex/?producto={producto.pk}&desde={D1 - timedelta(days=5)}&hasta={HOY}')
         assert pagina.status_code == 200 and 'data-tipo="devolucion"' in pagina.content.decode()
         datos = client.get(f'/contabilidad/api/kardex/{producto.pk}/?desde={D1 - timedelta(days=5)}').json()
-        assert datos['saldo_final']['cantidad'] == 19 and datos['movimientos'][0]['costo_unitario'] == '1.000000'
+        # La entrada manual y la compra son del mismo día: el kardex las desempata por id, de tablas distintas (en
+        # PostgreSQL las secuencias no vuelven atrás entre pruebas): se busca la entrada por su tipo, no por su posición.
+        entrada = next(m for m in datos['movimientos'] if m['tipo'] == 'entrada_manual')
+        assert datos['saldo_final']['cantidad'] == 19 and entrada['costo_unitario'] == '1.000000'
         assert datos['capacidades'] == {'ver': True, 'registrar': True, 'anular': True, 'bloqueo': None}
         archivo = client.get(f'/contabilidad/kardex/exportar/?producto={producto.pk}&desde={D1 - timedelta(days=5)}&empresa={empresa.pk}')
         assert archivo.status_code == 200 and archivo['Content-Disposition'].startswith('attachment; filename="kardex-KDX1-')
