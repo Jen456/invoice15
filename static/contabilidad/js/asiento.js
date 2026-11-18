@@ -49,8 +49,9 @@
         $('[data-fp-titulo]').textContent = 'Asiento N.º ' + a.numero;
         vaciar($('[data-fp-etiquetas]')).append(
             n('span', {class: 'fp-work-tag', 'data-tipo': a.tipo, text: L.tipoDe(a)}), ' ',
-            n('span', {class: 'fp-work-tag', 'data-estado': a.estado,
-                'data-state': {reversado: 'descartada', reverso: 'pendiente'}[a.estado] || null, text: L.estadoDe(a)}));
+            // Un reverso ya lo dice su tipo: no se repite la etiqueta.
+            a.estado === 'reverso' ? '' : n('span', {class: 'fp-work-tag', 'data-estado': a.estado,
+                'data-state': {reversado: 'descartada'}[a.estado] || null, text: L.estadoDe(a)}));
         const datos = vaciar($('[data-fp-datos]'));
         dato(datos, 'Fecha', f.fecha(a.fecha), 'fecha');
         dato(datos, 'Concepto', a.concepto, 'concepto');
@@ -123,10 +124,6 @@
                 text: a.tipo === 'apertura' ? 'Volver al diario del corte' : 'Volver al diario del mes'}),
             n('a', {class: 'btn btn-outline-secondary btn-sm', 'data-enlace': 'balance', href: fp.paginaUrl('balance', null, rango),
                 text: a.tipo === 'apertura' ? 'Balance de comprobación al corte' : 'Balance de comprobación del mes'}));
-        if (manuales.acciones.ver && (a.tipo === 'manual' || a.tipo === 'ajuste')) {
-            nav.appendChild(n('a', {class: 'btn btn-outline-secondary btn-sm', 'data-enlace': 'asientos',
-                href: fp.paginaUrl('asientos'), text: 'Asientos manuales y borradores'}));
-        }
         nav.hidden = false;
     }
 

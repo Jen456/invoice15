@@ -15,8 +15,8 @@
     const $ = function (selector) { return raiz.querySelector(selector); };
     const filtros = $('[data-fp-filtros]');
     const integridad = $('[data-fp-integridad]');
+    // Las pestañas de arriba (de la base) ya llevan a los asientos manuales y al asiento nuevo.
     const funciones = (fp.pagina && fp.pagina.funciones) || {};
-    const manuales = funciones.asientos_manuales || {acciones: {}};
     // Lo que la URL trae además de los filtros del formulario (el origen de un asiento, desde otra pantalla).
     const alEntrar = L.consultaDesde(window.location.search);
     const extra = {origen_tipo: alEntrar.origen_tipo, origen_id: alEntrar.origen_id};
@@ -60,7 +60,7 @@
     }
 
     function estadoVisible(asiento) {
-        return {vigente: null, reversado: 'descartada', reverso: 'pendiente'}[asiento.estado] || null;
+        return {vigente: null, reversado: 'descartada'}[asiento.estado] || null;
     }
 
     function enlaceDelMayor(cuenta, desde, hasta) {
@@ -99,7 +99,8 @@
                 n('h3', {class: 'mb-0'}, [n('a', {href: fp.paginaUrl('asiento', {id: asiento.id}), text: 'Asiento N.º ' + asiento.numero})]),
                 n('span', {class: 'fp-libro-fecha', text: f.fecha(asiento.fecha)}),
                 etiqueta(L.tipoDe(asiento)),
-                etiqueta(L.estadoDe(asiento), estadoVisible(asiento))]),
+                // Un reverso ya lo dice su tipo: no se repite la etiqueta.
+                asiento.estado === 'reverso' ? null : etiqueta(L.estadoDe(asiento), estadoVisible(asiento))]),
             n('p', {class: 'mb-1', text: asiento.concepto}),
             origen || asiento.motivo || asiento.reversa_de || asiento.reversado_por
                 ? n('p', {class: 'text-muted small mb-2'}, [origen ? 'Origen: ' + origen + '. ' : '',
@@ -140,14 +141,6 @@
             text: consulta.cuenta ? 'Libro mayor de esta cuenta' : 'Libro mayor'}));
         nav.appendChild(n('a', {class: 'btn btn-outline-secondary btn-sm', 'data-enlace': 'balance',
             href: fp.paginaUrl('balance', null, rango), text: 'Balance de comprobación del rango'}));
-        if (manuales.acciones.ver) {
-            nav.appendChild(n('a', {class: 'btn btn-outline-secondary btn-sm', 'data-enlace': 'asientos',
-                href: fp.paginaUrl('asientos'), text: 'Asientos manuales y borradores'}));
-        }
-        if (manuales.acciones.registrar) {
-            nav.appendChild(n('a', {class: 'btn btn-outline-secondary btn-sm', 'data-enlace': 'asiento_nuevo',
-                href: fp.paginaUrl('asiento_nuevo'), text: 'Nuevo asiento manual'}));
-        }
     }
 
     function pintarOrigen() {
