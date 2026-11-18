@@ -16,6 +16,15 @@ de clase que cruce entre balance y resultados no se admite si la cuenta tiene l�
 apertura confirmada, y el auxiliar no cambia mientras haya detalle que dependa de él. `clasificar` fija una clase en una
 cuenta y, si se pide, en sus descendientes sin clase (nunca pisa una ya puesta).
 
+El auxiliar después de confirmar la apertura (decisión C5 del recorrido contable; paquete P8): se sigue pudiendo cambiar
+con las mismas condiciones, pero nunca en silencio. Si la cuenta está en una línea no retirada de la apertura confirmada,
+`modificar` deja en esa apertura, en su misma transacción, el evento `auxiliar_de_cuenta_cambiado` (quién y cuándo, como
+todo evento; antes, después, el detalle fijado al confirmar y el `motivo`, que es opcional); el PATCH lo avisa
+(`apertura_conserva_detalle`), y la lista de líneas de la apertura (`completar_linea_de_apertura`) y el contrato de
+capacidades (`avisos_de_la_apertura`) muestran la divergencia. La apertura conserva el detalle que fijó y nada de lo
+escrito cambia (sus líneas, el asiento inicial ni ningún otro asiento, los acumulados ni los auxiliares): que la apertura
+adopte el auxiliar nuevo es una sustitución (corte 2, Parte E), nunca un efecto de este cambio.
+
 Sin duplicados ni cambios pisados:
 
 - el alta lleva su `clave`: repetirla con el mismo contenido devuelve la misma cuenta (`repetido`); con otro contenido,
@@ -63,6 +72,13 @@ BLOQUEO_PLAN = 0x43544153   # 'CTAS': clase del bloqueo consultivo de PostgreSQL
 BUSQUEDA_MAX = 200
 POR_TANDA = 500   # cuentas por sentencia al clasificar descendientes
 ID_MAX = 2 ** 63 - 1   # lo que cabe en un id de la base
+# Trazabilidad del auxiliar después de confirmar la apertura (P8). El motivo es opcional (decisión C5) y mide lo mismo que
+# los de la apertura (apertura.MOTIVO_MAX).
+MOTIVO_MAX = 300
+EVENTO_AUXILIAR = 'auxiliar_de_cuenta_cambiado'           # EventoApertura.accion (30 caracteres, sin choices)
+AVISO_DEL_CAMBIO = 'apertura_conserva_detalle'            # en el 200 del PATCH
+AVISO_DE_LA_APERTURA = 'detalle_distinto_de_la_cuenta'    # en los avisos de la función `apertura` de capacidades
+NOMBRE_AUXILIAR = {auxiliar: nombre.lower() for auxiliar, nombre in AUXILIARES_CUENTA}
 TEXTOS = {
     'codigo': 'Escribe el código de la cuenta.',
     'codigo_largo': f'El código admite hasta {CODIGO_CUENTA_MAX} caracteres.',
@@ -96,6 +112,16 @@ TEXTOS = {
                            'balance y resultados. Corrige la apertura con un ajuste o una sustitución.',
     'cuenta_con_detalle': 'La cuenta tiene detalle que depende de su auxiliar (auxiliares de la apertura o líneas con tercero): '
                           'el auxiliar no se cambia.',
+    'motivo': 'Escribe el motivo como texto.',
+    'motivo_largo': f'El motivo admite hasta {MOTIVO_MAX} caracteres.',
+    'motivo_caracteres': 'Quita los caracteres de control o no válidos del motivo (suelen llegar al copiarlo de otro '
+                         'programa).',
+    AVISO_DEL_CAMBIO: 'La apertura confirmada conserva para esta cuenta el detalle que fijó al confirmarse ({fijado}); el '
+                      'auxiliar nuevo ({nuevo}) vale desde ahora. El asiento inicial y los asientos anteriores no cambian: '
+                      'para que la apertura adopte el auxiliar nuevo hay que sustituirla.',
+    AVISO_DE_LA_APERTURA: '{n} cuenta(s) de la apertura confirmada declaran hoy un auxiliar distinto del detalle que se fijó '
+                          'al confirmarla: la apertura conserva el suyo y el asiento inicial no cambia. Para que la apertura '
+                          'adopte el auxiliar de la cuenta hay que sustituirla.',
 }
 _NUMEROS = re.compile(r'(\d+)')
 
@@ -222,6 +248,25 @@ def _nombre(datos, errores):
     if falla:
         errores.agregar('nombre', TEXTOS[falla])
     return nombre or ''
+
+
+def _motivo(datos, errores):
+    """El motivo del cambio, opcional (P8, decisión C5: no se exige): '' si no viene. Texto libre con los espacios
+    colapsados, hasta MOTIVO_MAX caracteres y sin controles (la misma regla que los textos libres de la apertura,
+    apertura.CONTROL). Queda en el evento de la apertura confirmada y en la auditoría del cambio."""
+    from core.contabilidad.apertura import CONTROL
+    valor = datos.get('motivo')
+    if valor is None:
+        return ''
+    if not isinstance(valor, str):
+        errores.agregar('motivo', TEXTOS['motivo'])
+        return ''
+    motivo = ' '.join(valor.split())
+    if len(motivo) > MOTIVO_MAX:
+        errores.agregar('motivo', TEXTOS['motivo_largo'])
+    elif CONTROL.search(motivo):
+        errores.agregar('motivo', TEXTOS['motivo_caracteres'])
+    return motivo
 
 
 def _tipo(datos, errores):
@@ -458,9 +503,17 @@ def exigir_que_no_cambie_lo_validado(cuenta, clase=None, auxiliar=None):
 
 
 def modificar(request, pk, datos):
-    """Cambia una cuenta: `{version, nombre?, padre_id?, tipo?, activa?, clase?, auxiliar?}` (solo lo que venga). Devuelve
-    la cuenta como queda. Si nada cambia, no sube la versión ni deja registro."""
+    """Cambia una cuenta (`modificar_con_avisos`) y devuelve la cuenta como queda."""
+    return modificar_con_avisos(request, pk, datos)[0]
+
+
+def modificar_con_avisos(request, pk, datos):
+    """Cambia una cuenta: `{version, nombre?, padre_id?, tipo?, activa?, clase?, auxiliar?, motivo?}` (solo lo que venga).
+    Devuelve `(cuenta, avisos)`: la cuenta como queda y los avisos del cambio (`[]` o el de `_rastro_en_la_apertura`). Si
+    nada cambia, no sube la versión ni deja registro. `motivo` es opcional: va a la auditoría y, si el auxiliar cambia en
+    una cuenta de la apertura confirmada, a su evento."""
     api.exigir_permiso(request, EDITAR)
+    avisos = []
     with transaction.atomic():
         if any(campo in datos for campo in CON_EL_LIBRO):
             candado.tomar_si_existe()   # antes que la cola del plan y que la cuenta (orden global de bloqueos)
@@ -479,6 +532,7 @@ def modificar(request, pk, datos):
         if version is not None and version != cuenta.version:
             raise api.ErrorApi('version', TEXTOS['version'], 409, cuenta=dict_cuenta(cuenta))
         cambios = _cambios(cuenta, datos, errores)
+        motivo = _motivo(datos, errores)
         exigir_que_no_cambie_lo_validado(cuenta, cambios.get('clase'), cambios.get('auxiliar'))
         errores.comprobar()
         if cambios:
@@ -488,9 +542,44 @@ def modificar(request, pk, datos):
             cuenta.version += 1
             cuenta.actualizada_por, cuenta.actualizada_en = _usuario(request), timezone.now()
             cuenta.save(update_fields=[*cambios, 'version', 'actualizada_por', 'actualizada_en'])
+            if 'auxiliar' in cambios:
+                # Con el candado del libro tomado (CON_EL_LIBRO): ninguna confirmación se cuela entre la lectura de la
+                # apertura confirmada y su evento. El rastro existe si y solo si existe el cambio: misma transacción.
+                avisos = _rastro_en_la_apertura(request, cuenta, antes['auxiliar'], motivo)
             audit(request, 'cuenta_modificada', company=request.company, cuenta=cuenta.pk, codigo=cuenta.codigo,
-                  version=cuenta.version, cambios={campo: [antes[campo], cambios[campo]] for campo in cambios})
-    return cuenta
+                  version=cuenta.version, cambios={campo: [antes[campo], cambios[campo]] for campo in cambios},
+                  **({'motivo': motivo} if motivo else {}))
+    return cuenta, avisos
+
+
+def _rastro_en_la_apertura(request, cuenta, anterior, motivo):
+    """El auxiliar de `cuenta` acaba de pasar de `anterior` al que tiene ahora. Si la cuenta está en una línea no retirada
+    de la apertura confirmada, inserta en esa apertura el evento EVENTO_AUXILIAR `{cuenta_id, codigo, linea_id, anterior,
+    nuevo, detalle_fijado, difiere, version_cuenta, motivo}` (el autor y la hora los pone el evento) y devuelve el aviso
+    del PATCH cuando la apertura queda con un detalle distinto del de la cuenta; si no, `[]`.
+
+    No toca nada más: ni la línea (su `detalle` es la copia que fijó la confirmación y sigue valiendo, apertura.detalle_de)
+    ni la apertura (no cambia: su `version` no sube), ni asientos, acumulados o auxiliares. Lee la apertura sin bloquearla
+    (el candado del libro ya ordena este cambio frente a confirmar; bloquear su fila alteraría el orden global de
+    bloqueos). Dos consultas: la línea con su apertura y la inserción del evento."""
+    from core.contabilidad import apertura as servicio_apertura
+    from core.contabilidad.modelos_apertura import CONFIRMADA
+    from core.contabilidad.models import LineaApertura
+    linea = (LineaApertura.objects.filter(cuenta_id=cuenta.pk, retirada=False, apertura__estado=CONFIRMADA)
+             .select_related('apertura').first())
+    if linea is None:
+        return []
+    difiere = linea.detalle != cuenta.auxiliar
+    servicio_apertura.evento(request, linea.apertura, EVENTO_AUXILIAR, detalle={
+        'cuenta_id': cuenta.pk, 'codigo': cuenta.codigo, 'linea_id': linea.pk, 'anterior': anterior,
+        'nuevo': cuenta.auxiliar, 'detalle_fijado': linea.detalle, 'difiere': difiere, 'version_cuenta': cuenta.version,
+        'motivo': motivo})
+    if not difiere:
+        return []
+    return [{'codigo': AVISO_DEL_CAMBIO,
+             'texto': TEXTOS[AVISO_DEL_CAMBIO].format(fijado=NOMBRE_AUXILIAR.get(linea.detalle, linea.detalle),
+                                                      nuevo=NOMBRE_AUXILIAR.get(cuenta.auxiliar, cuenta.auxiliar)),
+             'apertura_id': linea.apertura_id, 'linea_id': linea.pk, 'detalle_fijado': linea.detalle}]
 
 
 # ---------------------------------------------------------------- clasificar
