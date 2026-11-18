@@ -34,7 +34,15 @@ El `manage.py` simulado aplica 0018 en `migrate` si su versión trae el archivo 
 `showmigrations` y la deshace con `migrate contabilidad 0017_funciones_libro_search_path`; `collectstatic` deja en
 STATIC_ROOT la REVISION de quien los recogió. Cada orden de manage.py y cada reinicio quedan, en orden, en `sim/orden`. El
 entorno de cada versión se crea con `UV_LINK_MODE=copy` (17/11: enlaces duros desde la caché de uv dejaron el .venv
-publicado en root:root 640): el `uv` simulado anota con qué modo lo llamaron y falla en `pip` con `uv-falla`."""
+publicado en root:root 640): el `uv` simulado anota con qué modo lo llamaron y falla en `pip` con `uv-falla`.
+
+0018 sigue al código que queda atendiendo (REV-INTEG-1 a 3, 18/11/2026): un despliegue de una versión con 0018 que sale
+sin activarse (un fallo después de migrate o una señal) o no pasa la salud la deshace si la versión que sigue atendiendo
+no la trae, la haya aplicado él o no, y la que sigue atendiendo recoge otra vez sus estáticos si la nueva ya había recogido
+los suyos; --revertir la vuelve a aplicar al ir a una versión que la trae desde una que no. Marcas del `manage.py`
+simulado: `falla-<orden>` (check, createcachetable, claves_firma…) hace fallar esa orden; `falla-tras-0018`, un `migrate`
+que falla después de aplicar 0018 (en el plan desde lo publicado van detrás tenancy 0014 a 0016 y el post_migrate);
+`sin-0017`, una base a la que le falta también 0017; y `migrate contabilidad 0018_modulos_del_recorrido` la aplica."""
 import os
 import shutil
 import stat
@@ -153,16 +161,21 @@ u=${DATABASE_URL#*://}; echo "rol $1=${u%%[:@/]*}" >> "$SIM/registro"   # el rol
 if [ -n "${FPA_URL_DUENO+x}" ] || [ -n "${FPA_DATABASE_URL_MIGRACIONES+x}" ]; then
   echo "la URL del dueño llega a $1 con otro nombre" >> "$SIM/registro"
 fi
-''' + TRAZA + '''case "$1" in
-  showmigrations) echo contabilidad; echo " [X] 0017_funciones_libro_search_path"
+''' + TRAZA + '''[ -e "$SIM/falla-$1" ] && { echo "simulado: $1 falla" >&2; exit 1; }   # check, createcachetable, claves_firma…
+case "$1" in
+  showmigrations) echo contabilidad
+                  [ -e "$SIM/sin-0017" ] && echo " [ ] 0017_funciones_libro_search_path" || echo " [X] 0017_funciones_libro_search_path"
                   [ -e "$SIM/aplicada-0018" ] && echo " [X] 0018_modulos_del_recorrido" || echo " [ ] 0018_modulos_del_recorrido"
                   [ -e "$SIM/showmigrations-falla" ] && exit 1 ;;
   collectstatic) cat REVISION > "$STATIC_ROOT/REVISION"
                  [ "$(cat "$SIM/collectstatic-falla" 2>/dev/null)" = "$(cat REVISION)" ] && exit 1 ;;
-  migrate) if [ "${2:-}" = contabilidad ]; then   # migrate contabilidad <destino>: la vuelta de 0018
-             echo "vuelta con PGOPTIONS=$PGOPTIONS" >> "$SIM/registro"
-             [ -e "$SIM/vuelta-0018-falla" ] && { echo "simulado: la vuelta de 0018 no consiguió el bloqueo" >&2; exit 1; }
+  migrate) if [ "${2:-}" = contabilidad ]; then   # migrate contabilidad <destino>: la vuelta de 0018 (a 0017) o aplicarla
+             if [ "${3:-}" = 0017_funciones_libro_search_path ]; then echo "vuelta con PGOPTIONS=$PGOPTIONS" >> "$SIM/registro"
+             else echo "migrate contabilidad ${3:-} con PGOPTIONS=$PGOPTIONS" >> "$SIM/registro"; fi
+             # con vuelta-0018-falla, todo migrate contabilidad <destino> se corta (un bloqueo)
+             [ -e "$SIM/vuelta-0018-falla" ] && { echo "simulado: migrate contabilidad ${3:-} no consiguió el bloqueo" >&2; exit 1; }
              [ "${3:-}" = 0017_funciones_libro_search_path ] && rm -f "$SIM/aplicada-0018"
+             [ "${3:-}" = 0018_modulos_del_recorrido ] && touch "$SIM/aplicada-0018"
              exit 0
            fi
            echo "migrate con PGOPTIONS=$PGOPTIONS" >> "$SIM/registro"
@@ -183,7 +196,9 @@ fi
              echo "RuntimeError: contabilidad 0009: no se consiguió el bloqueo de user_user (simulado)" >&2
              exit 1
            fi
-           [ -e core/contabilidad/migrations/0018_modulos_del_recorrido.py ] && touch "$SIM/aplicada-0018" ;;
+           [ -e core/contabilidad/migrations/0018_modulos_del_recorrido.py ] && touch "$SIM/aplicada-0018"
+           # un fallo después de 0018: tenancy 0014 a 0016 van detrás en el plan desde lo publicado, y el post_migrate
+           [ -e "$SIM/falla-tras-0018" ] && { echo "RuntimeError: tenancy 0016 (simulado, después de 0018)" >&2; exit 1; } ;;
   start_installation) while [ $# -gt 0 ]; do [ "$1" = --archivo-credenciales ] && echo simulado > "$2"; shift; done ;;
 esac
 exit 0
@@ -288,6 +303,11 @@ class Entorno:
     def vueltas(self):
         """El PGOPTIONS de cada vuelta de contabilidad 0018 (migrate contabilidad 0017…), en orden."""
         return [linea.split('=', 1)[1] for linea in self.lineas() if linea.startswith('vuelta con PGOPTIONS=')]
+
+    def aplicaciones_0018(self):
+        """El PGOPTIONS de cada `migrate contabilidad 0018_modulos_del_recorrido` (--revertir la vuelve a aplicar)."""
+        prefijo = 'migrate contabilidad 0018_modulos_del_recorrido con PGOPTIONS='
+        return [linea[len(prefijo):] for linea in self.lineas() if linea.startswith(prefijo)]
 
     def orden(self, desde=0):
         """Órdenes de manage.py («<versión> <orden>») y reinicios («restart <versión>»), en orden, desde la marca."""
@@ -782,24 +802,45 @@ def test_salud_fallida_deshace_0018_si_la_aplico_este_despliegue(entorno, dos_ro
     assert 'contabilidad 0018_modulos_del_recorrido deshecha' in hecho.salida
     assert entorno.vueltas() == [CON_LOCK_TIMEOUT]
     assert entorno.orden(orden)[0] == 'recorrido-sin-salud showmigrations contabilidad'   # antes de migrar
-    assert entorno.orden(orden)[-4:] == ['restart recorrido-sin-salud', f'recorrido-sin-salud {VUELTA_0018}',
-                                         f'publicada {COLLECTSTATIC}', 'restart publicada']
+    # con la salud en rojo se lee otra vez si 0018 está aplicada (REV-INTEG-3) y se deshace antes de volver
+    assert entorno.orden(orden)[-5:] == ['restart recorrido-sin-salud', 'recorrido-sin-salud showmigrations contabilidad',
+                                         f'recorrido-sin-salud {VUELTA_0018}', f'publicada {COLLECTSTATIC}',
+                                         'restart publicada']
     assert entorno.roles(desde)['migrate'] == {ROL_DUENO if dos_roles else 'simulada'}
     assert entorno.estaticos == entorno.activa == entorno.ejecutando == 'publicada'
     assert entorno.releases() == ['publicada'] and 'no quedó activa' in hecho.salida
 
 
-def test_salud_fallida_no_deshace_0018_si_ya_estaba_aplicada(entorno):
-    """Solo se deshace lo que aplicó este despliegue: si 0018 ya estaba (p. ej. una vuelta anterior que no pudo
-    deshacerla y lo avisó), la vuelta por la salud no la toca."""
+def test_salud_fallida_deshace_0018_aunque_ya_estuviera_aplicada(entorno):
+    """REV-INTEG-3: 0018 sigue a la versión que queda atendiendo. Si ya estaba aplicada (p. ej. una vuelta anterior que no
+    pudo deshacerla y lo avisó), la anterior la mostraría igual a todas las empresas: la vuelta por la salud también la
+    deshace. Antes solo deshacía la que había aplicado ese mismo despliegue y dejaba ese estado como estaba."""
     bien(entorno, 'publicada')
     (entorno.sim / 'aplicada-0018').touch()
     desde = len(entorno.lineas('orden'))
     hecho = entorno.desplegar(entorno.commits['recorrido-sin-salud'])
     assert hecho.returncode == 1, hecho.salida
-    assert entorno.aplicada_0018 and entorno.vueltas() == [] and 'se deshace' not in hecho.salida
+    assert not entorno.aplicada_0018 and entorno.vueltas() == [CON_LOCK_TIMEOUT]
+    assert 'contabilidad 0018_modulos_del_recorrido deshecha' in hecho.salida
+    assert entorno.orden(desde)[-5:] == ['restart recorrido-sin-salud', 'recorrido-sin-salud showmigrations contabilidad',
+                                         f'recorrido-sin-salud {VUELTA_0018}', f'publicada {COLLECTSTATIC}',
+                                         'restart publicada']
+    assert entorno.estaticos == entorno.activa == entorno.ejecutando == 'publicada'
+
+
+def test_salud_fallida_con_0018_que_no_se_deshace_avisa_una_vez(entorno):
+    """Si la vuelta de 0018 no sale en la rama de la salud, se avisa y la vuelta a la anterior sigue; al salir, el trap no
+    lo intenta otra vez ni vuelve a recoger los estáticos (ya lo hizo la rama de la salud)."""
+    bien(entorno, 'publicada')
+    (entorno.sim / 'vuelta-0018-falla').touch()
+    desde = len(entorno.lineas('orden'))
+    hecho = entorno.desplegar(entorno.commits['recorrido-sin-salud'])
+    assert hecho.returncode == 1, hecho.salida
+    assert hecho.salida.count('AVISO: contabilidad 0018_modulos_del_recorrido sigue aplicada') == 1
+    assert entorno.aplicada_0018 and entorno.vueltas() == [CON_LOCK_TIMEOUT]
     assert entorno.orden(desde)[-2:] == [f'publicada {COLLECTSTATIC}', 'restart publicada']
-    assert entorno.activa == entorno.ejecutando == 'publicada'
+    assert entorno.orden(desde).count(f'publicada {COLLECTSTATIC}') == 1
+    assert entorno.estaticos == entorno.activa == entorno.ejecutando == 'publicada'
 
 
 def test_salud_fallida_entre_versiones_con_0018_no_la_toca(entorno):
@@ -874,6 +915,168 @@ def test_sin_poder_leer_las_migraciones_no_se_migra(entorno):
     assert 'no se pudo leer qué migraciones de contabilidad están aplicadas; no se migra' in hecho.salida
     assert entorno.migrates()[antes:] == [] and not entorno.aplicada_0018
     assert entorno.releases() == ['publicada'] and entorno.activa == entorno.ejecutando == 'publicada'
+    assert 'no se pudo leer si' not in hecho.salida and entorno.vueltas() == []   # al salir no se lee otra vez
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# REV-INTEG-1 a 3 (18/11/2026): 0018 sigue al código que queda atendiendo, también cuando el despliegue sale sin
+# activarse, y los estáticos, a la versión que atiende.
+
+# (marca, dos roles, 0018 ya aplicada antes, la nueva ya recogió sus estáticos)
+SALIDAS_SIN_ACTIVARSE = {
+    'privilegios': ('privilegios-faltas', True, False, False),
+    'createcachetable': ('falla-createcachetable', False, False, False),
+    'collectstatic': ('collectstatic-falla', False, False, True),
+    'check': ('falla-check', False, False, True),
+    'check-dos-roles': ('falla-check', True, False, True),
+    'claves_firma': ('falla-claves_firma', False, False, True),
+    'migrate-tras-0018': ('falla-tras-0018', False, False, False),
+    'migrate-tras-0018-dos-roles': ('falla-tras-0018', True, False, False),
+    'check-con-0018-ya-aplicada': ('falla-check', False, True, True),
+}
+
+
+@pytest.mark.parametrize('caso', list(SALIDAS_SIN_ACTIVARSE))
+def test_salida_sin_activarse_deshace_0018_y_devuelve_los_estaticos(entorno, caso):
+    """REV-INTEG-1: un despliegue de una versión con 0018 que migra y sale sin activarse (falla createcachetable, faltan
+    privilegios, falla collectstatic, check --deploy o claves_firma, o migrate falla después de 0018) dejaba 0018
+    aplicada con la publicada atendiendo, que muestra los seis módulos del recorrido a todas las empresas, y con los
+    estáticos de la versión que no quedó (collectstatic --clear ya había borrado los de la publicada). Al salir, 0018 se
+    deshace con el código nuevo (con el rol dueño y el lock_timeout de migrate) y la publicada recoge otra vez sus
+    estáticos si la nueva ya los había recogido; no se reinicia nada (el código que atiende no cambió). Con un solo rol,
+    además, `django_dueno` dentro del trap de salida devolvía el estado con que salía el guion (un `return` sin número):
+    `aplicada_0018` daba «no se pudo leer»."""
+    marca, dos_roles, ya_aplicada, recogio = SALIDAS_SIN_ACTIVARSE[caso]
+    bien(entorno, 'publicada')
+    if dos_roles:
+        entorno.dos_roles()
+    if ya_aplicada:
+        (entorno.sim / 'aplicada-0018').touch()
+    contenido = {'collectstatic-falla': entorno.commits['recorrido'],   # solo falla el collectstatic de la nueva
+                 'privilegios-faltas': 'tabla pos_sale: el rol de la aplicación tiene TRUNCATE\n'}.get(marca, '')
+    (entorno.sim / marca).write_text(contenido)
+    desde, orden = entorno.marca(), len(entorno.lineas('orden'))
+    hecho = entorno.desplegar(entorno.commits['recorrido'])
+    assert hecho.returncode != 0, hecho.salida
+    assert 'no quedó activa' in hecho.salida and entorno.releases() == ['publicada']
+    assert entorno.activa == entorno.ejecutando == 'publicada'
+    assert not entorno.aplicada_0018, hecho.salida
+    assert entorno.vueltas() == [CON_LOCK_TIMEOUT] and 'contabilidad 0018_modulos_del_recorrido deshecha' in hecho.salida
+    assert 'no se pudo leer si' not in hecho.salida and 'sigue aplicada' not in hecho.salida
+    assert entorno.estaticos == 'publicada'
+    pasos = entorno.orden(orden)
+    assert not any(paso.startswith('restart ') for paso in pasos)
+    final = [f'recorrido {VUELTA_0018}'] + ([f'publicada {COLLECTSTATIC}'] if recogio else [])
+    assert pasos[-len(final):] == final, pasos
+    assert (f'publicada {COLLECTSTATIC}' in pasos) == recogio
+    assert entorno.roles(desde)['migrate'] == {ROL_DUENO if dos_roles else 'simulada'}
+
+
+def test_salida_sin_activarse_de_una_version_sin_0018_devuelve_los_estaticos(entorno):
+    """REV-INTEG-1, estáticos: también sin 0018, si la nueva ya recogió sus estáticos y check --deploy falla, la publicada
+    los recoge otra vez al salir; la base no se toca."""
+    bien(entorno, 'publicada')
+    (entorno.sim / 'falla-check').touch()
+    orden = len(entorno.lineas('orden'))
+    hecho = entorno.desplegar(entorno.commits['nueva'])
+    assert hecho.returncode == 1, hecho.salida
+    assert entorno.orden(orden)[-2:] == ['nueva check --deploy --fail-level ERROR', f'publicada {COLLECTSTATIC}']
+    assert entorno.vueltas() == [] and 'showmigrations' not in ' '.join(entorno.orden(orden))
+    assert entorno.estaticos == entorno.activa == entorno.ejecutando == 'publicada'
+    assert entorno.releases() == ['publicada']
+
+
+def test_salida_sin_activarse_entre_versiones_con_0018_no_la_toca(entorno):
+    """Si la versión que sigue atendiendo también trae 0018, al salir no se deshace (solo vuelven sus estáticos)."""
+    bien(entorno, 'recorrido')
+    (entorno.sim / 'falla-check').touch()
+    hecho = entorno.desplegar(entorno.commits['recorrido-2'])
+    assert hecho.returncode == 1, hecho.salida
+    assert entorno.aplicada_0018 and entorno.vueltas() == []
+    assert entorno.estaticos == entorno.activa == entorno.ejecutando == 'recorrido'
+
+
+def test_matar_el_script_tras_aplicar_0018_la_deshace(entorno):
+    """REV-INTEG-1, señal: un SIGTERM mientras migrate aplica 0018. El script espera a migrate, sale con 143 y, al salir,
+    deshace 0018 antes de borrar la carpeta (con un solo rol: el `return` sin número de django_dueno)."""
+    bien(entorno, 'publicada')
+    (entorno.sim / 'migrate-lento').touch()
+    proceso = subprocess.Popen(['bash', str(entorno.script), 'pruebas', entorno.commits['recorrido']], env=entorno.env,
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    registro = entorno.sim / 'registro'
+    limite = time.monotonic() + 60
+    while 'migrate empieza' not in (registro.read_text() if registro.exists() else ''):
+        assert time.monotonic() < limite and proceso.poll() is None, 'migrate no llegó a empezar'
+        time.sleep(0.05)
+    proceso.terminate()
+    salida, _ = proceso.communicate(timeout=60)
+    assert proceso.returncode == 143, salida
+    assert not entorno.aplicada_0018 and entorno.vueltas() == [CON_LOCK_TIMEOUT], salida
+    assert 'contabilidad 0018_modulos_del_recorrido deshecha' in salida and 'no quedó activa' in salida
+    assert entorno.releases() == ['publicada'] and entorno.activa == entorno.ejecutando == 'publicada'
+
+
+@pytest.mark.parametrize('dos_roles', [False, True], ids=['un-rol', 'dos-roles'])
+def test_revertir_a_una_version_con_0018_la_vuelve_a_aplicar(entorno, dos_roles):
+    """REV-INTEG-2: publicada → recorrido → --revertir (a la publicada: deshace 0018) → --revertir (de vuelta al
+    recorrido). Antes, el recorrido quedaba atendiendo sin 0018: sin los seis módulos del menú y sin los permisos de
+    escritura del asiento, y nada lo avisaba. Ahora, ya atendiendo el código que oculta los módulos, 0018 se aplica otra
+    vez con ese código (rol dueño y lock_timeout de migrate)."""
+    bien(entorno, 'publicada')
+    if dos_roles:
+        entorno.dos_roles()
+    bien(entorno, 'recorrido')
+    assert entorno.desplegar('--revertir').returncode == 0
+    assert entorno.activa == 'publicada' and not entorno.aplicada_0018
+    desde, orden = entorno.marca(), len(entorno.lineas('orden'))
+    hecho = entorno.desplegar('--revertir')
+    assert hecho.returncode == 0, hecho.salida
+    assert entorno.activa == entorno.ejecutando == entorno.estaticos == 'recorrido'
+    assert entorno.aplicada_0018 and entorno.aplicaciones_0018() == [CON_LOCK_TIMEOUT]
+    assert entorno.orden(orden) == [f'recorrido {COLLECTSTATIC}', 'restart recorrido', 'recorrido showmigrations contabilidad',
+                                    'recorrido migrate contabilidad 0018_modulos_del_recorrido --noinput']
+    assert 'contabilidad 0018_modulos_del_recorrido aplicada' in hecho.salida
+    dueno = ROL_DUENO if dos_roles else 'simulada'
+    assert entorno.roles(desde) == {'showmigrations': {dueno}, 'migrate': {dueno},
+                                    'collectstatic': {ROL_APP if dos_roles else 'simulada'}}
+    assert CLAVE_DUENO not in hecho.salida and 'postgresql://' not in hecho.salida
+
+
+@pytest.mark.parametrize('falla', ['migrate', 'roles', 'sin-0017', 'lectura', 'salud'])
+def test_revertir_a_una_version_con_0018_que_no_se_puede_aplicar(entorno, falla):
+    """--revertir hacia el recorrido sin poder aplicar 0018: si migrate contabilidad 0018 no sale, si el archivo de roles
+    no sirve o si no se puede leer el estado, se avisa con la orden que falta y la vuelta queda hecha (sale con el estado
+    de la salud). Si a la base le falta también 0017, --revertir no migra (no es solo el menú) y lo avisa. Con la salud
+    fallida en el recorrido, 0018 se aplica igual (es el código que atiende) y sale con 1."""
+    bien(entorno, 'publicada')
+    bien(entorno, 'recorrido')
+    assert entorno.desplegar('--revertir').returncode == 0 and not entorno.aplicada_0018
+    if falla == 'migrate':
+        (entorno.sim / 'vuelta-0018-falla').touch()
+    elif falla == 'roles':
+        entorno.dos_roles()
+        entorno.migraciones.write_text('')
+    elif falla == 'sin-0017':
+        (entorno.sim / 'sin-0017').touch()
+    elif falla == 'lectura':
+        (entorno.sim / 'showmigrations-falla').touch()
+    else:
+        (entorno.base / 'releases' / next(r.name for r in (entorno.base / 'releases').iterdir()
+                                          if entorno.version(r) == 'recorrido') / 'salud-falla').touch()
+    hecho = entorno.desplegar('--revertir')
+    assert hecho.returncode == (1 if falla == 'salud' else 0), hecho.salida
+    assert entorno.activa == entorno.ejecutando == entorno.estaticos == 'recorrido'
+    aviso = {'migrate': 'AVISO: contabilidad 0018_modulos_del_recorrido no se volvió a aplicar',
+             'roles': 'no sirve: contabilidad 0018_modulos_del_recorrido no se vuelve a aplicar',
+             'sin-0017': 'AVISO: a la base le faltan más migraciones de contabilidad que 0018_modulos_del_recorrido',
+             'lectura': 'AVISO: no se pudo leer si contabilidad 0018_modulos_del_recorrido está aplicada',
+             'salud': 'contabilidad 0018_modulos_del_recorrido aplicada'}[falla]
+    assert aviso in hecho.salida, hecho.salida
+    assert entorno.aplicada_0018 == (falla == 'salud')
+    assert entorno.aplicaciones_0018() == {'migrate': [CON_LOCK_TIMEOUT], 'salud': [CON_LOCK_TIMEOUT]}.get(falla, [])
+    if falla in ('migrate', 'roles', 'lectura'):
+        assert 'migrate contabilidad 0018_modulos_del_recorrido' in hecho.salida   # la orden que falta
+    assert CLAVE_DUENO not in hecho.salida and 'postgresql://' not in hecho.salida
 
 
 def test_el_entorno_de_cada_version_se_crea_con_copias(entorno):

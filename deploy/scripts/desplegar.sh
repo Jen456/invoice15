@@ -10,11 +10,14 @@
 # → privilegios del rol de la aplicación (solo con dos roles) → estáticos → check --deploy
 # → cambio atómico de `current` → reinicio del servicio → comprobación de salud (si falla,
 # vuelve a la anterior).
-# Al volver a otra versión (salud fallida o --revertir), antes del reinicio: si este código trae
-# contabilidad 0018 (módulos del recorrido contable en el menú) y la versión de destino no, se deshace
-# 0018 con este código (la de destino no sabe ocultar esos módulos a las empresas sin el complemento);
-# y la versión de destino vuelve a recoger los estáticos (collectstatic --clear): STATIC_ROOT es una sola
-# carpeta para todas las versiones.
+# contabilidad 0018 (módulos del recorrido contable en el menú) sigue al código que queda atendiendo: una
+# versión que no la trae no sabe ocultar esos módulos a las empresas sin el complemento. Si el despliegue de
+# una versión que la trae no queda activo (sale antes de activarse, por un fallo o una señal, o no pasa la
+# salud) y la que sigue atendiendo no la trae, 0018 se deshace con el código nuevo, la haya aplicado ese
+# despliegue o no. --revertir la deshace antes de ir a una versión que no la trae y la vuelve a aplicar,
+# ya atendiendo, al ir a una que la trae desde una que no. STATIC_ROOT es una sola carpeta para todas las
+# versiones: la versión que vuelve a atender, o que sigue atendiendo si la nueva ya recogió los suyos,
+# recoge otra vez sus estáticos (collectstatic --clear).
 # Las órdenes de Django corren como el usuario facturaporaqui (los archivos que
 # crean quedan con su dueño). Conserva las 5 últimas versiones; la de un despliegue que
 # no queda activo (falla antes de activarse o no pasa la salud) se borra al salir. La salida
@@ -83,7 +86,8 @@ print("|".join((unquote(app.username or ""), unquote(dueno.username or ""), app.
 }
 
 django_dueno() {  # como django(), con el rol dueño de la base: solo para migrate y createcachetable
-  [ -n "$ROL_DUENO" ] || { django "$@"; return; }
+  # return $?, no return: dentro del trap de salida, un return sin número devuelve el estado con que sale el guion
+  [ -n "$ROL_DUENO" ] || { django "$@"; return $?; }
   local dir="$1"; shift
   # La URL viaja como variable heredada (no en la línea de órdenes) y se quita antes de arrancar Python.
   FPA_URL_DUENO="$FPA_URL_DUENO" runuser -u "$USUARIO" -- env -C "$dir" PGOPTIONS="${PGOPTIONS:-}" bash -c 'set -a; . "$0"; DATABASE_URL=$FPA_URL_DUENO; set +a; unset FPA_URL_DUENO; exec .venv/bin/python manage.py "$@"' "$ENVF" "$@"
@@ -140,9 +144,11 @@ volver_estaticos() {  # en una vuelta: si no salen, se avisa y la vuelta sigue (
 
 # contabilidad 0018 (REV-P0-2): crea los seis módulos del recorrido contable en el menú. El código que la trae los oculta a
 # las empresas sin el Complemento Contable; una versión anterior (f2f4e92, e0f2902) no sabe hacerlo y, con 0018 aplicada,
-# los muestra a todas. Al volver a una versión que no la trae se deshace con el código que la trae (la vuelta solo borra
-# esas filas del menú y los tres permisos del asiento de los roles; ninguna tabla). Las demás migraciones se quedan: la
-# base no vuelve.
+# los muestra a todas, la haya aplicado quien la haya aplicado. Por eso 0018 sigue al código que queda atendiendo: cuando
+# va a atender (o sigue atendiendo) una versión que no la trae, se deshace con el código que la trae (la vuelta solo borra
+# esas filas del menú y los tres permisos del asiento de los roles; ninguna tabla): al volver por la salud, con --revertir
+# y al salir sin activarse (REV-INTEG-1 y 3). Al revés, --revertir a una versión que la trae desde una que no la vuelve a
+# aplicar (REV-INTEG-2). Las demás migraciones se quedan: la base no vuelve.
 MENU_0018=0018_modulos_del_recorrido; ANTES_0018=0017_funciones_libro_search_path
 trae_0018() { [ -f "$1/core/contabilidad/migrations/$MENU_0018.py" ]; }
 
@@ -152,8 +158,8 @@ aplicada_0018() {  # 0 aplicada, 1 sin aplicar, 2 no se pudo leer (con el códig
   grep -qE "^ *\[X\] $MENU_0018( |\$)" <<< "$estado"
 }
 
-deshacer_0018() {  # con el código de $1, que la trae; si no se puede, se avisa y la vuelta sigue
-  echo "  contabilidad $MENU_0018: se deshace con el código de $(basename "$1") (la versión de destino no la trae)"
+deshacer_0018() {  # con el código de $1, que la trae ($2, la que va a atender, no); si no se puede, se avisa y se sigue
+  echo "  contabilidad $MENU_0018: se deshace con el código de $(basename "$1") ($(basename "$2"), que atiende, no la trae)"
   if ( PGOPTIONS="-c app.platform=on -c lock_timeout=$LOCK_TIMEOUT_MIGRATE" \
        django_dueno "$1" migrate contabilidad "$ANTES_0018" --noinput ); then
     echo "  contabilidad $MENU_0018 deshecha: el menú queda sin los módulos del recorrido contable"
@@ -161,6 +167,58 @@ deshacer_0018() {  # con el código de $1, que la trae; si no se puede, se avisa
     echo "AVISO: contabilidad $MENU_0018 sigue aplicada: deshazla a mano con el código de $(basename "$1")"
     echo "  (migrate contabilidad $ANTES_0018) o todas las empresas verán seis módulos nuevos en el menú"
   fi
+}
+
+# $1, la versión que se deja; $2, la que va a atender o sigue atendiendo. Si $1 trae 0018 y $2 no, se deshace si está
+# aplicada (la haya aplicado este despliegue o no: $2 la mostraría igual a todas las empresas).
+deshacer_0018_si_no_la_trae() {
+  trae_0018 "$1" && ! trae_0018 "$2" || return 0
+  if aplicada_0018 "$1"; then deshacer_0018 "$1" "$2"
+  elif [ $? -eq 2 ]; then
+    echo "AVISO: no se pudo leer si contabilidad $MENU_0018 está aplicada: compruébalo con el código de $(basename "$1")"
+    echo "  (showmigrations contabilidad) y, si lo está, deshazla (migrate contabilidad $ANTES_0018)"
+  fi
+}
+
+# --revertir a $1, que trae 0018, desde una versión que no (la vuelta a esa versión la deshizo): con el código de $1 y ya
+# atendiendo él, para que la versión que no sabe ocultar los módulos no los muestre ni un momento. Solo si 0017 está
+# aplicada, que es lo que deja la vuelta de 0018: si a la base le faltan más migraciones, --revertir no migra (sería
+# esquema, no solo el menú) y lo avisa. Si no se puede, se avisa y la vuelta queda hecha.
+aplicar_0018_al_volver() {
+  local estado
+  if ! estado=$(django_dueno "$1" showmigrations contabilidad); then
+    echo "AVISO: no se pudo leer si contabilidad $MENU_0018 está aplicada: compruébalo con el código de $(basename "$1")"
+    echo "  (showmigrations contabilidad) y, si no lo está, aplícala (migrate contabilidad $MENU_0018)"
+    return 0
+  fi
+  if grep -qE "^ *\[X\] $MENU_0018( |\$)" <<< "$estado"; then return 0; fi
+  if ! grep -qE "^ *\[X\] $ANTES_0018( |\$)" <<< "$estado"; then
+    echo "AVISO: a la base le faltan más migraciones de contabilidad que $MENU_0018 para el código de $(basename "$1"):"
+    echo "  --revertir no migra; vuelve a desplegar esa versión o restaura el volcado previo que corresponda"
+    return 0
+  fi
+  echo "  contabilidad $MENU_0018: se vuelve a aplicar con el código de $(basename "$1") (la versión que se deja no la trae)"
+  if ( PGOPTIONS="-c app.platform=on -c lock_timeout=$LOCK_TIMEOUT_MIGRATE" \
+       django_dueno "$1" migrate contabilidad "$MENU_0018" --noinput ); then
+    echo "  contabilidad $MENU_0018 aplicada: el menú vuelve a tener los módulos del recorrido contable"
+  else
+    echo "AVISO: contabilidad $MENU_0018 no se volvió a aplicar: hazlo a mano con el código de $(basename "$1")"
+    echo "  (migrate contabilidad $MENU_0018); sin ella faltan los módulos del recorrido y la escritura del asiento"
+  fi
+}
+
+# Al salir sin que `current` haya quedado en la versión de este despliegue (un fallo después de leer 0018 o una señal;
+# la vuelta por la salud lo hace ella y lo apaga), antes de borrar la carpeta: 0018, con el criterio de arriba y el código
+# nuevo, si este despliegue la trae (VIGILA_0018); y los estáticos de la versión que sigue atendiendo, si la nueva ya
+# había recogido los suyos (collectstatic --clear borró los de esa). Sin reinicio: el código que atiende no cambió y
+# vuelve a encontrar sus archivos con los mismos nombres con huella.
+deshacer_si_no_quedo_activa() {
+  [ -n "${REL:-}" ] && [ -d "$REL" ] && [ -d "$BASE/current/" ] || return 0
+  local atiende
+  atiende=$(readlink -f "$BASE/current")
+  [ "$atiende" != "$(readlink -f "$REL")" ] || return 0
+  if [ -n "${VIGILA_0018:-}" ]; then deshacer_0018_si_no_la_trae "$REL" "$atiende"; fi
+  if [ -n "${ESTATICOS_DE_REL:-}" ]; then volver_estaticos "$atiende"; fi
 }
 
 # Al salir, por bien o por mal: si `current` no quedó en la versión de este despliegue, su carpeta se borra. Si se
@@ -254,20 +312,31 @@ if [ "$REF" = "--revertir" ]; then
   [ -n "$ANTERIOR" ] || { echo "No hay versión anterior"; exit 1; }
   echo "Revirtiendo $ENTORNO: $(basename "$ACTUAL") → $(basename "$ANTERIOR")"
   echo "AVISO: el código vuelve atrás; la base NO (si hubo migraciones, restaurar el volcado previo de $RESPALDOS)."
-  if trae_0018 "$ACTUAL" && ! trae_0018 "$ANTERIOR"; then
-    # Solo aquí --revertir toca la base. Si el archivo de roles no sirve, no se deshace (se avisa) y la vuelta sigue.
-    if ! ( leer_roles ) > /dev/null 2>&1; then
+  # Solo con 0018 --revertir toca la base: la deshace antes de ir a una versión que no la trae y la vuelve a aplicar
+  # después de ir a una que la trae desde una que no. Si el archivo de roles no sirve, no se toca (se avisa) y la vuelta
+  # sigue.
+  CAMBIO_0018=""
+  if trae_0018 "$ACTUAL" && ! trae_0018 "$ANTERIOR"; then CAMBIO_0018=deshacer
+  elif trae_0018 "$ANTERIOR" && ! trae_0018 "$ACTUAL"; then CAMBIO_0018=aplicar; fi
+  if [ -n "$CAMBIO_0018" ] && ! ( leer_roles ) > /dev/null 2>&1; then
+    if [ "$CAMBIO_0018" = deshacer ]; then
       echo "AVISO: $ENVF_MIGRACIONES no sirve: contabilidad $MENU_0018 no se deshace; hazlo a mano con el código de"
       echo "  $(basename "$ACTUAL") (migrate contabilidad $ANTES_0018)"
     else
-      leer_roles
-      if aplicada_0018 "$ACTUAL"; then deshacer_0018 "$ACTUAL"
-      elif [ $? -eq 2 ]; then echo "AVISO: no se pudo leer si contabilidad $MENU_0018 está aplicada: compruébalo a mano"; fi
+      echo "AVISO: $ENVF_MIGRACIONES no sirve: contabilidad $MENU_0018 no se vuelve a aplicar; hazlo a mano con el"
+      echo "  código de $(basename "$ANTERIOR") (migrate contabilidad $MENU_0018)"
     fi
+    CAMBIO_0018=""
+  elif [ -n "$CAMBIO_0018" ]; then
+    leer_roles
   fi
+  if [ "$CAMBIO_0018" = deshacer ]; then deshacer_0018_si_no_la_trae "$ACTUAL" "$ANTERIOR"; fi
   activar "$ANTERIOR"
   volver_estaticos "$ANTERIOR"
-  systemctl restart "$SERVICIO"; salud; exit $?
+  SALUD=0
+  systemctl restart "$SERVICIO"; salud || SALUD=$?
+  if [ "$CAMBIO_0018" = aplicar ]; then aplicar_0018_al_volver "$ANTERIOR"; fi
+  exit "$SALUD"
 fi
 
 PRIMERA=""; CORREO_ADMIN=""
@@ -277,7 +346,9 @@ leer_roles
 COMMIT=$(git -C "$REPO" rev-parse --verify "$REF^{commit}")
 CORTO=${COMMIT:0:8}
 REL="$BASE/releases/$TS-$CORTO"
-trap borrar_si_no_quedo_activa EXIT
+VIGILA_0018=""; ESTATICOS_DE_REL=""   # qué tiene que deshacer el trap de salida si la versión no queda activa
+# `|| true`: lo que no se pueda deshacer se avisa, y la carpeta se borra (o se aparta) igual
+trap 'deshacer_si_no_quedo_activa || true; borrar_si_no_quedo_activa' EXIT
 # Con la señal atrapada, bash espera a que termine la orden en curso (migrate, collectstatic --clear…) antes de
 # salir y limpiar; sin esto, un kill o pkill al script borraba la carpeta con migrate todavía corriendo dentro.
 trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
@@ -316,16 +387,17 @@ echo "== 4. Migraciones, caché, estáticos y comprobación"
 install -d -m 700 "$REGISTROS"
 REGISTRO="$REGISTROS/migrate-$TS-$CORTO.log"; : > "$REGISTRO"
 ls -1t "$REGISTROS"/migrate-*.log | tail -n +31 | xargs -r rm -f   # conserva 30
-# ¿Estaba contabilidad 0018 aplicada antes de este despliegue? Solo si no lo estaba se deshace al volver por la salud.
-YA_0018=""
+# Si este código trae contabilidad 0018, ¿se puede leer su estado? Si no, no se migra: si la versión no quedara activa,
+# no se sabría si deshacerla. Desde aquí, si no queda activa, el trap de salida (o la vuelta por la salud) la deshace
+# cuando la versión que sigue atendiendo no la trae.
 if trae_0018 "$REL"; then
-  if aplicada_0018 "$REL"; then YA_0018=1
-  elif [ $? -eq 1 ]; then YA_0018=0
+  if aplicada_0018 "$REL" || [ $? -eq 1 ]; then VIGILA_0018=1
   else echo "FALLO: no se pudo leer qué migraciones de contabilidad están aplicadas; no se migra"; exit 1; fi
 fi
 migrar
 django_dueno "$REL" createcachetable
 privilegios
+ESTATICOS_DE_REL=1   # collectstatic --clear borra los de la versión que atiende: si esta no queda, se recogen otra vez
 estaticos "$REL"
 django "$REL" check --deploy --fail-level ERROR
 PGOPTIONS="-c app.platform=on" django "$REL" claves_firma   # las claves de firma se descifran con FPA_CLAVES_CIFRADO
@@ -347,9 +419,11 @@ if ! salud; then
   echo "FALLO de salud: se restaura la versión anterior"
   journalctl -u "$SERVICIO" -n 30 --no-pager || true
   if [ -n "$ANTES" ] && [ -d "$ANTES" ]; then
-    if [ "$YA_0018" = 0 ] && ! trae_0018 "$ANTES"; then deshacer_0018 "$REL"; fi
+    # 0018 sigue a la versión que vuelve a atender (REV-INTEG-3): si la anterior no la trae, se deshace aunque ya
+    # estuviera aplicada antes de este despliegue. Hecho aquí, el trap de salida no lo repite.
+    deshacer_0018_si_no_la_trae "$REL" "$ANTES"; VIGILA_0018=""
     activar "$ANTES"
-    volver_estaticos "$ANTES"
+    volver_estaticos "$ANTES"; ESTATICOS_DE_REL=""
     systemctl restart "$SERVICIO"; salud || true
   fi
   exit 1
