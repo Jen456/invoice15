@@ -28,7 +28,7 @@ from core.contabilidad import apertura as servicio
 from core.contabilidad import cobertura
 from core.contabilidad.models import (Apertura, Asiento, AuxiliarApertura, CoberturaPeriodo, EventoApertura, LineaApertura,
                                       LineaAsiento, MovimientoManual, PartidaBancoApertura, VinculoHistorico)
-from core.pos.models import CtasCollect
+from core.pos.models import CtasCollect, DebtsPay, PaymentsCtaCollect, PaymentsDebtsPay
 from core.tenancy.context import company_context
 from core.tenancy.models import (ROLE_ACCOUNTANT, ROLE_ADMIN, ROLE_CLIENT, ROLE_OWNER, ROLE_READONLY, ROLE_SELLER, AuditLog,
                                  Membership)
@@ -120,6 +120,14 @@ def de_la_entrada(empresa, cuentas, **extra):
 def cuenta_de(cuentas, clave):
     c = cuentas[clave]
     return {'id': c.pk, 'codigo': c.codigo, 'nombre': c.nombre}
+
+
+def cobro(empresa, cxc, valor, fecha):
+    """Un abono de la aplicación a una cuenta por cobrar, con su fecha."""
+    with company_context(empresa):
+        return PaymentsCtaCollect.objects.create(ctas_collect=cxc, valor=Decimal(valor), date_joined=fecha, tipo='cobro',
+                                                 medio_pago='efectivo')
+
 
 
 DIDACTICA = [('bancos', '5000.00', None), ('clientes', '3000.00', None), ('inventario', '2000.00', None),
@@ -314,8 +322,9 @@ class TestDatosQueFaltan:
         assert ambitos(web, empresa)['cartera']['clientes']['estado'] == 'conciliada'
 
     def test_vinculo_roto_y_vinculo_que_no_concilia(self, web, empresa, cuentas, admin):
-        """Tres facturas de 23: una vinculada a su cuenta por cobrar con el saldo al corte que se anotó igual (concilia),
-        otra a una cuenta que ya no existe (roto) y otra a una cuenta cuyo saldo al corte era 20 (no concilia)."""
+        """Tres facturas de 23: una vinculada a su cuenta por cobrar, que al corte debía 23 (concilia), otra a una cuenta que
+        ya no existe (roto) y otra a una cuenta con un abono de 3 anterior al corte, que al corte debía 20 (no concilia,
+        aunque la copia que se anotó al vincular diga 23)."""
         cliente = helpers.crear_cliente('cliente.cobertura', empresa, '0912345670', '0990000005')
         producto = helpers.crear_producto(empresa, 'COB03')
         cxc = []
@@ -323,13 +332,14 @@ class TestDatosQueFaltan:
             venta = helpers.crear_venta(empresa, cliente, admin, producto)
             cxc.append(en(empresa, lambda venta=venta: CtasCollect.objects.create(sale=venta, debt=Decimal('23.00'),
                                                                                  saldo=Decimal('23.00'))))
+        cobro(empresa, cxc[1], '3.00', date(2025, 12, 15))
         apertura = borrador(empresa, cuentas, [('clientes', '69.00', None), ('capital', None, '69.00')])
         clientes = linea(empresa, apertura, cuentas, 'clientes')
         ac.auxiliar_de_cartera(empresa, clientes, '23.00', vencimiento=VENCE, cxc_id=cxc[0].pk,
                                vinculo_saldo_corte=Decimal('23.00'))
         ac.auxiliar_de_cartera(empresa, clientes, '23.00', vencimiento=VENCE, cxc_id=987_654_321)
         ac.auxiliar_de_cartera(empresa, clientes, '23.00', vencimiento=VENCE, cxc_id=cxc[1].pk,
-                               vinculo_saldo_corte=Decimal('20.00'))
+                               vinculo_saldo_corte=Decimal('23.00'))
         datos = validar(web, empresa, apertura)
         entrada = de_la_cuenta(datos['cobertura'], clientes.pk)
         assert (entrada['diferencia'], entrada['estado']) == ('0.00', 'conciliada')
@@ -337,6 +347,42 @@ class TestDatosQueFaltan:
         assert datos['cobertura']['cartera']['clientes']['estado'] == 'parcial'
         assert codigos(datos['cobertura']['cartera']['causas_detalle'])[:2] == ['vinculo_roto', 'vinculo_no_concilia']
         assert 'vinculo_roto' in codigos(datos['bloqueos'])   # el bloqueo es de apertura.evaluar; la cobertura lo explica
+
+    def test_vinculo_que_no_concilia_se_mide_con_la_operacion_al_corte(self, web, empresa, cuentas, admin):
+        """Regla 4: el saldo inicial se compara con el saldo de la cuenta en la aplicación al corte (saldos_operativos), no
+        con la copia que se anotó al vincular. Un cobro y un pago anteriores al corte, registrados después de vincular, hacen
+        que la cuenta por cobrar y la por pagar no concilien; corregidos en la operación (eran de enero), concilian otra
+        vez, aunque la copia que se anotó al vincular sea otra."""
+        from tests import ayuda_compras
+        cliente = helpers.crear_cliente('cliente.cobertura.vivo', empresa, '0912345671', '0990000006')
+        venta = helpers.crear_venta(empresa, cliente, admin, helpers.crear_producto(empresa, 'COB07'))
+        cxc = en(empresa, lambda: CtasCollect.objects.create(sale=venta, debt=Decimal('23.00'), saldo=Decimal('23.00')))
+        compra = ayuda_compras.compra_antigua(empresa, ayuda_compras.crear_proveedor(empresa), '50.00', credito=True,
+                                              fecha=date(2025, 11, 30))
+        cxp = en(empresa, lambda: DebtsPay.objects.get(purchase=compra))
+        apertura = borrador(empresa, cuentas, [('clientes', '23.00', None), ('caja', '27.00', None),
+                                               ('proveedores', None, '50.00')])
+        ac.auxiliar_de_cartera(empresa, linea(empresa, apertura, cuentas, 'clientes'), '23.00', vencimiento=VENCE,
+                               cxc_id=cxc.pk, vinculo_saldo_corte=Decimal('23.00'))
+        ac.auxiliar_de_cartera(empresa, linea(empresa, apertura, cuentas, 'proveedores'), '50.00', vencimiento=VENCE,
+                               cxp_id=cxp.pk, vinculo_saldo_corte=Decimal('50.00'))
+
+        def cartera():
+            datos = ambitos(web, empresa)['cartera']
+            return ({lado: datos[lado]['estado'] for lado in ('clientes', 'proveedores')},
+                    [(c['ambito'], c['causas']) for c in datos['cuentas']])
+        conciliada = ({'clientes': 'conciliada', 'proveedores': 'conciliada'}, [('clientes', []), ('proveedores', [])])
+        assert cartera() == conciliada
+        abono = cobro(empresa, cxc, '3.00', date(2025, 12, 15))
+        en(empresa, lambda: PaymentsDebtsPay.objects.create(debts_pay=cxp, valor=Decimal('10.00'), date_joined=date(2025, 12, 20)))
+        cobro(empresa, cxc, '5.00', date(2026, 1, 5))   # posterior al corte: no cuenta
+        no_concilia = [{'codigo': 'vinculo_no_concilia', 'cantidad': 1}]
+        assert cartera() == ({'clientes': 'parcial', 'proveedores': 'parcial'},
+                             [('clientes', no_concilia), ('proveedores', no_concilia)])
+        en(empresa, lambda: PaymentsCtaCollect.objects.filter(pk=abono.pk).update(date_joined=date(2026, 1, 10)))
+        en(empresa, lambda: PaymentsDebtsPay.objects.filter(debts_pay=cxp).update(date_joined=date(2026, 1, 12)))
+        en(empresa, lambda: AuxiliarApertura.objects.filter(cxc_id=cxc.pk).update(vinculo_saldo_corte=Decimal('20.00')))
+        assert cartera() == conciliada
 
     def test_extracto_del_banco(self, web, empresa, cuentas):
         """Regla 6: concilia cuando extracto + ingresos en tránsito − egresos pendientes = saldo en libros."""

@@ -4,6 +4,8 @@
   con su apertura y su cartera; las consultas agregadas (conteos con filtro, el saldo inicial del kardex con `Exists` sobre
   el kardex, las partidas del extracto, los hechos por mes) de una no ven nada de la otra, y lo declarado en una no se ve
   ni se cuenta en la otra, tampoco por SQL sin filtro de empresa;
+- el saldo al corte de una cuenta por cobrar vinculada (`vinculo_no_concilia`, saldos_operativos) se lee en su empresa:
+  la de otra empresa no se ve y es un vínculo roto;
 - dos declaraciones a la vez del mismo mes y ámbito con la misma versión: una escribe y la otra recibe `version` (el
   candado del libro las pone en fila), con una sola fila y una sola auditoría;
 - dos declaraciones a la vez de meses distintos: las dos escriben.
@@ -116,6 +118,35 @@ def test_lo_calculado_y_lo_declarado_quedan_en_su_empresa():
     assert consultar(otra, usuario_b)['periodos'][1]['ambitos']['inventario']['estado'] == 'pendiente'
     assert consultar(demo, usuario)['periodos'][1]['ambitos']['inventario']['estado'] == 'parcial'
     assert [AuditLog.objects.filter(company=e, action='cobertura_declarada').count() for e in (demo, otra)] == [1, 1]
+
+
+def test_el_saldo_al_corte_de_un_vinculo_se_lee_en_su_empresa():
+    """`vinculo_no_concilia` lee la cuenta por cobrar en la operación (saldos_operativos) con la seguridad por filas: en
+    DEMOSTRACIÓN, la factura de 1 000 vinculada a una cuenta con un abono de 100 anterior al corte no concilia; en OTRA-DEMO,
+    la misma cuenta (de DEMOSTRACIÓN) no se ve: es un vínculo roto, no uno que no concilia."""
+    from core.pos.models import CtasCollect, PaymentsCtaCollect
+    from core.tenancy.models import ROLE_CLIENT
+    demo, (usuario, _), cuentas = preparar('DEMOSTRACIÓN')
+    otra, (usuario_b, _), cuentas_b = preparar('OTRA-DEMO')
+    Group.objects.get_or_create(name=ROLE_CLIENT)
+    de_demo = ac.apertura_con_cartera(demo, cuentas, confirmada=False)
+    de_otra = ac.apertura_con_cartera(otra, cuentas_b, confirmada=False)
+    cliente = helpers.crear_cliente(f'cobertura.pg.cliente.{demo.pk}', demo, '0912345672', '0990000007')
+    venta = helpers.crear_venta(demo, cliente, usuario, helpers.crear_producto(demo, 'PGC02'))
+    with company_context(demo):
+        cxc = CtasCollect.objects.create(sale=venta, debt=Decimal('1000.00'), saldo=Decimal('1000.00'))
+        PaymentsCtaCollect.objects.create(ctas_collect=cxc, valor=Decimal('100.00'), date_joined=date(2025, 12, 15),
+                                          tipo='cobro', medio_pago='efectivo')
+        AuxiliarApertura.objects.filter(pk=de_demo['facturas'][1].pk).update(cxc_id=cxc.pk,
+                                                                             vinculo_saldo_corte=Decimal('1000.00'))
+    with company_context(otra):
+        AuxiliarApertura.objects.filter(pk=de_otra['facturas'][1].pk).update(cxc_id=cxc.pk,
+                                                                             vinculo_saldo_corte=Decimal('1000.00'))
+
+    def causas(empresa, usuario_):
+        return [c['codigo'] for c in consultar(empresa, usuario_)['ambitos']['cartera']['cuentas'][0]['causas']]
+    assert causas(demo, usuario) == ['vencimiento_faltante', 'vinculo_no_concilia']
+    assert causas(otra, usuario_b) == ['vencimiento_faltante', 'vinculo_roto']
 
 
 def test_dos_declaraciones_a_la_vez_del_mismo_mes():

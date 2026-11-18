@@ -33,7 +33,9 @@ GET /contabilidad/api/apertura/cobertura/):
 Se mira la apertura vigente (confirmada) y, si no la hay, la que está en preparación: así quien prepara ve lo que su
 borrador cubriría, mientras `contabilidad` sigue `pendiente` hasta confirmar. Consultas: una de líneas (con su cuenta), una
 de auxiliares agregada por línea y naturaleza (con los conteos de datos que faltan) y la de los ajustes; solo si hacen
-falta, dos de extractos, una del kardex y las de los vínculos rotos (una por tipo de vínculo). Ninguna por línea.
+falta, dos de extractos, una del kardex, las de los vínculos rotos (una por tipo de vínculo) y las de los vínculos con
+una cuenta de la aplicación (una de los vinculados y las de saldos_operativos, por tandas de mil cuentas). Ninguna por
+línea ni por auxiliar.
 
 **En la validación** (gancho `evaluar_apertura`): los bloqueos `auxiliar_no_concilia` y `auxiliar_incompleto` de
 apertura.evaluar llevan, además, `cuentas` con la diferencia de cada línea que nombran (también en el 409 de enviar y de
@@ -87,12 +89,10 @@ DATOS_DE = {
     'bancos': ('vinculo_roto', 'extracto_faltante', 'extracto_no_concilia'),
     'activos': ('vinculo_roto',),
 }
-# Un auxiliar vinculado a una cuenta de la aplicación cuyo saldo al corte, anotado al vincular, no es su saldo inicial
-# (Parte C, regla 4: `vinculo_no_concilia`). Se compara con la copia `vinculo_saldo_corte`: es lo que el vínculo dijo y no
-# depende de una consulta a la operación.
-VINCULO_NO_CONCILIA = ((Q(cxc_id__isnull=False) | Q(cxp_id__isnull=False)) & Q(vinculo_saldo_corte__isnull=False)
-                       & ~Q(vinculo_saldo_corte=F('saldo_inicial')))
-VINCULADO = Q(cxc_id__isnull=False) | Q(cxp_id__isnull=False) | Q(documento_importado_id__isnull=False)
+# Vinculado a una cuenta por cobrar o por pagar de la aplicación (lo que mira `vinculo_no_concilia`), o además a un documento
+# importado (lo que mira `vinculo_roto`).
+VINCULADO_A_CUENTA = Q(cxc_id__isnull=False) | Q(cxp_id__isnull=False)
+VINCULADO = VINCULADO_A_CUENTA | Q(documento_importado_id__isnull=False)
 CON_EXTRACTO = Q(naturaleza='banco', saldo_extracto__isnull=False, fecha_extracto__isnull=False)
 
 # Causas de la cobertura de contabilidad que son las del registro de provisionalidad (mismo código y mismo texto).
@@ -263,6 +263,30 @@ def _extractos_que_no_concilian(apertura):
     return por_linea
 
 
+def _vinculos_que_no_concilian(apertura):
+    """`{linea_id: n}`: auxiliares vigentes vinculados a una cuenta por cobrar o por pagar de la aplicación cuyo saldo al
+    corte en la operación (saldos_operativos.cxc_a_fecha / cxp_a_fecha, con la fecha de corte de la apertura) no es su saldo
+    inicial (Parte C, regla 4: `vinculo_no_concilia`). Se mide con lo que la operación tiene registrado ahora, no con la
+    copia `vinculo_saldo_corte` que se anotó al vincular: un abono anterior al corte registrado después cuenta, y corregir
+    la operación deja de contar.
+    Una cuenta que ya no existe no sale en saldos_operativos: es un vínculo roto, que se cuenta aparte. Una consulta de los
+    vinculados y las de saldos_operativos (por tandas de mil cuentas, ninguna por auxiliar)."""
+    from core.contabilidad import saldos_operativos
+    vinculados = list(AuxiliarApertura.objects.filter(VINCULADO_A_CUENTA, apertura=apertura, estado=VIGENTE)
+                      .values_list('linea_id', 'cxc_id', 'cxp_id', 'saldo_inicial'))
+    corte = apertura.fecha_corte
+    cxc = [c for _, c, _, _ in vinculados if c is not None]
+    cxp = [c for _, _, c, _ in vinculados if c is not None]
+    saldos = {('cxc', k): v for k, v in (saldos_operativos.cxc_a_fecha(cxc, corte) if cxc else {}).items()}
+    saldos.update({('cxp', k): v for k, v in (saldos_operativos.cxp_a_fecha(cxp, corte) if cxp else {}).items()})
+    por_linea = defaultdict(int)
+    for linea, cxc_id, cxp_id, saldo_inicial in vinculados:
+        operativo = saldos.get(('cxc', cxc_id) if cxc_id is not None else ('cxp', cxp_id))
+        if operativo is not None and operativo != saldo_inicial:
+            por_linea[linea] += 1
+    return por_linea
+
+
 def _kardex_reemplazado(apertura):
     """`{linea_id: n}`: productos del inventario inicial cuyo saldo inicial del kardex (`movimiento_kardex`) está anulado o
     tiene otro saldo inicial vigente posterior (el kardex usa el último: kardex.calcular). Una consulta."""
@@ -296,12 +320,11 @@ def _lineas_con_detalle(apertura):
     for fila in (AuxiliarApertura.objects.filter(apertura=apertura, estado=VIGENTE).values('linea', 'naturaleza').annotate(
             total=Sum('saldo_inicial'), filas=Count('id'),
             vencimiento_faltante=Count('id', filter=Q(naturaleza__in=DE_TERCERO, vencimiento__isnull=True)),
-            vinculo_no_concilia=Count('id', filter=VINCULO_NO_CONCILIA),
             extracto_faltante=Count('id', filter=Q(naturaleza='banco') & (Q(saldo_extracto__isnull=True)
                                                                          | Q(fecha_extracto__isnull=True))),
             con_extracto=Count('id', filter=CON_EXTRACTO), con_kardex=Count('id', filter=Q(movimiento_kardex__isnull=False)),
-            vinculados=Count('id', filter=VINCULADO)).order_by()):
-        for clave in ('con_extracto', 'con_kardex', 'vinculados'):
+            vinculados=Count('id', filter=VINCULADO), a_cuenta=Count('id', filter=VINCULADO_A_CUENTA)).order_by()):
+        for clave in ('con_extracto', 'con_kardex', 'vinculados', 'a_cuenta'):
             hace_falta[clave] += fila[clave]
         linea = lineas.get(fila['linea'])
         if linea is None:   # una línea sin detalle (su cuenta no declara auxiliar): no es de ningún ámbito
@@ -310,12 +333,13 @@ def _lineas_con_detalle(apertura):
         linea.filas += fila['filas']
         if fila['naturaleza'] != linea.detalle:
             linea.otra_naturaleza += fila['filas']
-        for codigo in ('vencimiento_faltante', 'vinculo_no_concilia', 'extracto_faltante'):
+        for codigo in ('vencimiento_faltante', 'extracto_faltante'):
             if fila[codigo]:
                 linea.datos[codigo] = linea.datos.get(codigo, 0) + fila[codigo]
     condicionales = (('extracto_no_concilia', 'con_extracto', lambda: _extractos_que_no_concilian(apertura)),
                      ('kardex_reemplazado', 'con_kardex', lambda: _kardex_reemplazado(apertura)),
-                     ('vinculo_roto', 'vinculados', lambda: _contar(_rotos(apertura.pk).values())))
+                     ('vinculo_roto', 'vinculados', lambda: _contar(_rotos(apertura.pk).values())),
+                     ('vinculo_no_concilia', 'a_cuenta', lambda: _vinculos_que_no_concilian(apertura)))
     for codigo, condicion, consulta in condicionales:
         if hace_falta[condicion]:
             for linea_id, n in consulta().items():
