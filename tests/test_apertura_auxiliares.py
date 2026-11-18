@@ -14,7 +14,10 @@ auxiliares_importar.py, saldos_operativos.py y sus rutas (vistas_auxiliares.py; 
 - cartera sin duplicar: `auxiliar_duplica_operativo` al escribir y al validar hasta vincular o declarar distinto;
   vincular con su saldo operativo al corte (`vinculo_no_concilia` con un abono anterior al corte; uno posterior no
   cuenta); borrar la cuenta vinculada (por el servicio de la vista y por SQL) deja `vinculo_roto`, que bloquea validar,
-  deja su evento una sola vez, impide cobrar y solo se resuelve con `desvincular` y motivo;
+  deja su evento una sola vez, impide cobrar y solo se resuelve con `desvincular` y motivo; desvincular un vínculo que
+  no está roto con la cuenta todavía abierta es `auxiliar_duplica_operativo` salvo que se declare distinto con su nota;
+- proveedores: lo mismo con las cuentas por pagar (número estab-pto-secuencial; saldo al corte con pagos, retenciones
+  emitidas autorizadas y notas de crédito, que solo cuentan con base «total»; borrar la compra vinculada);
 - linaje en una sustituta (clave natural y `sucede_a`) y en un ajuste (`crear(..., ajuste=…)`);
 - importación por archivo: vista previa con errores por fila, aplicar, omitir filas con motivo, lote aplicado, inventario
   por código, negativas del archivo con `errores.archivo` y nada guardado;
@@ -596,6 +599,115 @@ class TestCartera:
         assert cobrar() == {uno: True, dos: True}
         ac.aplicacion(demo, en(demo, lambda: AuxiliarApertura.objects.get(pk=dos)), '1000.00')
         assert cobrar() == {uno: True, dos: False}   # saldado
+
+
+def de_proveedor(saldo, numero, ruc=aa.RUC_PROVEEDOR, **extra):
+    return {**aa.documento(saldo, identificacion=ruc, nombre='PROVEEDOR FICTICIO S.A.', numero=numero), **extra}
+
+
+class TestProveedores:
+    """El lado de los proveedores de la cartera sin duplicar: las cuentas por pagar (`DebtsPay`) de la aplicación, su
+    número estab-pto-secuencial, su saldo al corte (pagos, retenciones emitidas y notas de crédito) y el vínculo roto al
+    borrar la compra."""
+
+    def test_duplicado_con_una_cuenta_por_pagar_al_escribir_y_al_validar(self, web, demo, cuentas):
+        apertura, lineas = aa.borrador(demo, cuentas)
+        uno = aa.agregados(web, demo, apertura, lineas['proveedores'], [de_proveedor('2500.00', '1-2-271')])['ids'][0]
+        cxp, numero = aa.cuenta_por_pagar(demo, '2500.00')   # la compra se registra después en la aplicación
+        assert numero == '001-002-000000271'
+        bloqueo = next(b for b in validar(web, demo, apertura)['bloqueos'] if b['codigo'] == 'auxiliar_duplica_operativo')
+        assert bloqueo['documentos'] == [{'auxiliar_id': uno, 'cxp_id': cxp.pk, 'numero': numero}]
+        # escribirlo otra vez es 409 con la cuenta por pagar que hay que vincular
+        cuerpo = rechazo(aa.agregar(web, demo, apertura, lineas['proveedores'], [de_proveedor('2500.00', numero)],
+                                    modo='reemplazar'), 409, 'auxiliar_duplica_operativo')
+        assert cuerpo['documentos'] == [{'posicion': 0, 'cxp_id': cxp.pk, 'numero': numero}]
+        # otro proveedor con el mismo número no es el mismo documento; una cuenta ya pagada tampoco duplica
+        aa.agregados(web, demo, apertura, lineas['proveedores'], [de_proveedor('2500.00', numero, ruc='0990000002001')],
+                     modo='reemplazar')
+        en(demo, lambda: DebtsPay.objects.filter(pk=cxp.pk).update(saldo=Decimal('0')))
+        aa.agregados(web, demo, apertura, lineas['proveedores'], [de_proveedor('2500.00', numero)], modo='reemplazar')
+        assert 'auxiliar_duplica_operativo' not in codigos(validar(web, demo, apertura)['bloqueos'])
+
+    def test_vincular_con_su_saldo_al_corte(self, web, demo, cuentas, propietario):
+        corte = aa.CORTE
+        # base «total»: 2 500 − pago 300 − retención 50 − nota de crédito 150 = 2 000 al corte; lo posterior no cuenta
+        cxp, numero = aa.cuenta_por_pagar(demo, '2500.00')
+        aa.pago(demo, cxp, '300.00', date(2025, 12, 20))
+        aa.pago(demo, cxp, '100.00', date(2026, 1, 5))
+        aa.retencion(demo, propietario, cxp, '50.00', date(2025, 12, 15), numero='000000001')
+        aa.retencion(demo, propietario, cxp, '70.00', date(2026, 1, 3), numero='000000002')
+        aa.retencion(demo, propietario, cxp, '25.00', date(2025, 12, 16), numero='000000003', estado='without_authorizing')
+        aa.nota_de_credito(demo, cxp, '150.00', date(2025, 12, 28), secuencial='000000900')
+        aa.nota_de_credito(demo, cxp, '40.00', date(2026, 1, 2), secuencial='000000901')
+        # base «subtotal» (compra anterior a la Etapa 2): solo sus pagos, 1 000 − 200 = 800
+        antigua, numero_antigua = aa.cuenta_por_pagar(demo, '1000.00', ruc='0990000002001', secuencial='000000272',
+                                                      base='subtotal')
+        aa.pago(demo, antigua, '200.00', date(2025, 12, 10))
+        aa.retencion(demo, propietario, antigua, '30.00', date(2025, 12, 15), numero='000000004')
+        aa.nota_de_credito(demo, antigua, '60.00', date(2025, 12, 20), secuencial='000000902')
+        assert en(demo, lambda: saldos_operativos.cxp_a_fecha([cxp.pk, antigua.pk, 999_999], corte)) == {
+            cxp.pk: Decimal('2000.00'), antigua.pk: Decimal('800.00')}
+        apertura, lineas = aa.borrador(demo, cuentas)
+        datos = aa.agregados(web, demo, apertura, lineas['proveedores'], [
+            de_proveedor('1700.00', numero, distinto_de_operativo=True, nota='Se vincula después.'),
+            de_proveedor('800.00', numero_antigua, ruc='0990000002001', cxp_id=antigua.pk)])   # vinculado en el alta
+        uno, dos = datos['ids']
+        assert datos['avisos'] == []   # la compra antigua concilia: 800 al corte
+        assert errores(aa.sobre(web, demo, uno, 'vincular', {'cxp_id': antigua.pk}, apertura))['cxp_id'] == [
+            T['otro_tercero'].format(cuenta=numero_antigua, tercero='proveedor', identificacion='0990000002001')]
+        assert errores(aa.sobre(web, demo, uno, 'vincular', {'cxc_id': 1}, apertura))['cxc_id'] == [T['cxc_de_cliente']]
+        respuesta = aa.sobre(web, demo, uno, 'vincular', {'cxp_id': cxp.pk}, apertura)
+        assert respuesta.status_code == 200, respuesta.content
+        aviso = respuesta.json()['avisos'][0]
+        assert (aviso['codigo'], aviso['vinculo'], aviso['saldo_inicial'], aviso['saldo_operativo_al_corte']) == (
+            'vinculo_no_concilia', {'tipo': 'cxp', 'id': cxp.pk}, '1700.00', '2000.00')
+        assert respuesta.json()['auxiliar']['vinculo'] == {
+            'tipo': 'cxp', 'id': cxp.pk, 'numero': numero, 'estado': 'no_concilia', 'saldo_operativo_al_corte': '2000.00',
+            'saldo_al_vincular': '2000.00', 'url': '/pos/debts/pay/'}
+        evento = aa.eventos(demo, apertura, 'auxiliar_vinculado')[0].detalle
+        assert (evento['campo'], evento['nuevo'], evento['saldo_operativo_al_corte']) == ('cxp_id', cxp.pk, '2000.00')
+        segundo = next(a for a in aa.lista(web, demo, apertura)['auxiliares'] if a['id'] == dos)
+        assert (segundo['vinculo']['estado'], segundo['vinculo']['saldo_operativo_al_corte']) == ('vigente', '800.00')
+        advertencia = next(a for a in validar(web, demo, apertura)['advertencias'] if a['codigo'] == 'vinculo_no_concilia')
+        assert advertencia['auxiliares'] == [{'auxiliar_id': uno, 'saldo_inicial': '1700.00',
+                                              'saldo_operativo_al_corte': '2000.00'}]
+
+    @pytest.mark.parametrize('como', ['servicio', 'sql'])
+    def test_borrar_la_compra_vinculada_deja_el_vinculo_roto(self, web, demo, cuentas, propietario, como):
+        cxp, numero = aa.cuenta_por_pagar(demo, '2500.00')
+        apertura, lineas = aa.borrador(demo, cuentas)
+        cuerpo = rechazo(aa.agregar(web, demo, apertura, lineas['proveedores'], [de_proveedor('2500.00', numero)]), 409,
+                         'auxiliar_duplica_operativo')
+        assert cuerpo['documentos'] == [{'posicion': 0, 'cxp_id': cxp.pk, 'numero': numero}]
+        uno = aa.agregados(web, demo, apertura, lineas['proveedores'], [de_proveedor('2500.00', numero, cxp_id=cxp.pk)])['ids'][0]
+        assert aa.lista(web, demo, apertura)['auxiliares'][0]['vinculo'] == {
+            'tipo': 'cxp', 'id': cxp.pk, 'numero': numero, 'estado': 'vigente', 'saldo_operativo_al_corte': '2500.00',
+            'saldo_al_vincular': '2500.00', 'url': '/pos/debts/pay/'}
+        antes = en(demo, lambda: AuxiliarApertura.objects.filter(pk=uno).values()[0])
+        if como == 'servicio':   # el de la vista de compras: borra la cuenta por pagar y la compra
+            from core.pos import compras
+            en(demo, lambda: compras.eliminar_compra(Purchase.objects.get(pk=cxp.purchase_id), propietario))
+            assert en(demo, lambda: (DebtsPay.objects.filter(pk=cxp.pk).exists(),
+                                     Purchase.objects.filter(pk=cxp.purchase_id).exists())) == (False, False)
+        else:                    # por SQL directo (en PostgreSQL, con la empresa de la seguridad por filas puesta)
+            with company_context(demo), connection.cursor() as cursor:
+                cursor.execute(f'DELETE FROM {DebtsPay._meta.db_table} WHERE id = %s', [cxp.pk])
+                assert cursor.rowcount == 1
+        assert en(demo, lambda: AuxiliarApertura.objects.filter(pk=uno).values()[0]) == antes   # no cambia el auxiliar
+        datos = validar(web, demo, apertura)
+        assert next(b for b in datos['bloqueos'] if b['codigo'] == 'vinculo_roto')['auxiliares'] == [uno]
+        validar(web, demo, apertura)   # la segunda detección no deja otro evento
+        assert [e.detalle for e in aa.eventos(demo, apertura, 'vinculo_roto')] == [
+            {'auxiliar_id': uno, 'campo': 'cxp_id', 'id': cxp.pk, 'vinculo_numero': numero}]
+        fila = aa.lista(web, demo, apertura)['auxiliares'][0]
+        assert (fila['vinculo']['estado'], fila['vinculo']['url'], fila['vinculo']['saldo_operativo_al_corte']) == (
+            'roto', None, None)
+        respuesta = aa.sobre(web, demo, uno, 'desvincular', {'motivo': 'La compra se borró en la aplicación.'}, apertura)
+        assert respuesta.status_code == 200, respuesta.content
+        assert respuesta.json()['auxiliar']['vinculo'] is None
+        evento = aa.eventos(demo, apertura, 'auxiliar_desvinculado')[0].detalle
+        assert (evento['campo'], evento['anterior'], evento['roto'], evento['numero']) == ('cxp_id', cxp.pk, True, numero)
+        assert 'vinculo_roto' not in codigos(validar(web, demo, apertura)['bloqueos'])
 
 
 # ---------------------------------------------------------------- linaje

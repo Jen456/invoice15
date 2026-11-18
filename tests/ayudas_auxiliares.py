@@ -1,7 +1,8 @@
 """Fábricas de prueba de los auxiliares de la apertura (paquete P1 del recorrido contable). Las compartidas siguen en
 tests/ayudas_contables.py (sección «recorrido»); aquí, lo que solo usan las pruebas de los auxiliares: la apertura
 didáctica de C6-A §4 en borrador o confirmada por los servicios, los envíos por las rutas, la cartera de la aplicación
-(cuentas por cobrar y por pagar ficticias) y los archivos de detalle. Datos ficticios (DEMOSTRACIÓN, OTRA-DEMO)."""
+(cuentas por cobrar y por pagar ficticias, con sus abonos, pagos, retenciones y notas de crédito) y los archivos de
+detalle. Datos ficticios (DEMOSTRACIÓN, OTRA-DEMO)."""
 import csv
 import io
 import json
@@ -157,6 +158,62 @@ def abono(empresa, cxc, valor, fecha):
     with company_context(empresa):
         PaymentsCtaCollect.objects.create(ctas_collect=cxc, valor=Decimal(valor), date_joined=fecha, tipo='cobro',
                                           medio_pago='efectivo')
+
+
+RUC_PROVEEDOR = '0990000001001'
+
+
+def cuenta_por_pagar(empresa, deuda, *, ruc=RUC_PROVEEDOR, secuencial='000000271', base='total',
+                     fecha=date(2025, 11, 30), nombre=None):
+    """Una factura de compra ficticia a crédito (001-002-`secuencial`) con su cuenta por pagar abierta por `deuda`, como la
+    deja la aplicación. `base`: «total» (la de las compras completas, que reciben los abonos automáticos de retenciones y
+    notas de crédito) o «subtotal» (la de las anteriores, solo sus pagos). Devuelve `(DebtsPay, número de la factura)`."""
+    from core.pos.models import DebtsPay, Provider, Purchase
+    with company_context(empresa):
+        proveedor = Provider.objects.filter(ruc=ruc).first() or Provider.objects.create(   # nombre y móvil, únicos por empresa
+            name=nombre or f'PROVEEDOR FICTICIO {ruc}', ruc=ruc, mobile=f'09{ruc[2:10]}', email=f'{ruc}@example.com',
+            address='Av. Ficticia 100')
+        compra = Purchase.objects.create(provider=proveedor, number=secuencial, tipo_comprobante='01', estab='001',
+                                         pto_emi='002', secuencial=secuencial, fecha_emision=fecha, date_joined=fecha,
+                                         end_credit=fecha, payment_type='credito', subtotal=Decimal(deuda),
+                                         total=Decimal(deuda))
+        cxp = DebtsPay.objects.create(purchase=compra, date_joined=fecha, end_date=fecha, debt=Decimal(deuda),
+                                      saldo=Decimal(deuda), base_calculo=base)
+    return cxp, f'001-002-{secuencial}'
+
+
+def pago(empresa, cxp, valor, fecha):
+    from core.pos.models import PaymentsDebtsPay
+    with company_context(empresa):
+        PaymentsDebtsPay.objects.create(debts_pay=cxp, valor=Decimal(valor), date_joined=fecha, medio_pago='efectivo')
+
+
+def retencion(empresa, empleado, cxp, valor, fecha, *, numero, estado='authorized'):
+    """Un comprobante de retención emitido sobre la compra de `cxp` (estado del SRI `estado`, emitido el `fecha`), por ORM:
+    sin firma ni envío."""
+    from core.comprobantes.models import Retencion
+    from core.pos.models import Purchase, Receipt
+    with company_context(empresa):
+        compra = Purchase.objects.select_related('provider').get(pk=cxp.purchase_id)
+        receipt, _ = Receipt.objects.get_or_create(voucher_type='07', establishment_code='001', issuing_point_code='001',
+                                                   defaults={'sequence': 0})
+        return Retencion.objects.create(
+            receipt=receipt, voucher_number=numero, voucher_number_full=f'001-001-{numero}', employee=empleado,
+            environment_type=1, status=estado, emission_date=fecha, date_joined=fecha, purchase=compra,
+            provider=compra.provider, tipo_identificacion='04', identificacion=compra.provider.ruc,
+            razon_social=compra.provider.name, num_doc_sustento=f'001002{compra.secuencial}', fecha_doc_sustento=fecha,
+            aut_doc_sustento='1' * 49, total_retenido=Decimal(valor))
+
+
+def nota_de_credito(empresa, cxp, valor, fecha, *, secuencial):
+    """Una nota de crédito del proveedor (tipo 04) sobre la compra de `cxp`, emitida el `fecha`."""
+    from core.pos.models import Purchase
+    with company_context(empresa):
+        compra = Purchase.objects.get(pk=cxp.purchase_id)
+        return Purchase.objects.create(provider_id=compra.provider_id, number=secuencial, tipo_comprobante='04', estab='001',
+                                       pto_emi='002', secuencial=secuencial, fecha_emision=fecha, date_joined=fecha,
+                                       end_credit=fecha, subtotal=Decimal(valor), total=Decimal(valor),
+                                       compra_modificada=compra)
 
 
 # ---------------------------------------------------------------- archivos de detalle
