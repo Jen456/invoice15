@@ -266,7 +266,10 @@ class TestConsulta:
         assert datos['vigente']['asiento'] == {'id': confirmada.asiento_id, 'numero': '2025-000001', 'fecha': '2025-12-31',
                                                'debe': '10000.00', 'haber': '10000.00'}
         assert datos['cobertura']['contabilidad'] == {'estado': 'conciliada', 'causas': [], 'causas_detalle': []}
-        assert not any(datos['capacidades'].values())   # sustituir, ajustar, reversar y cobrar son del corte 2
+        # De una confirmada solo se anuncian sustituir, ajustar, reversar y cobrar (corte 2), y cada una solo cuando su
+        # paquete publicó su ruta (construccion.DE_ACCIONES): las que ya están construidas, el Propietario las tiene.
+        assert {accion for accion, puede in datos['capacidades'].items() if puede} == (
+            set(construccion.DE_ACCIONES) - servicio.sin_construir())
 
 
 # ---------------------------------------------------------------- crear
