@@ -18,8 +18,17 @@
 .fp-asiento-nuevo .fp-asiento-nuevo-datos dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .fp-asiento-nuevo .fp-asiento-nuevo-historial li small { display: block; color: #486574; }
 .fp-asiento-nuevo .fp-asiento-nuevo-lineas td { vertical-align: top; }
-.fp-asiento-nuevo .fp-asiento-nuevo-lineas td:first-child { min-width: 14rem; }
-.fp-asiento-nuevo .fp-asiento-nuevo-lineas td.text-right input { min-width: 7rem; }
+.fp-asiento-nuevo .fp-asiento-nuevo-lineas { table-layout: fixed; width: 100%; }
+.fp-asiento-nuevo .fp-asiento-nuevo-lineas th:nth-child(1) { width: 26%; }
+.fp-asiento-nuevo .fp-asiento-nuevo-lineas th:nth-child(2), .fp-asiento-nuevo .fp-asiento-nuevo-lineas th:nth-child(3) { width: 12%; }
+.fp-asiento-nuevo .fp-asiento-nuevo-lineas th:nth-child(4) { width: 18%; }
+.fp-asiento-nuevo .fp-asiento-nuevo-lineas th:nth-child(5) { width: 22%; }
+.fp-asiento-nuevo .fp-asiento-nuevo-lineas th:nth-child(6) { width: 10%; }
+.fp-asiento-nuevo .fp-asiento-nuevo-lineas input, .fp-asiento-nuevo .fp-asiento-nuevo-lineas select { min-width: 0; width: 100%; }
+.fp-asiento-nuevo .fp-asiento-nuevo-lineas td.text-right input { text-align: right; }
+.fp-asiento-nuevo .fp-asiento-nuevo-lineas td, .fp-asiento-nuevo .fp-asiento-nuevo-lineas th { padding-left: .5rem; padding-right: .5rem; }
+.fp-asiento-nuevo .fp-asiento-nuevo-quitar .btn { white-space: nowrap; }
+.fp-asiento-nuevo .fp-asiento-nuevo-lineas th { white-space: normal; vertical-align: bottom; }
 .fp-asiento-nuevo .fp-asiento-nuevo-lineas details summary { min-height: 0; padding: .4rem 0; font-weight: 600; font-size: .9rem; }
 .fp-asiento-nuevo .fp-asiento-nuevo-lineas details label { margin: .4rem 0 .15rem; font-size: .85rem; }
 .fp-asiento-nuevo .fp-asiento-nuevo-tercero { margin: 0; padding: 0; border: 0; min-width: 0; }
@@ -33,9 +42,8 @@
 @media (max-width: 767.98px) {
   .fp-asiento-nuevo .fp-asiento-nuevo-datos { grid-template-columns: minmax(0, 1fr); gap: .1rem; }
   .fp-asiento-nuevo .fp-asiento-nuevo-datos dd { margin-bottom: .5rem; }
-  .fp-asiento-nuevo .fp-asiento-nuevo-lineas td:first-child { min-width: 0; }
   .fp-asiento-nuevo .fp-asiento-nuevo-lineas td.text-right { text-align: left !important; }
-  .fp-asiento-nuevo .fp-asiento-nuevo-lineas td.text-right input { min-width: 0; text-align: left; }
+  .fp-asiento-nuevo .fp-asiento-nuevo-lineas td.text-right input { text-align: left; }
   .fp-asiento-nuevo .fp-asiento-nuevo-totales { max-width: none; }
   .fp-asientos .fp-asientos-lista td.text-right { text-align: left !important; }
   .fp-asientos .fp-asientos-todos { padding-top: 0; }

@@ -79,16 +79,16 @@
                 value: v.cuenta || '', disabled: desactivado})).concat([n('div', {class: 'fp-asiento-nuevo-aviso',
                 'data-fp-aviso-linea': true, hidden: true})])),
             n('td', {'data-label': 'Debe', class: 'text-right'}, control('Debe', id + 'Debe', n('input', {type: 'text',
-                id: id + 'Debe', name: 'debe', class: 'form-control text-right', inputmode: 'decimal', autocomplete: 'off',
+                id: id + 'Debe', name: 'debe', class: 'form-control', inputmode: 'decimal', autocomplete: 'off',
                 value: v.debe || '', disabled: desactivado}))),
             n('td', {'data-label': 'Haber', class: 'text-right'}, control('Haber', id + 'Haber', n('input', {type: 'text',
-                id: id + 'Haber', name: 'haber', class: 'form-control text-right', inputmode: 'decimal', autocomplete: 'off',
+                id: id + 'Haber', name: 'haber', class: 'form-control', inputmode: 'decimal', autocomplete: 'off',
                 value: v.haber || '', disabled: desactivado}))),
             n('td', {'data-label': 'Concepto de la línea'}, control('Concepto de la línea', id + 'Concepto', n('input', {type: 'text',
                 id: id + 'Concepto', name: 'concepto', class: 'form-control', maxlength: String(A.LIMITES.concepto_linea),
                 autocomplete: 'off', value: v.concepto || '', disabled: desactivado}))),
             n('td', {'data-label': 'Tercero y concepto tributario'}, [n('details', {open: conTercero || null}, [
-                n('summary', {text: conTercero ? 'Tercero y concepto tributario' : 'Añadir tercero o concepto tributario'}),
+                n('summary', {text: conTercero ? 'Tercero y concepto tributario' : 'Añadir tercero o concepto'}),
                 n('fieldset', {'data-campo': 'tercero', class: 'fp-asiento-nuevo-tercero', disabled: desactivado}, [
                     n('legend', {class: 'sr-only', text: 'Tercero de la línea'}),
                     n('label', {for: id + 'TerceroTipo', text: 'Tipo de tercero'}),
@@ -102,7 +102,7 @@
                 n('label', {for: id + 'Tributario', text: 'Concepto tributario'}),
                 n('select', {id: id + 'Tributario', name: 'concepto_tributario', class: 'form-control', disabled: desactivado},
                     opcionesTributarias(v.concepto_tributario))])]),
-            n('td', {'data-label': 'Quitar'}, soloLectura ? [] : [n('button', {type: 'button', class: 'btn btn-outline-secondary btn-sm',
+            n('td', {'data-label': 'Quitar', class: 'fp-asiento-nuevo-quitar'}, soloLectura ? [] : [n('button', {type: 'button', class: 'btn btn-outline-secondary btn-sm',
                 'data-fp-quitar': true, 'aria-label': 'Quitar esta línea', text: 'Quitar',
                 onclick: function () { quitarFila(tr); }})])]);
         return tr;
