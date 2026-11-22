@@ -1,0 +1,38 @@
+/* Libro mayor y balance de comprobación (recorrido contable, paquete U5). Pantallas funcionales: el diseño lo hace Codex
+   después. Solo lo que las clases compartidas (fp-work-*, static/css/facturaporaqui.css) no traen: las filas de saldo del
+   mayor, la sangría y los grupos del balance, el pie de totales y su vista en tarjetas a 360 px. Todo bajo .fp-mayor o
+   .fp-balance (la raíz de cada página): nada global. */
+.fp-mayor .fp-mayor-tabla td small { color: #486574; }
+.fp-mayor .fp-mayor-tabla td .fp-work-tag { margin-top: .3rem; }
+.fp-mayor .fp-mayor-tabla tr[data-estado=reversado] td, .fp-mayor .fp-mayor-tabla tr[data-estado=reverso] td { color: #5f6f78; }
+.fp-mayor .fp-mayor-tabla tr.fp-mayor-anterior, .fp-mayor .fp-mayor-tabla tr.fp-mayor-final { background: #eef5f8; }
+.fp-mayor .fp-mayor-fecha { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.fp-mayor .fp-mayor-totales { max-width: 30rem; margin: 0 0 1rem auto; }
+.fp-mayor .fp-mayor-paginas { justify-content: center; }
+.fp-mayor .fp-mayor-filtros .fp-work-actions { margin: 0; }
+.fp-mayor [data-fp-avisos] p + p { margin-top: .5rem; }
+
+.fp-balance .fp-balance-tabla td, .fp-balance .fp-balance-tabla th { overflow-wrap: break-word; }
+.fp-balance .fp-balance-grupo td { font-weight: 650; background: #f2f7fa; }
+.fp-balance .fp-balance-cuenta[data-sangria="1"] { padding-left: 1.6rem; }
+.fp-balance .fp-balance-cuenta[data-sangria="2"] { padding-left: 2.4rem; }
+.fp-balance .fp-balance-cuenta[data-sangria="3"] { padding-left: 3.2rem; }
+.fp-balance .fp-balance-cuenta[data-sangria="4"] { padding-left: 4rem; }
+.fp-balance .fp-balance-cuenta[data-sangria="5"] { padding-left: 4.8rem; }
+.fp-balance .fp-balance-cuenta[data-sangria="6"] { padding-left: 5.6rem; }
+.fp-balance .fp-balance-tabla tfoot th, .fp-balance .fp-balance-tabla tfoot td { border-top: 2px solid #163b50; font-weight: 700; }
+.fp-balance .fp-balance-filtros .fp-work-actions { margin: 0; }
+.fp-balance .fp-balance-filtros .form-check { padding-top: 2rem; }
+.fp-balance [data-fp-cuadre] ul { padding-left: 1.2rem; }
+.fp-balance [data-fp-cuadre] li[data-ok=false] { font-weight: 700; }
+
+@media (max-width: 767.98px) {
+  .fp-mayor .fp-mayor-tabla td.text-right, .fp-balance .fp-balance-tabla td.text-right { text-align: left !important; }
+  .fp-mayor .fp-mayor-totales { max-width: none; }
+  .fp-balance .fp-balance-tabla tfoot, .fp-balance .fp-balance-tabla tfoot tr { display: block; width: 100%; }
+  .fp-balance .fp-balance-tabla tfoot th, .fp-balance .fp-balance-tabla tfoot td { display: block; padding: .5rem .85rem; border-top: 0; }
+  .fp-balance .fp-balance-tabla tfoot tr { border-top: 3px solid #163b50; }
+  .fp-balance .fp-balance-tabla tfoot td::before { content: attr(data-label); display: block; color: #486574; font-size: .75rem; font-weight: 700; margin-bottom: .25rem; }
+  .fp-balance .fp-balance-cuenta[data-sangria] { padding-left: .85rem; }
+  .fp-balance .fp-balance-filtros .form-check { padding-top: 0; }
+}
