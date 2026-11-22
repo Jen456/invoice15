@@ -28,6 +28,7 @@
 .fp-historico .fp-historico-panel h3 { font-size: 1.1rem; }
 .fp-historico .fp-historico-hechos { padding-left: 1.2rem; }
 .fp-historico .fp-historico-fecha { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.fp-historico .fp-historico-documentos .btn { white-space: nowrap; }
 .fp-historico .fp-historico-paginas { justify-content: center; }
 .fp-historico [data-fp-destinos] .form-check { margin-bottom: .6rem; }
 

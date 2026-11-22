@@ -82,6 +82,9 @@
         recibido: 'Recibido por la empresa (compra o gasto)', ajeno: 'Documento ajeno a la empresa',
         revision_manual: 'Requiere revisión manual'};
     const COINCIDENCIAS = {clave_acceso: 'Por clave de acceso', revisada: 'Revisada'};
+    // Los permisos que un 403 `sin_permiso` puede decir que faltan (`permisos`), con el nombre que entiende quien lo lee.
+    const PERMISOS = {view_apertura: 'ver la apertura contable', add_apertura: 'preparar la apertura contable',
+        change_confirmacion_apertura: 'confirmar la apertura contable', view_documentoimportado: 'ver los documentos importados'};
     const URL_SUSCRIPCION = '/suscripcion/';   // core/suscripciones/reglas.URL_SUSCRIPCION
     const URL_DOCUMENTO = '/importacion/documentos/{id}/';   // la ficha del documento en la importación
 
@@ -123,6 +126,7 @@
         ambiguo: 'Hay varios auxiliares posibles: elige uno y confirma la coincidencia.',
         no_coincide: 'Estos datos del documento no coinciden con los del auxiliar:',
         ver_planes: 'Ver los planes',
+        falta_permiso: 'Falta el permiso de {permiso}.',
         licencia: 'Los documentos importados son de los planes Ilimitado y Multiempresa.'
     };
 
@@ -392,7 +396,13 @@
             return {estado: 'sin_licencia', leer: false, destinar: false, texto: r.texto, faltan: [],
                 planes: licencia && licencia.puede_gestionar ? URL_SUSCRIPCION : null};
         }
-        if (r.tipo === 'permiso') return {estado: 'sin_permiso', leer: false, destinar: false, texto: r.texto, faltan: [], planes: null};
+        if (r.tipo === 'permiso') {
+            // P11 pide todos sus permisos a la vez y dice cuáles faltan (p. ej. ver los documentos importados).
+            const faltan = ((r.datos || {}).permisos || []).map(function (codigo) {
+                return {codigo: codigo, texto: poner(TEXTOS.falta_permiso, {permiso: PERMISOS[codigo] || codigo}), url: null};
+            });
+            return {estado: 'sin_permiso', leer: false, destinar: false, texto: r.texto, faltan: faltan, planes: null};
+        }
         if (r.tipo === 'datos') {
             return {estado: 'datos_por_completar', leer: false, destinar: false, texto: r.texto,
                 faltan: (r.datos || {}).faltan || [], planes: null};
@@ -1227,7 +1237,7 @@
         RUTAS: RUTAS, AMBITOS: AMBITOS, AMBITOS_DE_LA_APERTURA: AMBITOS_DE_LA_APERTURA, ESTADOS: ESTADOS,
         DECLARABLES: DECLARABLES, FUENTES: FUENTES, DE_ASIENTOS: DE_ASIENTOS, HECHOS: HECHOS, CONTRADICEN: CONTRADICEN,
         DESTINOS: DESTINOS, FILTROS: FILTROS, COMPROBANTES: COMPROBANTES, CLASIFICACIONES: CLASIFICACIONES,
-        URL_SUSCRIPCION: URL_SUSCRIPCION, URL_DOCUMENTO: URL_DOCUMENTO, TEXTOS: TEXTOS,
+        PERMISOS: PERMISOS, URL_SUSCRIPCION: URL_SUSCRIPCION, URL_DOCUMENTO: URL_DOCUMENTO, TEXTOS: TEXTOS,
         ruta: ruta, resumenDelInicio: resumenDelInicio, textoDeLaGuarda: textoDeLaGuarda,
         puedeCambiarLaGuarda: puedeCambiarLaGuarda, datosDeLaGuarda: datosDeLaGuarda,
         textoDelCambioDeLaGuarda: textoDelCambioDeLaGuarda, ambitosDeLaApertura: ambitosDeLaApertura,

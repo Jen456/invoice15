@@ -339,6 +339,8 @@ class TestPlantilla:
         assert [h[0] for h in js('H.HECHOS')] == list(cobertura.HECHOS_ORDEN)
         assert js('H.DESTINOS') == [list(d) for d in DESTINOS]
         assert js('H.CLASIFICACIONES') == dict(DocumentoImportado.CLASIFICACION)
+        from django.contrib.auth.models import Permission
+        assert set(js('H.PERMISOS')) <= set(Permission.objects.values_list('codename', flat=True))
         assert js('H.URL_SUSCRIPCION') == URL_SUSCRIPCION
         # lo que contradice conciliar: los textos de cobertura.TEXTOS_PERIODO con su cantidad, y el del registro
         de_hechos = list(cobertura.CONTRADICEN)

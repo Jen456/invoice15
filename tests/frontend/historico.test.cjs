@@ -183,6 +183,10 @@ test('documentos: si se piden, y qué se dice si no (P11 sin unir, sin plan Ilim
     const r403 = A.clasificar({estado: 403, datos: {error: 'Solo Ilimitado.', plan: 'ilimitado', codigo: 'plan', causa: 'licencia'}});
     assert.deepEqual(H.estadoDelRechazo(r403, {puede_gestionar: true}),
         {estado: 'sin_licencia', leer: false, destinar: false, texto: 'Solo Ilimitado.', faltan: [], planes: '/suscripcion/'});
+    const sinVer = H.estadoDelRechazo(A.clasificar({estado: 403, datos: {error: 'Tu perfil no cuenta con el permiso necesario.',
+        codigo: 'sin_permiso', causa: 'permiso', permisos: ['view_documentoimportado']}}), {});
+    assert.deepEqual([sinVer.estado, sinVer.texto, sinVer.faltan], ['sin_permiso', 'Tu perfil no cuenta con el permiso necesario.',
+        [{codigo: 'view_documentoimportado', texto: 'Falta el permiso de ver los documentos importados.', url: null}]]);
     assert.deepEqual(H.consultaDeDocumentos('destinado', 2), {estado: 'destinado', pagina: '2'});
     assert.deepEqual(H.consultaDeDocumentos('otro', 1), {estado: 'pendiente'});
 });
