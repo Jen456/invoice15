@@ -1,11 +1,85 @@
 {% extends 'contabilidad/_recorrido.html' %}{% load static %}
-{# Pantalla funcional «Cartera inicial» del recorrido contable (paquete U4). El diseño lo hace Codex después: campos, rutas, #}
-{# capacidades y mensajes no cambian. Lo compartido (cliente común, CSRF, datos de la página, mensajes) viene de la base. #}
-{% block fp_js %}<script src="{% static 'contabilidad/js/cartera.js' %}" defer></script>
+{# Pantalla funcional «Cartera inicial» del recorrido contable (paquete U4): los documentos de clientes y proveedores de la #}
+{# apertura confirmada, con sus cobros, pagos y otros descargos (contrato de P4, lista única entrada 7). El diseño lo hace #}
+{# Codex después: puede rehacer el marcado sin cambiar los `name` de los campos, los `data-fp-*` ni el contenedor (los #}
+{# vigila tests/test_pagina_cartera.py). Lo dinámico (filas, detalle, aplicaciones) lo pinta contabilidad/js/cartera.js con #}
+{# el cliente común; la lógica sin DOM está en contabilidad/js/cartera_comun.js. #}
+{% block fp_css %}<link rel="stylesheet" href="{% static 'contabilidad/css/cartera.css' %}">{% endblock %}
+{% block fp_js %}<script src="{% static 'contabilidad/js/cartera_comun.js' %}" defer></script>
+<script src="{% static 'contabilidad/js/cartera.js' %}" defer></script>
 {% endblock %}
-{% block fp_intro %}<p class="text-muted">Los saldos iniciales de clientes y proveedores, documento por documento, y sus cobros, pagos y descargos.</p>{% endblock %}
+{% block fp_intro %}<p class="text-muted">Los saldos iniciales de clientes y proveedores, documento por documento, y sus cobros, pagos y descargos. Cada registro hace su propio asiento; no crea ventas, compras ni cuentas por cobrar o por pagar.</p>{% endblock %}
 {% block fp_contenido %}
   <div id="fpCartera" data-fp-pantalla="cartera">
-    <p class="fp-work-empty" data-fp-esqueleto>Esta pantalla está en construcción.</p>
+    <p class="fp-work-empty" data-fp-cargando>Cargando la cartera inicial…</p>
+    <div class="alert alert-info" role="status" data-fp-sin-apertura hidden></div>
+
+    <section class="fp-work-section ca-lista" data-fp-lista aria-labelledby="caTitulo" hidden>
+      <div class="ca-encabezado"><h2 id="caTitulo" class="h5">Documentos de la cartera inicial</h2><span class="fp-work-tag" data-fp-corte></span></div>
+      <div class="ca-pestanas" role="group" aria-label="Cartera" data-fp-pestanas>
+        <button type="button" class="btn btn-outline-secondary" data-tipo="cliente" aria-pressed="true">Clientes</button>
+        <button type="button" class="btn btn-outline-secondary" data-tipo="proveedor" aria-pressed="false">Proveedores</button>
+      </div>
+      <form class="ca-filtro" data-fp-filtro novalidate role="search">
+        <div class="form-group"><label for="caEstado">Ver</label>
+          <select class="form-control form-control-sm" id="caEstado" name="estado"></select></div>
+        <div class="form-group ca-ancho"><label for="caBuscar">Buscar (nombre, identificación o número)</label>
+          <input type="search" class="form-control form-control-sm" id="caBuscar" name="q" maxlength="100"></div>
+        <div class="fp-work-actions"><button type="submit" class="btn btn-outline-secondary btn-sm">Buscar</button></div>
+      </form>
+      <dl class="fp-work-totals ca-totales" data-fp-totales></dl>
+      <div data-fp-avisos></div>
+      <div class="table-responsive"><table class="table fp-work-cards ca-tabla" aria-labelledby="caTitulo">
+        <thead><tr><th scope="col">Tercero</th><th scope="col">Documento</th><th scope="col">Saldo inicial</th><th scope="col">Aplicado</th><th scope="col">Saldo</th><th scope="col">Estado</th><th scope="col">Qué hacer</th></tr></thead>
+        <tbody data-fp-documentos></tbody>
+      </table></div>
+      <div class="ca-paginas" data-fp-paginas></div>
+    </section>
+
+    <section class="fp-work-section ca-detalle" data-fp-detalle aria-labelledby="caTituloDetalle" hidden>
+      <div class="ca-encabezado"><h2 id="caTituloDetalle" class="h5" data-fp-detalle-titulo></h2>
+        <button type="button" class="btn btn-outline-secondary btn-sm" data-fp-cerrar-detalle>Volver a la lista</button></div>
+      <dl class="fp-work-totals ca-datos" data-fp-detalle-datos></dl>
+      <div data-fp-detalle-vinculo></div>
+      <div class="fp-work-actions" data-fp-detalle-botones></div>
+
+      <form class="ca-formulario" data-fp-aplicar novalidate hidden>
+        <h3 class="h6" data-fp-aplicar-titulo>Registrar</h3>
+        <fieldset class="ca-tipos" data-campo="tipo">
+          <legend class="sr-only">Qué se registra</legend>
+          <label class="form-check-label"><input type="radio" name="tipo" value="cobro" data-fp-tipo-natural checked> <span data-fp-tipo-texto>Cobro</span></label>
+          <label class="form-check-label"><input type="radio" name="tipo" value="otro_descargo"> Otro descargo (retención, nota de crédito o ajuste)</label>
+        </fieldset>
+        <div class="ca-campos">
+          <div class="form-group" data-solo-descargo hidden><label for="caSubtipo">Qué descarga el saldo</label>
+            <select class="form-control" id="caSubtipo" name="subtipo"></select></div>
+          <div class="form-group"><label for="caFecha">Fecha</label>
+            <input type="date" class="form-control" id="caFecha" name="fecha"></div>
+          <div class="form-group"><label for="caImporte">Importe</label>
+            <input type="text" class="form-control" id="caImporte" name="importe" inputmode="decimal" placeholder="0,00"></div>
+          <div class="form-group" data-solo-tesoreria><label for="caMedio">Medio de pago</label>
+            <select class="form-control" id="caMedio" name="medio"></select></div>
+          <div class="form-group"><label for="caReferencia">Referencia (transferencia, cheque, retención…)</label>
+            <input type="text" class="form-control" id="caReferencia" name="referencia" maxlength="100"></div>
+          <div class="form-group"><label for="caContrapartida">Cuenta de contrapartida</label>
+            <select class="form-control" id="caContrapartida" name="cuenta_contrapartida_id"></select>
+            <small class="ca-nota" data-fp-contrapartida-nota></small></div>
+          <div class="form-group ca-ancho"><label for="caNota">Nota o motivo (obligatorio en otro descargo)</label>
+            <textarea class="form-control" id="caNota" name="nota" rows="2" maxlength="500"></textarea></div>
+          <div class="form-group ca-ancho"><label for="caArchivo">Archivo de respaldo</label>
+            <input type="file" class="form-control" id="caArchivo" name="archivo" accept=".pdf,.jpg,.jpeg,.png">
+            <small class="ca-nota" data-fp-limite="respaldo-cobro"></small></div>
+        </div>
+        <p class="alert alert-warning ca-aviso" role="status" data-fp-sin-respaldo hidden></p>
+        <div class="fp-work-actions"><button type="submit" class="btn btn-primary" data-fp-aplicar-boton>Registrar</button>
+          <button type="button" class="btn btn-outline-secondary" data-fp-cerrar-aplicar>Cancelar</button></div>
+      </form>
+
+      <h3 class="h6 ca-subtitulo" id="caTituloAplicaciones">Cobros, pagos y descargos</h3>
+      <div class="table-responsive"><table class="table fp-work-cards ca-tabla" aria-labelledby="caTituloAplicaciones">
+        <thead><tr><th scope="col">Fecha</th><th scope="col">Qué</th><th scope="col">Importe</th><th scope="col">Respaldo</th><th scope="col">Contabilidad</th><th scope="col">Estado</th><th scope="col">Qué hacer</th></tr></thead>
+        <tbody data-fp-aplicaciones></tbody>
+      </table></div>
+    </section>
   </div>
 {% endblock %}
