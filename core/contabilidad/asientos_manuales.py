@@ -12,7 +12,10 @@ confirmado → anulado` (reversado desde el diario) y `borrador → descartado`.
   otro, 409 `clave_usada` (si es la de un manual, «este formulario ya se guardó» y el `asiento` para abrirlo). Se compara
   con el expediente como está ahora (como el alta de una cuenta).
 - `editar` (PATCH asientos/manuales/<id>/, `add_asiento`): `{version, …}` con lo que cambia; `lineas` sustituye el
-  conjunto. Sin cambios no sube la versión.
+  conjunto. Sin cambios no sube la versión. Con una versión vieja y un contenido que ya es el guardado (el doble clic en
+  «Guardar»: la primera petición subió la versión y la segunda llega con la que tenía la pantalla), tampoco: 200 sin
+  cambios ni auditoría; un cambio distinto con una versión vieja sigue siendo 409 `version` (decisión del orquestador,
+  paquete U5).
 - `descartar` (POST asientos/manuales/<id>/descartar/, `add_asiento`): `{version, motivo}` → `descartado`.
 - `confirmar` (POST asientos/<id>/confirmar/, `change_asiento`): `{version, clave}`, con el candado del libro; repetir la
   misma clave devuelve lo mismo (`repetido`) y nunca hace un segundo asiento.
@@ -370,9 +373,18 @@ def crear(request, datos):
     return expediente, False
 
 
+def _ya_guardado(datos, inicio, expediente):
+    """El envío, completado con lo guardado (lo que no trae, sigue), es válido y es justo lo que el expediente ya tiene."""
+    errores = api.Errores()
+    pedido = leer(datos, errores, inicio, actual=_actual(expediente))
+    return not errores and _contenido_pedido(pedido) == _contenido(expediente)
+
+
 def editar(request, pk, datos):
     """PATCH asientos/manuales/<id>/ `{version, tipo?, fecha?, concepto?, motivo?, referencia?, lineas?}` →
-    `(expediente, cambiado)`."""
+    `(expediente, cambiado)`. Con una versión que ya no es la del expediente: si lo pedido ya es lo guardado (el doble
+    clic en «Guardar», o el reintento de un envío cuya respuesta se perdió), `(expediente, False)` sin subir la versión ni
+    auditar; si pide otra cosa (o no es válido), 409 `version` con el expediente de ahora."""
     api.exigir_permiso(request, REGISTRAR)
     _faltan(request)
     errores = api.Errores()
@@ -383,6 +395,8 @@ def editar(request, pk, datos):
         _exigir_manual(expediente)
         _exigir_borrador(request, expediente)   # antes que la versión: lo ya confirmado o descartado lo dice tal cual
         if version is not None and version != expediente.version:
+            if _ya_guardado(datos, inicio, expediente):
+                return expediente, False
             raise _rechazo_de_version(request, expediente)
         pedido = leer(datos, errores, inicio, actual=_actual(expediente))
         errores.comprobar()
