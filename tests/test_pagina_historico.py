@@ -729,10 +729,16 @@ class TestDocumentosConP11:
         datos = self.lista(client, empresa, 'pendiente')
         assert {'documentos', 'paginacion'} <= set(datos)
         d = next(d for d in datos['documentos'] if d['id'] == documento.pk)
-        assert {'id', 'tipo', 'numero', 'fecha_emision', 'tercero', 'total', 'destino', 'candidatos',
-                'efectos_previstos', 'capacidades'} <= set(d)
+        # lo que lee la pantalla (Parte F y lo que P11 añade para explicarlo: destinos, bloqueo, verificación, anular)
+        assert {'id', 'tipo', 'tipo_nombre', 'numero', 'fecha_emision', 'tercero', 'total', 'clave_acceso', 'destino',
+                'destinos', 'candidatos', 'efectos_previstos', 'bloqueo', 'verificacion', 'capacidades'} <= set(d)
+        assert {'destinar', 'anular'} <= set(d['capacidades']) and {'nombre', 'bloquea'} <= set(d['verificacion'])
+        assert set(d['destinos']) <= {v for v, _ in DESTINOS} and 'consulta' in d['destinos']
+        assert {'resumen', 'faltan'} <= set(datos) and datos['faltan'] == []
+        assert js(f"H.resumenDeLaLista({json.dumps(datos)}).conteo").startswith(f"{datos['resumen']['pendientes']} sin destino")
         fila = js(f"H.filaDeDocumento({json.dumps(d)}, true, F)")
-        assert fila['destino'] is None and fila['destinar'] is True and fila['comprobante'].endswith(documento.numero)
+        assert fila['destino'] is None and fila['destinar'] is True and fila['comprobante'] == f'Factura {documento.numero}'
+        assert fila['bloqueo'] is None and fila['verificacion'] == d['verificacion']['nombre']
         assert fila['fecha'] == f'{documento.fecha_emision:%d/%m/%Y}'
         assert client.get(fila['url']).status_code == 200   # la ficha del documento en la importación
         assert js(f"H.destinosPosibles({json.dumps(d)})")[0]['valor'] == 'consulta'

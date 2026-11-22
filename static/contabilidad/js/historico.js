@@ -114,6 +114,7 @@
             destinado: 'Ningún documento anterior al corte tiene destino todavía.',
             todos: 'No hay documentos importados anteriores al corte.'},
         documentos: '{n} documento(s) · página {pagina} de {paginas}',
+        resumen: '{pendientes} sin destino · {destinados} con destino',
         sin_destino: 'Sin destino',
         destinado: 'Destino de {documento} guardado: {destino}.',
         repetido: 'Ese destino ya estaba guardado (el mismo envío): no se repitió nada.',
@@ -407,14 +408,15 @@
     }
 
     function nombreDelComprobante(d) {
-        return (COMPROBANTES[d.tipo] || d.tipo || 'Comprobante') + ' ' + (d.numero || '');
+        return (d.tipo_nombre || COMPROBANTES[d.tipo] || d.tipo || 'Comprobante') + ' ' + (d.numero || '');
     }
 
+    /* La verificación en el SRI (`verificacion {estado, nombre, bloquea}`, I3): su nombre, el del modelo (distingue
+       «rechazo anterior»). */
     function textoDeVerificacion(d) {
         const v = d.verificacion;
-        if (v && typeof v === 'object') return v.texto || v.estado || null;
-        if (typeof v === 'string' && v) return v;
-        return d.estado_verificacion_display || null;
+        if (v && typeof v === 'object') return v.nombre || v.texto || v.estado || null;
+        return typeof v === 'string' && v ? v : null;
     }
 
     /* Una fila de la lista: lo que se pinta y qué botones lleva. `puedeDestinar`: la acción `destinar` de la función
@@ -433,16 +435,21 @@
             candidatos: candidatos.length, exacto: candidatos.some(function (c) { return !!c.exacto; }),
             destinar: !destino && !!puedeDestinar && cap.destinar !== false,
             anular: !!destino && !!puedeDestinar && (cap.anular === undefined ? true : !!cap.anular),
-            verificacion: textoDeVerificacion(d), url: URL_DOCUMENTO.replace('{id}', encodeURIComponent(String(d.id)))
+            verificacion: textoDeVerificacion(d), bloquea: !!(d.verificacion && d.verificacion.bloquea),
+            bloqueo: d.bloqueo && d.bloqueo.texto ? d.bloqueo.texto : null,
+            url: URL_DOCUMENTO.replace('{id}', encodeURIComponent(String(d.id)))
         };
     }
 
-    /* Los destinos que admite el documento, con su efecto previsto: consulta siempre; un auxiliar de la apertura solo si
-       hay candidatos; la reconstrucción solo si el servidor dice su efecto (modalidad historial y fecha en el rango). */
+    /* Los destinos que admite el documento, con su efecto previsto: los que dice el servidor (`destinos`, por su fecha y
+       su tipo; vacío si ya tiene destino o está bloqueado) y, si no los dice, consulta y la reconstrucción cuando trae su
+       efecto. Un auxiliar de la apertura, además, solo si hay candidatos (sin ninguno no hay qué elegir). */
     function destinosPosibles(d) {
         const efectos = d.efectos_previstos || {};
         const candidatos = Array.isArray(d.candidatos) ? d.candidatos : [];
+        const delServidor = Array.isArray(d.destinos) ? d.destinos : null;
         return DESTINOS.filter(function (p) {
+            if (delServidor && delServidor.indexOf(p[0]) === -1) return false;
             if (p[0] === 'auxiliar_apertura') return candidatos.length > 0;
             if (p[0] === 'reconstruccion') return !!efectos.reconstruccion;
             return true;
@@ -451,12 +458,18 @@
         });
     }
 
+    /* Un candidato de la cartera inicial: su auxiliar, su cuenta, el documento y el tercero, el saldo inicial y por qué
+       coincide (`texto` del servidor; si no, las `razones`). */
     function textoDelCandidato(c, formato) {
-        const razones = (Array.isArray(c.razones) ? c.razones : [c.razones]).filter(Boolean).map(function (r) {
+        const cuenta = c.cuenta ? [c.cuenta.codigo, c.cuenta.nombre].filter(Boolean).join(' ') : '';
+        const documento = c.documento && c.documento.numero ? 'documento ' + c.documento.numero : '';
+        const tercero = c.tercero && c.tercero.nombre ? c.tercero.nombre : '';
+        const razones = c.texto ? [c.texto] : (Array.isArray(c.razones) ? c.razones : [c.razones]).filter(Boolean).map(function (r) {
             return typeof r === 'object' ? (r.texto || r.codigo || '') : String(r);
         }).filter(Boolean);
-        return 'Auxiliar N.º ' + c.auxiliar_id + ' · saldo inicial ' + formato.importe(c.saldo_inicial)
-            + (c.exacto ? ' · coincide la clave de acceso' : '') + (razones.length ? ' · ' + razones.join(', ') : '');
+        return ['Auxiliar N.º ' + c.auxiliar_id, cuenta, documento, tercero, 'saldo inicial ' + formato.importe(c.saldo_inicial)]
+            .filter(Boolean).join(' · ') + (c.exacto && !c.texto ? ' · coincide la clave de acceso' : '')
+            + (razones.length ? ' · ' + razones.join(', ') : '');
     }
 
     function candidatoDe(d, auxiliarId) {
@@ -493,10 +506,15 @@
             return {errores: {}, texto: r.texto || TEXTOS.ambiguo, detalle: [], candidatos: datos.candidatos || null, estado: null};
         }
         if (r.tipo === 'conflicto' && r.codigo === 'auxiliar_no_coincide') {
-            const detalle = Object.keys(r.errores || {}).map(function (campo) {
-                return campo + ': ' + [].concat(r.errores[campo]).join(' ');
+            // Lo que el XML dice distinto de lo escrito en el auxiliar: los del auxiliar elegido, a su campo; el resto
+            // (naturaleza, tercero, tipo, número, campos ya escritos), como lista bajo el mensaje.
+            const errores = {}, detalle = [];
+            Object.keys(r.errores || {}).forEach(function (campo) {
+                const textos = [].concat(r.errores[campo]).map(String);
+                if (campo === 'auxiliar_id') errores.auxiliar_id = textos;
+                else detalle.push.apply(detalle, textos);
             });
-            return {errores: {}, texto: r.texto || TEXTOS.no_coincide, detalle: detalle, candidatos: null, estado: null};
+            return {errores: errores, texto: r.texto || TEXTOS.no_coincide, detalle: detalle, candidatos: null, estado: null};
         }
         // Sin plan Ilimitado o Multiempresa (p. ej. el plan cambió en otra pestaña): la sección entera pasa a ese estado.
         if (r.tipo === 'licencia') return {errores: {}, texto: r.texto, detalle: [], candidatos: null, estado: estadoDelRechazo(r, licencia)};
@@ -517,9 +535,17 @@
         const vinculo = datos.vinculo || {};
         let texto = poner(TEXTOS.destinado, {documento: nombreDelComprobante(d).trim(), destino: nombreDe(DESTINOS, vinculo.destino)});
         const revision = datos.revision || null;
-        if (revision && revision.estado === 'aprobado') texto += ' ' + TEXTOS.revision_aprobada;
-        else if (revision && revision.texto) texto += ' ' + revision.texto;
+        if (revision && revision.texto) texto += ' ' + revision.texto;
+        else if (revision && revision.estado === 'aprobado') texto += ' ' + TEXTOS.revision_aprobada;
         return texto;
+    }
+
+    /* Cuántos hay sin destino y con destino (`resumen` de la lista) y lo que falta para destinar (`faltan`: inicio
+       contable, apertura confirmada; la lista se ve igual). */
+    function resumenDeLaLista(lista) {
+        const r = (lista || {}).resumen;
+        const conteo = r ? poner(TEXTOS.resumen, {pendientes: r.pendientes, destinados: r.destinados}) : '';
+        return {conteo: conteo, faltan: ((lista || {}).faltan || []).filter(function (d) { return d && d.texto; })};
     }
 
     function paginas(paginacion) {
@@ -939,7 +965,15 @@
             const documentos = lista.documentos || [];
             vaciar(docLista);
             const p = paginas(lista.paginacion);
-            docResumen.textContent = documentos.length || p.pagina > 1 ? p.texto : TEXTOS.sin_documentos[estado.filtro];
+            const resumen = resumenDeLaLista(lista);
+            docResumen.textContent = [resumen.conteo, documentos.length || p.pagina > 1 ? p.texto : TEXTOS.sin_documentos[estado.filtro]]
+                .filter(Boolean).join(' · ');
+            if (resumen.faltan.length) {
+                docLista.appendChild(n('div', {class: 'alert alert-info', role: 'status', 'data-fp-faltan': true},
+                    [n('ul', {class: 'mb-0'}, resumen.faltan.map(function (d) {
+                        return n('li', {'data-falta': d.codigo}, [d.url ? n('a', {href: d.url, text: d.texto}) : d.texto]);
+                    }))]));
+            }
             mostrar(docResumen, true);
             mostrar(docPaginas, p.paginas > 1 || p.pagina > 1);
             docPagina.textContent = 'Página ' + p.pagina + ' de ' + p.paginas;
@@ -951,7 +985,8 @@
                 const accion = fila.destinar ? 'Destinar' : fila.anular ? 'Anular el vínculo' : 'Ver';
                 return n('tr', {'data-documento': String(fila.id)}, [
                     n('td', {'data-label': 'Comprobante'}, [n('a', {href: fila.url, text: fila.comprobante}),
-                        fila.verificacion ? n('small', {class: 'd-block', text: fila.verificacion}) : null]),
+                        fila.bloquea && fila.verificacion ? n('small', {class: 'd-block', text: fila.verificacion}) : null,
+                        fila.bloqueo ? n('small', {class: 'd-block fp-historico-bloqueo', 'data-fp-bloqueo': true, text: fila.bloqueo}) : null]),
                     n('td', {'data-label': 'Emisión', class: 'fp-historico-fecha', text: fila.fecha}),
                     n('td', {'data-label': 'Tercero', text: fila.tercero}),
                     n('td', {'data-label': 'Total', class: 'text-right fp-work-money', text: fila.total}),
@@ -1045,6 +1080,7 @@
             if (fila.clave) filas.push(['Clave de acceso', fila.clave]);
             if (d.clasificacion) filas.push(['Clasificación', CLASIFICACIONES[d.clasificacion] || d.clasificacion]);
             if (fila.verificacion) filas.push(['Verificación en el SRI', fila.verificacion]);
+            if (fila.bloqueo) filas.push(['No se destina', fila.bloqueo]);
             if (d.destino) {
                 filas.push(['Destino', fila.destino.nombre + (d.destino.auxiliar_id ? ' · auxiliar N.º ' + d.destino.auxiliar_id : '')]);
                 if (d.destino.coincidencia) filas.push(['Coincidencia', COINCIDENCIAS[d.destino.coincidencia] || d.destino.coincidencia]);
@@ -1147,7 +1183,8 @@
                 if (r.ok) {
                     fp.quitarErrores(formAnular);
                     cerrarElDocumento();
-                    fp.avisar(poner(TEXTOS.anulado, {documento: nombreDelComprobante(d).trim()}), 'exito');
+                    fp.avisar(poner(TEXTOS.anulado, {documento: nombreDelComprobante(d).trim()}), 'exito',
+                        {detalle: (r.datos.avisos || []).map(function (a) { return a.texto; }).filter(Boolean)});
                     await leerDocumentos();
                     return;
                 }
@@ -1201,7 +1238,7 @@
         estadoDeDocumentos: estadoDeDocumentos, estadoDelRechazo: estadoDelRechazo, consultaDeDocumentos: consultaDeDocumentos,
         filaDeDocumento: filaDeDocumento, destinosPosibles: destinosPosibles, textoDelCandidato: textoDelCandidato,
         pideCoincidencia: pideCoincidencia, datosDelDestino: datosDelDestino, rechazoDelDocumento: rechazoDelDocumento,
-        textoDelDestino: textoDelDestino, paginas: paginas, consultaDesde: consultaDesde, busquedaDe: busquedaDe,
+        textoDelDestino: textoDelDestino, resumenDeLaLista: resumenDeLaLista, paginas: paginas, consultaDesde: consultaDesde, busquedaDe: busquedaDe,
         pantalla: pantalla
     };
 }));

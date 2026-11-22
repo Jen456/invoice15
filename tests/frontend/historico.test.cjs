@@ -187,13 +187,19 @@ test('documentos: si se piden, y qué se dice si no (P11 sin unir, sin plan Ilim
     assert.deepEqual(H.consultaDeDocumentos('otro', 1), {estado: 'pendiente'});
 });
 
-const DOCUMENTO = {id: 41, tipo: '01', numero: '001-002-000000901', fecha_emision: '2025-12-20', clasificacion: 'recibido',
-    tercero: {identificacion: '0990000333001', nombre: 'PROVEEDOR FICTICIO S.A.'}, total: '115.00',
-    clave_acceso: '2012202501099000033300120010020000009011234567811', destino: null,
-    candidatos: [{auxiliar_id: 5, exacto: false, razones: ['identificación', 'número'], saldo_inicial: '115.00'},
-        {auxiliar_id: 6, exacto: true, razones: [], saldo_inicial: '115.00'}],
+// La forma de P11 (core/contabilidad/historico.dict_documento, rec/p11-historico 93e6faf), recortada.
+const DOCUMENTO = {id: 41, tipo: '01', tipo_nombre: 'Factura', numero: '001-002-000000901', fecha_emision: '2025-12-20',
+    clasificacion: 'recibido', tercero: {identificacion: '0990000333001', nombre: 'PROVEEDOR FICTICIO S.A.'}, total: '115.00',
+    clave_acceso: '2012202501099000033300120010020000009011234567811', anterior_al_corte: true,
+    verificacion: {estado: 'verificada_sri', nombre: 'Verificada en el SRI', bloquea: false},
+    revision: {estado: 'pendiente', nombre: 'Pendiente de revisión'}, destino: null, destinos: ['consulta', 'auxiliar_apertura'],
+    candidatos: [{auxiliar_id: 5, exacto: false, razones: ['tercero', 'numero'], texto: 'Mismo proveedor (0990000333001) y número (001-002-000000901)',
+        saldo_inicial: '115.00', cuenta: {id: 9, codigo: '2.1.01', nombre: 'Proveedores'},
+        tercero: {identificacion: '0990000333001', nombre: 'PROVEEDOR FICTICIO S.A.'}, documento: {numero: '001-002-000000901'}},
+    {auxiliar_id: 6, exacto: true, razones: ['clave_acceso'], saldo_inicial: '115.00'}],
     efectos_previstos: {consulta: 'Queda como respaldo: no cambia saldos.', auxiliar_apertura: 'Completa el auxiliar.', reconstruccion: null},
-    capacidades: {destinar: true, aprobar_revision: true}};
+    bloqueo: null, recurso: {tipo: 'documento_importado', id: 41, api: '/importacion/api/documentos/41/'},
+    capacidades: {destinar: true, anular: false, aprobar_revision: true}};
 
 test('una fila de documento y sus destinos posibles', () => {
     const fila = H.filaDeDocumento(DOCUMENTO, true, F);
@@ -201,21 +207,33 @@ test('una fila de documento y sus destinos posibles', () => {
     assert.equal(fila.fecha, '20/12/2025');
     assert.equal(fila.tercero, 'PROVEEDOR FICTICIO S.A. · 0990000333001');
     assert.equal(fila.total, '115,00');
-    assert.deepEqual([fila.destino, fila.destinar, fila.anular, fila.candidatos, fila.exacto], [null, true, false, 2, true]);
+    assert.deepEqual([fila.destino, fila.destinar, fila.anular, fila.candidatos, fila.exacto, fila.bloqueo, fila.bloquea],
+        [null, true, false, 2, true, null, false]);
+    assert.equal(fila.verificacion, 'Verificada en el SRI');
+    const rechazada = H.filaDeDocumento({...DOCUMENTO, destinos: [], verificacion: {estado: 'no_encontrada_sri', nombre: 'No encontrada en el SRI',
+        bloquea: true}, bloqueo: {codigo: 'verificacion', texto: 'No se puede destinar: el SRI no la encuentra.'},
+    capacidades: {destinar: false, anular: false}}, true, F);
+    assert.deepEqual([rechazada.destinar, rechazada.bloquea, rechazada.bloqueo], [false, true, 'No se puede destinar: el SRI no la encuentra.']);
+    assert.deepEqual(H.destinosPosibles({...DOCUMENTO, destinos: []}), []);
+    assert.equal(H.filaDeDocumento({...DOCUMENTO, tipo_nombre: undefined, tipo: '04'}, true, F).comprobante, 'Nota de crédito 001-002-000000901');
     assert.equal(fila.url, '/importacion/documentos/41/');
     assert.equal(H.filaDeDocumento(DOCUMENTO, false, F).destinar, false);   // Consulta o plan vencido
     assert.equal(H.filaDeDocumento({...DOCUMENTO, capacidades: {destinar: false}}, true, F).destinar, false);
     const destinado = H.filaDeDocumento({...DOCUMENTO, destino: {id: 9, destino: 'consulta', auxiliar_id: null},
-        capacidades: {destinar: false}}, true, F);
+        destinos: [], capacidades: {destinar: false, anular: true}}, true, F);
     assert.deepEqual([destinado.destino.nombre, destinado.destino.vinculo, destinado.anular, destinado.destinar],
         ['Consulta', 9, true, false]);
     assert.equal(H.filaDeDocumento({...DOCUMENTO, destino: {id: 9, destino: 'consulta'}}, false, F).anular, false);
     assert.deepEqual(H.destinosPosibles(DOCUMENTO).map(p => p.valor), ['consulta', 'auxiliar_apertura']);
-    assert.deepEqual(H.destinosPosibles({...DOCUMENTO, candidatos: [], efectos_previstos: {consulta: 'x', reconstruccion: 'Lo registra el bloque 3.'}})
-        .map(p => p.valor), ['consulta', 'reconstruccion']);
+    assert.deepEqual(H.destinosPosibles({...DOCUMENTO, candidatos: [], destinos: ['consulta', 'reconstruccion'],
+        efectos_previstos: {consulta: 'x', reconstruccion: 'Lo registra el bloque 3.'}}).map(p => p.valor), ['consulta', 'reconstruccion']);
+    // sin candidatos no se ofrece el auxiliar aunque el tipo y la fecha lo admitan; sin `destinos`, consulta y lo que traiga efecto
+    assert.deepEqual(H.destinosPosibles({...DOCUMENTO, candidatos: []}).map(p => p.valor), ['consulta']);
+    assert.deepEqual(H.destinosPosibles({...DOCUMENTO, destinos: undefined, candidatos: []}).map(p => p.valor), ['consulta']);
     assert.equal(H.destinosPosibles(DOCUMENTO)[0].efecto, 'Queda como respaldo: no cambia saldos.');
-    assert.equal(H.textoDelCandidato(DOCUMENTO.candidatos[0], F), 'Auxiliar N.º 5 · saldo inicial 115,00 · identificación, número');
-    assert.match(H.textoDelCandidato(DOCUMENTO.candidatos[1], F), /coincide la clave de acceso/);
+    assert.equal(H.textoDelCandidato(DOCUMENTO.candidatos[0], F), 'Auxiliar N.º 5 · 2.1.01 Proveedores · documento 001-002-000000901'
+        + ' · PROVEEDOR FICTICIO S.A. · saldo inicial 115,00 · Mismo proveedor (0990000333001) y número (001-002-000000901)');
+    assert.match(H.textoDelCandidato(DOCUMENTO.candidatos[1], F), /coincide la clave de acceso · clave_acceso$/);
     assert.equal(H.filaDeDocumento({...DOCUMENTO, verificacion: {estado: 'no_encontrada_sri', texto: 'No encontrada en el SRI'}}, true, F)
         .verificacion, 'No encontrada en el SRI');
 });
@@ -233,6 +251,8 @@ test('lo que se envía al destinar: el auxiliar y la coincidencia solo cuando ha
     assert.equal(H.pideCoincidencia(DOCUMENTO, 'consulta', '5'), false);
     assert.equal(H.textoDelDestino({vinculo: {destino: 'consulta'}, revision: {estado: 'aprobado'}, repetido: false}, DOCUMENTO),
         'Destino de Factura 001-002-000000901 guardado: Consulta. ' + H.TEXTOS.revision_aprobada);
+    assert.equal(H.textoDelDestino({vinculo: {destino: 'auxiliar_apertura'}, revision: {estado: 'aprobado', texto: 'Aprobado (servidor).'}}, DOCUMENTO),
+        'Destino de Factura 001-002-000000901 guardado: Auxiliar de la apertura. Aprobado (servidor).');
     assert.equal(H.textoDelDestino({vinculo: {destino: 'consulta'}, revision: {estado: 'pendiente', texto: 'Queda pendiente de revisión.'}}, DOCUMENTO),
         'Destino de Factura 001-002-000000901 guardado: Consulta. Queda pendiente de revisión.');
     assert.equal(H.textoDelDestino({repetido: true}, DOCUMENTO), H.TEXTOS.repetido);
@@ -243,8 +263,10 @@ test('los rechazos de destinar: ambiguo trae candidatos, no coincide trae el det
         candidatos: [{auxiliar_id: 5}, {auxiliar_id: 8}]}}), {});
     assert.deepEqual(ambiguo.candidatos.map(c => c.auxiliar_id), [5, 8]);
     const noCoincide = H.rechazoDelDocumento(A.clasificar({estado: 409, datos: {error: 'No coincide.', codigo: 'auxiliar_no_coincide',
-        errores: {total: ['El documento dice 120,00 y el auxiliar 115,00.']}}}), {});
-    assert.deepEqual(noCoincide.detalle, ['total: El documento dice 120,00 y el auxiliar 115,00.']);
+        errores: {'campos.documento_total': ['El documento de la cartera inicial ya tiene el total 115,00 y el XML trae 120,00.'],
+            auxiliar_id: ['Este comprobante ya está en el auxiliar 7.']}}}), {});
+    assert.deepEqual(noCoincide.detalle, ['El documento de la cartera inicial ya tiene el total 115,00 y el XML trae 120,00.']);
+    assert.deepEqual(noCoincide.errores, {auxiliar_id: ['Este comprobante ya está en el auxiliar 7.']});
     assert.equal(H.rechazoDelDocumento(A.clasificar({estado: 403, datos: {error: 'x', plan: 'ilimitado', causa: 'licencia'}}), {}).estado.estado,
         'sin_licencia');
     assert.equal(H.rechazoDelDocumento(A.clasificar({estado: 403, datos: {error: 'Sin permiso.', codigo: 'sin_permiso'}}), {}).estado, null);
@@ -252,6 +274,13 @@ test('los rechazos de destinar: ambiguo trae candidatos, no coincide trae el det
     assert.deepEqual(H.rechazoDelDocumento(A.clasificar({estado: 400, datos: {error: 'Revisa.', codigo: 'validacion',
         errores: {nota: ['Larga.']}}}), {}).errores, {nota: ['Larga.']});
     assert.equal(H.rechazoDelDocumento(A.clasificar({estado: 413, datos: null}), {}), null);
+});
+
+test('el resumen de la lista: cuántos con y sin destino y lo que falta para destinar', () => {
+    assert.deepEqual(H.resumenDeLaLista({resumen: {pendientes: 3, destinados: 1}, faltan: []}), {conteo: '3 sin destino · 1 con destino', faltan: []});
+    const sinApertura = H.resumenDeLaLista({faltan: [{codigo: 'apertura_sin_confirmar', texto: 'Confirma la apertura contable…', url: '/contabilidad/apertura/'}]});
+    assert.deepEqual([sinApertura.conteo, sinApertura.faltan.map(d => d.codigo)], ['', ['apertura_sin_confirmar']]);
+    assert.deepEqual(H.resumenDeLaLista(null), {conteo: '', faltan: []});
 });
 
 test('la paginación y la URL', () => {

@@ -17,7 +17,7 @@
 .fp-historico .fp-historico-meses td { vertical-align: top; min-width: 8.5rem; }
 .fp-historico .fp-historico-meses td.fp-historico-mes-nombre { min-width: 9rem; font-weight: 650; color: #163b50; }
 .fp-historico .fp-historico-meses small, .fp-historico .fp-historico-documentos small { display: block; color: #486574; }
-.fp-historico .fp-historico-impide { color: #8a5a00; }
+.fp-historico small.fp-historico-impide, .fp-historico small.fp-historico-bloqueo { color: #8a5a00; }
 .fp-historico .fp-historico-abrir { padding-left: 0; padding-right: 0; }
 .fp-historico .fp-historico-abrir[aria-pressed=true] { font-weight: 700; text-decoration: underline; }
 .fp-historico .fp-historico-sin-cobertura { color: #61450e; }
