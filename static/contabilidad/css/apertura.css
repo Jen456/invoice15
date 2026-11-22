@@ -120,3 +120,14 @@
   .fp-apertura .ap-tabla td .form-control { min-width: 0; width: 100%; }
   .fp-apertura .fp-work-actions .btn { flex: 1 1 100%; }
 }
+
+/* lo que el asistente pinta del servidor unido (paquete U4, ola 3): el detalle de cada bloqueo y advertencia (productos
+   del inventario, cuentas de control, documentos que ya están en la aplicación), «la cuenta declara hoy» de una línea y la
+   guarda de la importación */
+.fp-apertura .ap-detalle-aviso { margin: .35rem 0 .2rem; font-size: .85rem; }
+.fp-apertura .ap-detalle-aviso small { display: block; color: var(--ap-tenue); }
+.fp-apertura .ap-lista-corta { margin: .2rem 0; padding-left: 1.1rem; }
+.fp-apertura .ap-lista-corta li { margin: .15rem 0; }
+.fp-apertura .ap-lista-corta .btn { margin-left: .3rem; }
+.fp-apertura .ap-cuentas-control small { display: block; }
+.fp-apertura .ap-difiere { display: block; color: #8a5a00; }
