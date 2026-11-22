@@ -1,11 +1,100 @@
 {% extends 'contabilidad/_recorrido.html' %}{% load static %}
 {# Pantalla funcional «Asientos manuales» del recorrido contable (paquete U5). El diseño lo hace Codex después: campos, rutas, #}
 {# capacidades y mensajes no cambian. Lo compartido (cliente común, CSRF, datos de la página, mensajes) viene de la base. #}
-{% block fp_js %}<script src="{% static 'contabilidad/js/asientos.js' %}" defer></script>
+{# La bandeja de GET /contabilidad/api/asientos/: los borradores por confirmar y los asientos ya registrados del mes (o de #}
+{# todos los meses: mes=todos), con su estado, la marca «Sin respaldo» (nunca en los descartados), el resumen del mes, los #}
+{# borradores de otros meses (resumen.pendientes) y los cobros y pagos de la cartera inicial, que se ven pero se tratan en #}
+{# la cartera. Los filtros se llaman como la consulta (mes, estado, origen_tipo, sin_respaldo; «todos» es mes=todos) y se #}
+{# leen de la URL. Cada expediente se abre en «Nuevo asiento» con ?expediente=<id> (id de expediente). #}
+{% block fp_css %}<link rel="stylesheet" href="{% static 'contabilidad/css/asientos.css' %}">{% endblock %}
+{% block fp_js %}<script src="{% static 'contabilidad/js/asientos_comun.js' %}" defer></script>
+<script src="{% static 'contabilidad/js/asientos.js' %}" defer></script>
 {% endblock %}
-{% block fp_intro %}<p class="text-muted">Los asientos manuales del mes: borradores por confirmar y asientos ya registrados.</p>{% endblock %}
+{% block fp_intro %}<p class="text-muted">Los asientos manuales del mes: borradores por confirmar y asientos ya registrados, con su estado y su respaldo. Un borrador no está en el libro hasta que se confirma.</p>{% endblock %}
 {% block fp_contenido %}
   <div id="fpAsientos" data-fp-pantalla="asientos">
-    <p class="fp-work-empty" data-fp-esqueleto>Esta pantalla está en construcción.</p>
+    <nav class="fp-work-actions" data-fp-nuevo aria-label="Registrar" hidden></nav>
+
+    <section class="fp-work-section" aria-labelledby="fpAsientosFiltrosTitulo">
+      <h2 id="fpAsientosFiltrosTitulo">Qué asientos ver</h2>
+      <form class="fp-work-form fp-asientos-filtros" data-fp-filtros novalidate>
+        <div class="form-group">
+          <label for="fpAsientosMes">Mes</label>
+          <input type="month" id="fpAsientosMes" name="mes" class="form-control" placeholder="AAAA-MM" aria-describedby="fpAsientosMesAyuda">
+          <small id="fpAsientosMesAyuda" class="form-text text-muted">Por la fecha del asiento. Vacío: el mes en curso.</small>
+        </div>
+        <div class="form-group">
+          <div class="form-check fp-asientos-todos">
+            <input type="checkbox" id="fpAsientosTodos" name="todos" value="1" class="form-check-input">
+            <label for="fpAsientosTodos" class="form-check-label">Todos los meses</label>
+          </div>
+        </div>
+        <div class="form-group">
+          <label for="fpAsientosEstado">Estado</label>
+          <select id="fpAsientosEstado" name="estado" class="form-control">
+            <option value="">Todos</option>
+            <option value="borrador">Borrador</option>
+            <option value="confirmado">Confirmado</option>
+            <option value="anulado">Anulado (reversado)</option>
+            <option value="descartado">Descartado</option>
+            <option value="pendiente">Pendiente</option>
+            <option value="con_excepcion">Con excepción</option>
+            <option value="sin_efecto">Sin efecto</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label for="fpAsientosOrigen">Qué asientos</label>
+          <select id="fpAsientosOrigen" name="origen_tipo" class="form-control">
+            <option value="">Todos</option>
+            <option value="manual">Asientos manuales y de ajuste</option>
+            <option value="aplicacion_auxiliar">Cobros y pagos de la cartera inicial</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label for="fpAsientosRespaldo">Respaldo</label>
+          <select id="fpAsientosRespaldo" name="sin_respaldo" class="form-control" aria-describedby="fpAsientosRespaldoAyuda">
+            <option value="">Con o sin respaldo</option>
+            <option value="1">Solo los que no tienen respaldo</option>
+            <option value="0">Solo los que tienen respaldo</option>
+          </select>
+          <small id="fpAsientosRespaldoAyuda" class="form-text text-muted">El respaldo de un asiento manual es su referencia. Los descartados no cuentan.</small>
+        </div>
+        <div class="fp-work-actions fp-work-wide">
+          <button type="submit" class="btn btn-primary">Ver asientos</button>
+          <button type="button" class="btn btn-outline-secondary" data-fp-mes-actual>Mes en curso</button>
+        </div>
+      </form>
+    </section>
+
+    <div class="alert alert-info" data-fp-pendientes role="status" hidden></div>
+
+    <section class="fp-work-section" aria-labelledby="fpAsientosListaTitulo">
+      <h2 id="fpAsientosListaTitulo" tabindex="-1">Asientos</h2>
+      <p class="text-muted" data-fp-resumen role="status" aria-live="polite"></p>
+      <div class="fp-work-stats" data-fp-contadores hidden></div>
+      <p class="fp-work-empty" data-fp-cargando role="status">Cargando los asientos…</p>
+      <div class="fp-work-empty" data-fp-vacio hidden></div>
+      <div class="table-responsive" data-fp-tabla hidden>
+        <table class="table fp-work-cards fp-asientos-lista">
+          <caption class="sr-only" data-fp-leyenda>Asientos manuales</caption>
+          <thead>
+            <tr>
+              <th scope="col">Fecha</th>
+              <th scope="col">Asiento</th>
+              <th scope="col" class="text-right">Importe</th>
+              <th scope="col">Estado</th>
+              <th scope="col">En el libro</th>
+              <th scope="col"><span class="sr-only">Abrir</span></th>
+            </tr>
+          </thead>
+          <tbody data-fp-filas></tbody>
+        </table>
+      </div>
+      <nav class="fp-work-actions fp-asientos-paginas" data-fp-paginacion aria-label="Páginas de los asientos" hidden>
+        <button type="button" class="btn btn-outline-secondary" data-fp-anterior>Página anterior</button>
+        <span data-fp-pagina></span>
+        <button type="button" class="btn btn-outline-secondary" data-fp-siguiente>Página siguiente</button>
+      </nav>
+    </section>
   </div>
 {% endblock %}
