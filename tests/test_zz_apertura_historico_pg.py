@@ -6,18 +6,21 @@
 - dos documentos para el mismo documento de la cartera a la vez: uno lo completa; el otro ve lo escrito y recibe 409
   `auxiliar_no_coincide` (nunca dos vínculos vigentes ni un campo pisado);
 - destinar y crear la compra del mismo comprobante a la vez (guarda encendida): gana uno solo; nunca quedan el vínculo y
-  la compra (ni una segunda cuenta por pagar);
+  la compra (ni una segunda cuenta por pagar); y, con `destinar` detenido después de mirar el documento, la compra lo
+  espera y ve el vínculo (el paso 0);
 - dos anulaciones a la vez: una anula, la otra recibe 409 `ya_anulado` (un solo evento);
 - lo que destina DEMOSTRACIÓN no se ve ni se cambia desde OTRA-DEMO (seguridad por filas, por SQL sin filtro), y el
   cambio de empresa no deja leer lo de la otra.
 
 Va al final (test_zz_*) y crea todos sus datos: las pruebas transaccionales vacían la base."""
 import json
+import threading
+import time
 from datetime import timedelta
 
 import pytest
 from django.contrib.auth.models import Group, Permission
-from django.db import connection
+from django.db import connection, connections
 
 from core.contabilidad import api, historico
 from core.contabilidad.models import AuxiliarApertura, EventoApertura, VinculoHistorico
@@ -163,6 +166,62 @@ def test_destinar_y_crear_la_compra_a_la_vez():
         vigentes, compras = VinculoHistorico.objects.filter(estado='vigente').count(), Purchase.objects.count()
         assert (vigentes, compras) in ((1, 0), (0, 1))
         assert DebtsPay.objects.count() == compras
+
+
+def test_la_compra_espera_al_documento_que_se_destina(monkeypatch):
+    """El paso 0, de forma determinista: `destinar` tiene el documento bloqueado y tarda (1,5 s después de mirar su
+    estado); la compra que llega mientras tanto espera al documento y, cuando sigue, ve el vínculo confirmado. Sin el
+    bloqueo del paso 0 la compra se crearía mientras tanto y `destinar` dejaría además el vínculo (lo comprueba la
+    mutación de control de registros-p11)."""
+    empresa, usuarios, escena = preparar()
+    contador = helpers.crear_usuario('historico.pg.contador.2', empresa, helpers.crear_grupo('Destina despacio (ficticio)',
+                                                                                            SIN_REVISAR))
+    ayuda.crear_proveedor(empresa, tipo='04', ruc=r.RUC_EMISOR, nombre=ah.PROVEEDOR_NOMBRE)
+    ag.encender(empresa)
+    recibida = ah.importar(empresa, usuarios[0], ah.factura_recibida(secuencial='000000806', total='80.00'))
+    tomado, resultados, errores = threading.Event(), {}, []
+    original = historico._exigir_destinable
+
+    def despacio(documento):
+        original(documento)
+        tomado.set()
+        time.sleep(1.5)
+
+    monkeypatch.setattr(historico, '_exigir_destinable', despacio)
+
+    def destinar_():
+        try:
+            resultados['destinar'] = destinar(empresa, contador, recibida, {'clave': 'historico-pg-8', 'destino': 'consulta'})()
+        except Exception as e:  # noqa: BLE001 - se informa en la aserción
+            errores.append(repr(e))
+        finally:
+            connections.close_all()
+
+    def compra():
+        try:
+            tomado.wait(20)
+            with company_context(empresa):
+                resultados['compra'] = resultado(lambda: ic.crear_compra_desde_documento(
+                    DocumentoImportado.objects.get(pk=recibida.pk), usuarios[1],
+                    {'cod_sustento': '06', 'parte_relacionada': 'no', historico.CONFIRMACION: True}) and 'ok')
+        except Exception as e:  # noqa: BLE001
+            errores.append(repr(e))
+        finally:
+            connections.close_all()
+
+    hilos = [threading.Thread(target=destinar_), threading.Thread(target=compra)]
+    inicio = time.monotonic()
+    for hilo in hilos:
+        hilo.start()
+    for hilo in hilos:
+        hilo.join(60)
+    assert not any(h.is_alive() for h in hilos), 'un hilo quedó bloqueado'
+    assert errores == [], errores
+    assert resultados == {'destinar': ('ok', False), 'compra': historico.BLOQUEO}, resultados
+    assert time.monotonic() - inicio >= 1.5
+    with company_context(empresa):
+        assert (VinculoHistorico.objects.filter(estado='vigente').count(), Purchase.objects.count(),
+                DebtsPay.objects.count()) == (1, 0, 0)
 
 
 def test_dos_anulaciones_a_la_vez():
