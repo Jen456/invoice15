@@ -466,13 +466,28 @@ class TestSustitucion:
         aj.cobrar(empresa, factura, cuentas)
         en_curso = aj.impacto(web, empresa, apertura)
         assert en_curso['sustitucion_en_curso']['id'] == nueva.pk
-        assert (en_curso['puede_sustituir'], en_curso['puede_reversar']) == (False, False)
+        assert (en_curso['puede_ajustar'], en_curso['puede_sustituir'], en_curso['puede_reversar']) == (False, False, False)
         # Otra sustitución, 409 `apertura_existente`; la misma (la misma clave), repetida.
         rechazo(aj.sustituir(web, empresa, apertura), 409, 'apertura_existente')
         rechazo(aj.sustituir(web, empresa, nueva), 409, 'estado')
         clave = ac.clave('sustituir')
         en(empresa, lambda: Apertura.objects.filter(pk=nueva.pk).update(clave=clave))
         rechazo(aj.sustituir(web, empresa, apertura, clave=clave, motivo='Otro motivo.'), 409, 'clave_usada')
+
+    def test_con_una_sustituta_en_curso_la_vigente_no_se_ajusta(self, web, empresa, cuentas, apertura, factura):
+        """Las copias de la sustituta son los sucesores vivos de los auxiliares de la vigente: un ajuste de la vigente (o
+        el reverso de uno) daría al mismo auxiliar un segundo sucesor vigente. 409 `sustitucion_en_curso`, sin escribir."""
+        hecho = aj.ajustada(web, empresa, apertura, aj.cuerpo_de_ajuste(empresa, apertura, cuentas, factura))
+        nueva = aj.sustituida(web, empresa, apertura)
+        sucesor = aj.de_la_raiz(empresa, apertura, factura.pk)
+        antes = libro(empresa)
+        otro = aj.cuerpo_de_ajuste(empresa, apertura, cuentas, factura, saldo='1700.00', diferencia='100.00')
+        otro['auxiliares'] = {'agregar': [{'sucede_a': sucesor.pk, 'saldo_inicial': '1700.00'}]}
+        en_curso = rechazo(aj.ajustar(web, empresa, apertura, otro), 409, 'sustitucion_en_curso')
+        assert en_curso['sustituta'] == {'id': nueva.pk, 'estado': 'borrador'}
+        rechazo(aj.reversar_ajuste(web, empresa, hecho['ajuste']['id']), 409, 'sustitucion_en_curso')
+        assert libro(empresa) == antes
+        assert en(empresa, lambda: AjusteApertura.objects.get(pk=hecho['ajuste']['id']).estado) == 'vigente'
 
     def test_la_misma_clave_es_repetida(self, web, empresa, apertura):
         clave = ac.clave('sustituir')

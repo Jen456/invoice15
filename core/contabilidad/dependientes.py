@@ -21,7 +21,8 @@ decide si se puede ajustar, sustituir o reversar.
   documento vigente de su linaje (lo deja una sustitución o un ajuste que lo mueve de línea: `cuenta_de_apertura_cambiada`,
   se recontabilizan desde la cartera inicial).
 - `dependientes`: lo que dicen los bloques registrados (abajo).
-- `sustitucion_en_curso`: la sustituta en preparación, si la hay (impide sustituir otra vez y reversar).
+- `sustitucion_en_curso`: la sustituta en preparación, si la hay (impide sustituir otra vez, reversar y ajustar: sus
+  copias son los sucesores vivos de los auxiliares de la vigente).
 - `puede_ajustar`, `puede_sustituir`, `puede_reversar` y `motivos` (`[{codigo, texto, acciones}]`: por qué no, con las
   acciones que impide). Dicen lo que permiten los datos, no el rol: lo del rol está en `capacidades` de la apertura.
 
@@ -275,8 +276,8 @@ def impacto(apertura):
         if apertura.asiento_id is None:
             _motivo(motivos, 'sin_asiento', TEXTOS['sin_asiento'], AJUSTAR)
         if en_curso is not None:
-            _motivo(motivos, 'sustitucion_en_curso', TEXTOS['sustitucion_en_curso'].format(id=en_curso.pk), SUSTITUIR,
-                    REVERSAR)
+            _motivo(motivos, 'sustitucion_en_curso', TEXTOS['sustitucion_en_curso'].format(id=en_curso.pk), AJUSTAR,
+                    SUSTITUIR, REVERSAR)
         elif otra_en_preparacion is not None:
             _motivo(motivos, 'apertura_existente', TEXTOS['apertura_existente'], SUSTITUIR)
         if con_aplicaciones:

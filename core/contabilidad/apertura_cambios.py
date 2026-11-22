@@ -503,6 +503,16 @@ def dict_ajuste(ajuste):
             'motivo_reverso': ajuste.motivo_reverso}
 
 
+def _exigir_sin_sustitucion_en_curso(apertura):
+    """Con una sustituta en preparación, la vigente no se ajusta ni se le reversa un ajuste (409 `sustitucion_en_curso`):
+    la sustituta ya copió su detalle (cada copia es el sucesor vivo de un auxiliar de la vigente) y un sucesor más del mismo
+    auxiliar chocaría con la UNIQUE de un sucesor vigente por fila. Se corrige en la sustituta, o se descarta antes."""
+    en_curso = dependientes.sustitucion_en_curso(apertura)
+    if en_curso is not None:
+        raise _error('sustitucion_en_curso', texto=TEXTOS['sustitucion_en_curso'].format(id=en_curso.pk),
+                     sustituta={'id': en_curso.pk, 'estado': en_curso.estado})
+
+
 def _exigir_fecha(inicio, fecha):
     """La fecha del ajuste (o de su reverso) frente al corte, al período y al ejercicio (409 con los códigos y los textos del
     diario), antes de la validación (decisión común 6). El diario lo vuelve a mirar al contabilizar."""
@@ -649,7 +659,7 @@ def ajustar(request, pk, datos):
 
     Con el candado del libro y la apertura bloqueada (y después las raíces de los linajes que toca). La misma `clave` con
     el mismo contenido devuelve el ajuste (`repetido`); con otro, 409 `clave_usada`. 409 `version`, `estado` (solo la
-    confirmada), `sin_asiento`, `anterior_al_corte`, `periodo_cerrado`, `ejercicio_cerrado`, `auxiliar_con_aplicaciones`,
+    confirmada), `sin_asiento`, `sustitucion_en_curso`, `anterior_al_corte`, `periodo_cerrado`, `ejercicio_cerrado`, `auxiliar_con_aplicaciones`,
     `auxiliar_no_concilia`, `auxiliar_incompleto`, `auxiliar_duplica_operativo`; 400 por posición (`lineas.<n>.<campo>`,
     `auxiliares.agregar.<n>.<campo>`, `auxiliares.anular.<n>`). Nada se escribe si algo falla."""
     api.exigir_permiso(request, CONFIRMAR)
@@ -678,6 +688,7 @@ def ajustar(request, pk, datos):
             raise servicio.rechazo_de_estado(apertura, [CONFIRMADA], TEXTOS['estado'])
         if apertura.asiento_id is None:
             raise _error('sin_asiento')
+        _exigir_sin_sustitucion_en_curso(apertura)
         if fecha is not None:
             _exigir_fecha(inicio, fecha)
         errores.comprobar()
@@ -858,7 +869,8 @@ def reversar_ajuste(request, pk, datos):
     candado: `diario.reversar` de su asiento (`fecha`: la del reverso; sin ella, la del ajuste, que vale si su período sigue
     abierto: si no, 409 `periodo_cerrado`) y la restitución del detalle insertando sucesores (`_restituir`), con la misma
     condición sobre lo aplicado y A ≤ I + J en las líneas tocadas. Idempotente por `clave` (RegistroClave): el mismo envío
-    devuelve lo mismo con `repetido`. 409 `estado` (ya reversado), `version` (si se envía), `ajuste_de_otra_apertura`."""
+    devuelve lo mismo con `repetido`. 409 `estado` (ya reversado), `version` (si se envía), `ajuste_de_otra_apertura`,
+    `sustitucion_en_curso`."""
     api.exigir_permiso(request, CONFIRMAR)
     clave = api.clave_de(datos)
     errores = api.Errores()
@@ -887,6 +899,7 @@ def reversar_ajuste(request, pk, datos):
         if ultimo.pk != ajuste.pk:
             raise _error('ajuste_fuera_de_orden', texto=TEXTOS['ajuste_fuera_de_orden'].format(numero=ultimo.numero),
                          ultimo={'id': ultimo.pk, 'numero': ultimo.numero, 'apertura_id': ultimo.apertura_id})
+        _exigir_sin_sustitucion_en_curso(vigente)
         if fecha is not None:
             _exigir_fecha(inicio, fecha)
         errores.comprobar()
