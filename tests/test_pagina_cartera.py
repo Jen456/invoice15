@@ -403,6 +403,10 @@ class TestPermisosYEmpresas:
         entrar(client, otra)
         pagina = client.get(PAGINA)
         assert pagina.status_code == 200
+        # la pantalla tiene dónde decirlo y lo dice con `corte: null` (no un error)
+        assert 'data-fp-sin-apertura' in pagina.content.decode()
+        guion = PANTALLA.read_text(encoding='utf-8')
+        assert 'const sin = estado.datos && !estado.datos.corte;' in guion and 'enlaceDeFalta(f)' in guion
         funcion = datos_de(pagina)['funciones']['cartera_inicial']
         assert [f['url'] for f in funcion['faltan']] == ['/contabilidad/apertura/']
         datos = leer(client, otra, 'apertura/cartera/').json()
