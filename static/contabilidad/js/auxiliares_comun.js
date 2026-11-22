@@ -523,9 +523,9 @@
        compras: [{id, numero, url}]}]`. Las advertencias traen objetos (`{producto, …, texto}` o, en
        `producto_no_inventariado`, `{id, codigo, nombre}`); los bloqueos, solo ids. `kardex` = el enlace al kardex del
        producto. */
-    function filasDeProductos(aviso) {
+    function filasDeProductos(aviso, conocidos) {
         return ((aviso && aviso.productos) || []).map(function (p) {
-            const producto = typeof p === 'object' && p !== null ? (p.producto || p) : {id: p};
+            const producto = typeof p === 'object' && p !== null ? (p.producto || p) : Object.assign({id: p}, (conocidos || {})[p] || {});
             const id = producto.id;
             return {id: id, codigo: producto.codigo || null, nombre: producto.nombre || null,
                 texto: (typeof p === 'object' && p !== null && p.texto) || null,
@@ -534,6 +534,19 @@
                     return {id: c.id, numero: c.numero, url: '/pos/purchase/complete/' + encodeURIComponent(c.id) + '/'};
                 })};
         });
+    }
+
+    /* El código y el nombre de los productos que traen las advertencias y los bloqueos de una validación (`{id: {codigo,
+       nombre}}`), para nombrar los de un bloqueo que solo trae ids. */
+    function productosConocidos(avisos) {
+        const conocidos = {};
+        (avisos || []).forEach(function (a) {
+            ((a && a.productos) || []).forEach(function (p) {
+                const producto = typeof p === 'object' && p !== null ? (p.producto || p) : null;
+                if (producto && producto.id !== undefined && producto.codigo) conocidos[producto.id] = {codigo: producto.codigo, nombre: producto.nombre};
+            });
+        });
+        return conocidos;
     }
 
     /* Los movimientos del bloqueo `saldo_inicial_posterior` que se anulan en el kardex: los de `movimientos` que no están
@@ -570,6 +583,10 @@
     function textoFaltaSobra(bloque, importe) {
         if (!bloque || (bloque.falta === undefined && bloque.sobra === undefined)) return '';
         if (bloque.falta === null || bloque.sobra === null) return 'Falta o sobra: pendiente (hay importes sin dato)';
+        const cero = function (v) { return /^-?0+(?:\.0+)?$/.test(String(v)); };
+        if (cero(bloque.falta) && cero(bloque.sobra)) return 'Nada por detallar: el detalle explica los saldos';
+        if (cero(bloque.sobra)) return 'Falta detallar ' + importe(bloque.falta);
+        if (cero(bloque.falta)) return 'Sobra ' + importe(bloque.sobra);
         return 'Falta detallar ' + importe(bloque.falta) + ' · sobra ' + importe(bloque.sobra);
     }
 
@@ -661,7 +678,7 @@
         revisarArchivo: revisarArchivo, erroresDelArchivo: erroresDelArchivo, lotesDeAuxiliares: lotesDeAuxiliares,
         aplicado: aplicado, textoDelLote: textoDelLote, decisionesDelLote: decisionesDelLote, erroresDelLote: erroresDelLote,
         columnasCambiadas: columnasCambiadas, filasDeProductos: filasDeProductos, movimientosAnulables: movimientosAnulables,
-        accionDelInventario: accionDelInventario, cuentasDeControl: cuentasDeControl, textoFaltaSobra: textoFaltaSobra,
+        accionDelInventario: accionDelInventario, productosConocidos: productosConocidos, cuentasDeControl: cuentasDeControl, textoFaltaSobra: textoFaltaSobra,
         textoDetalleDifiere: textoDetalleDifiere, textoDelKardex: textoDelKardex, textoDelEvento: textoDelEvento,
         textoDeLosAuxiliares: textoDeLosAuxiliares, cuerpoDeGuarda: cuerpoDeGuarda
     };

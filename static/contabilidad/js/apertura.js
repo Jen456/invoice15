@@ -1144,13 +1144,13 @@
     /* El detalle de un bloqueo o una advertencia que traen los paquetes del servidor (lista única, entrada 5.4): los
        productos del inventario (P2), las cuentas de control (P3), los documentos que ya están en la aplicación y los
        vínculos (P1). Nada si no hay auxiliares_comun.js o el aviso no trae detalle. */
-    function detalleDelAviso(aviso) {
+    function detalleDelAviso(aviso, conocidos) {
         if (!X) return null;
         const partes = [];
         if (Array.isArray(aviso.productos) && aviso.productos.length) {
             const anulables = aviso.codigo === 'saldo_inicial_posterior' ? X.movimientosAnulables(aviso) : null;
             const accion = X.accionDelInventario(aviso.codigo);
-            partes.push(nodo('ul', {class: 'ap-lista-corta', 'data-fp-productos': aviso.codigo}, X.filasDeProductos(aviso).map(function (p) {
+            partes.push(nodo('ul', {class: 'ap-lista-corta', 'data-fp-productos': aviso.codigo}, X.filasDeProductos(aviso, conocidos).map(function (p) {
                 const nombre = p.texto || (p.codigo ? p.codigo + ' · ' + (p.nombre || '') : 'Producto N.º ' + p.id);
                 const hijos = [nodo('span', {text: nombre + ' '})];
                 if (p.kardex) hijos.push(enlace(p.kardex, anulables && anulables.length ? 'Anular en el kardex' : 'Ver el kardex'));
@@ -1212,6 +1212,7 @@
             return;
         }
         const bloqueos = v.bloqueos || [], advertencias = v.advertencias || [];
+        const conocidos = X ? X.productosConocidos(advertencias.concat(bloqueos)) : {};
         const cuadra = actual.diferencia === '0.00';
         const cuadre = nodo('ul', {class: 'ap-estados'}, [
             nodo('li', {}, [nodo('span', {text: 'Cuadre'}), nodo('b', {text: actual.diferencia === null || actual.diferencia === undefined
@@ -1232,12 +1233,12 @@
                     return nodo('li', {'data-codigo': b.codigo}, [nodo('span', {text: b.texto}),
                         arreglo ? nodo('a', {href: fp.paginaUrl(arreglo.pagina, {}, arreglo.consulta), text: arreglo.texto}) : null,
                         (b.lineas || []).length ? nodo('button', {type: 'button', class: 'btn btn-outline-secondary btn-sm', 'data-ir': 'saldos',
-                            text: 'Ver ' + A.plural(b.lineas.length, 'línea', 'líneas')}) : null, detalleDelAviso(b)]);
+                            text: 'Ver ' + A.plural(b.lineas.length, 'línea', 'líneas')}) : null, detalleDelAviso(b, conocidos)]);
                 })) : nodo('p', {text: 'Sin bloqueos.'}),
                 advertencias.length ? nodo('details', {open: !bloqueos.length || null}, [nodo('summary', {text: A.plural(advertencias.length, 'advertencia', 'advertencias')}),
                     nodo('ul', {class: 'ap-advertencias', 'data-fp-advertencias': ''}, advertencias.map(function (a) {
                         return nodo('li', {'data-codigo': a.codigo, class: a.codigo === 'sin_respaldo' ? 'ap-importante' : null},
-                            [nodo('span', {text: a.texto}), detalleDelAviso(a)]);
+                            [nodo('span', {text: a.texto}), detalleDelAviso(a, conocidos)]);
                     }))]) : null,
                 puede().validar ? nodo('button', {type: 'button', class: 'btn btn-outline-secondary', text: 'Volver a validar', onclick: validar}) : null
             ])

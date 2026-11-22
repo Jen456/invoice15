@@ -199,7 +199,7 @@ class TestPlantilla:
         assert "if (detalle.paso !== 'auxiliares') return;" in guion   # fuera de su paso no lee nada
         assert 'limites.auxiliares' in guion and 'limites.tabla' not in guion   # el límite de los auxiliares, no el de la tabla
         asistente = sin_comentarios(ASISTENTE)
-        for trozo in ('X.filasDeProductos(aviso)', 'X.movimientosAnulables(aviso)', 'X.cuentasDeControl(', 'X.textoDetalleDifiere(l',
+        for trozo in ('X.filasDeProductos(aviso, conocidos)', 'X.productosConocidos(advertencias.concat(bloqueos))', 'X.movimientosAnulables(aviso)', 'X.cuentasDeControl(', 'X.textoDetalleDifiere(l',
                       'X.textoDelKardex(d.kardex', 'X.textoDelEvento(evento', "X.ruta('guarda')", "X.ruta('vincular', documento.auxiliar_id)",
                       'pintarGuarda($(\'[data-fp-guarda="revisar"]\'))', 'pintarGuarda($(\'[data-fp-guarda="resultado"]\'))'):
             assert trozo in asistente, trozo

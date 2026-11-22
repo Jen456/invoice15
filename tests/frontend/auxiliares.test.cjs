@@ -176,6 +176,10 @@ test('P2: los productos de las advertencias y de los bloqueos, y lo que se anula
         kardex: '/contabilidad/kardex/?producto=1', compras: [{id: 4, numero: '001-002-000000101', url: '/pos/purchase/complete/4/'}]}]);
     // el bloqueo trae ids; la advertencia de producto_no_inventariado, {id, codigo, nombre}
     assert.deepEqual(X.filasDeProductos({productos: [3]}).map(p => [p.id, p.codigo, p.kardex]), [[3, null, '/contabilidad/kardex/?producto=3']]);
+    // los ids de un bloqueo se nombran con lo que traen las advertencias de la misma validación
+    const conocidos = X.productosConocidos([advertencia, {productos: [3]}, {productos: [{id: 7, codigo: 'AJENO', nombre: 'P'}]}]);
+    assert.deepEqual(conocidos, {1: {codigo: 'INV1', nombre: 'PRODUCTO INV1'}, 7: {codigo: 'AJENO', nombre: 'P'}});
+    assert.equal(X.filasDeProductos({productos: [1]}, conocidos)[0].codigo, 'INV1');
     assert.equal(X.filasDeProductos({productos: [{id: 7, codigo: 'AJENO', nombre: 'P'}]})[0].codigo, 'AJENO');
     assert.deepEqual(X.movimientosAnulables({codigo: 'saldo_inicial_posterior', productos: [1], movimientos: [1, 2], de_otra_apertura: [1]}), [2]);
     assert.deepEqual(X.movimientosAnulables({movimientos: [5], de_otra_apertura: [5]}), []);
@@ -194,7 +198,10 @@ test('P3: las cuentas de control con lo que falta o sobra y su efecto', () => {
     assert.equal(filas[1].texto, 'Sobra 500,00: impide enviar y confirmar');
     assert.equal(filas[2].texto, 'Incompleto aceptado al confirmar');
     assert.equal(filas[3].texto, 'Falta detallar 100,00 (quedó así después de confirmar)');
-    assert.equal(X.textoFaltaSobra(cartera, importe), 'Falta detallar 3.500,00 · sobra 0,00');
+    assert.equal(X.textoFaltaSobra(cartera, importe), 'Falta detallar 3.500,00');
+    assert.equal(X.textoFaltaSobra({falta: '0.00', sobra: '500.00'}, importe), 'Sobra 500,00');
+    assert.equal(X.textoFaltaSobra({falta: '100.00', sobra: '500.00'}, importe), 'Falta detallar 100,00 · sobra 500,00');
+    assert.match(X.textoFaltaSobra({falta: '0.00', sobra: '0.00'}, importe), /^Nada por detallar/);
     assert.match(X.textoFaltaSobra({falta: null, sobra: null, cuentas: []}, importe), /pendiente/);
     assert.equal(X.textoFaltaSobra({}, importe), '');
 });

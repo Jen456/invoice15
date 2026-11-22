@@ -223,7 +223,7 @@
         etiqueta.textContent = filas.length ? completas + ' de ' + filas.length + ' con el detalle completo' : 'sin cuentas con detalle';
         etiqueta.setAttribute('data-state', filas.length && completas === filas.length ? 'completada' : 'pendiente');
         if (!filas.length) {
-            cuerpo.appendChild(nodo('tr', {}, [nodo('td', {colspan: '8'}, [nodo('span', {text: 'Ninguna línea de la apertura pide detalle: sus cuentas no declaran auxiliar (clientes, proveedores, inventario, bancos, activos o tributario). '}),
+            cuerpo.appendChild(nodo('tr', {}, [nodo('td', {colspan: '6'}, [nodo('span', {text: 'Ninguna línea de la apertura pide detalle: sus cuentas no declaran auxiliar (clientes, proveedores, inventario, bancos, activos o tributario). '}),
                 nodo('a', {href: fp.paginaUrl('cuentas'), text: 'Se declara en el plan de cuentas'})])]));
             return;
         }
@@ -232,13 +232,13 @@
             const abierta = l.id === estado.lineaId;
             cuerpo.appendChild(nodo('tr', {'data-linea': String(l.id), class: abierta ? 'aux-abierta' : null}, [
                 celda('Cuenta', [nodo('span', {text: l.cuenta.codigo + ' · ' + l.cuenta.nombre})]),
-                celda('Detalle', [NOMBRES[c.naturaleza || l.detalle] || '—']),
-                celda('Saldo en la apertura', [nodo('span', {class: 'fp-work-money', text: importe(c.importe === undefined ? null : c.importe)})]),
-                celda('Ajustes', [nodo('span', {class: 'fp-work-money', text: importe(c.ajustes === undefined ? null : c.ajustes, '—')})]),
+                celda('Detalle', [nodo('span', {text: NOMBRES[c.naturaleza || l.detalle] || '—'}), ' ',
+                    tag(c.estado || 'sin_detalle', X.ESTADOS_DE_CONCILIACION[c.estado] || 'Falta el detalle')]),
+                celda('Saldo en la apertura', [nodo('span', {class: 'fp-work-money', text: importe(c.importe === undefined ? null : c.importe)}),
+                    c.ajustes && !/^-?0+(\.0+)?$/.test(c.ajustes) ? nodo('small', {text: 'Ajustes ' + importe(c.ajustes)}) : null]),
                 celda('Explicado', [nodo('span', {class: 'fp-work-money', text: importe(c.detallado === undefined ? null : c.detallado, '—')}),
                     nodo('small', {text: X.plural(c.filas || 0, 'fila', 'filas')})]),
                 celda('Diferencia', [X.textoDeDiferencia(f.conciliacion, importe)]),
-                celda('Estado', [tag(c.estado || 'sin_detalle', X.ESTADOS_DE_CONCILIACION[c.estado] || 'Falta el detalle')]),
                 celda('Abrir', [nodo('button', {type: 'button', class: 'btn btn-outline-secondary btn-sm', 'data-fp-aux-ver': String(l.id),
                     'aria-pressed': abierta ? 'true' : 'false', text: abierta ? 'Abierta' : 'Ver el detalle'})])
             ]));
@@ -861,6 +861,9 @@
             if (r.codigo === 'auxiliar_duplica_operativo') {
                 estado.duplicados = X.duplicadosDeLaCaptura(r.datos, armado.posiciones);
                 pintarCaptura(true);
+                // A la vista la primera fila marcada (la tabla se desplaza a lo ancho: su opción está a la izquierda).
+                const primera = $('.aux-duplicado input[type="radio"]', formCaptura);
+                if (primera) primera.focus();
                 fp.avisar(r.texto, 'aviso', {detalle: ['Elige en cada fila marcada si se vincula con la cuenta de la aplicación o si es otro documento, y vuelve a guardar.']});
                 return;
             }

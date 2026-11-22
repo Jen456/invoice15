@@ -176,8 +176,8 @@
         [['Documentos', String(t.documentos === undefined ? '—' : t.documentos)], ['Saldo inicial', importe(t.saldo_inicial)],
             ['Aplicado', importe(t.aplicado)], ['Saldo de hoy', importe(t.saldo)], ['Saldo de la cuenta sin detalle', importe(t.sin_detalle)]]
             .forEach(function (par, i) {
-                totales.appendChild(nodo('dt', {text: par[0]}));
-                totales.appendChild(nodo('dd', {class: 'fp-work-money', 'data-total': ['documentos', 'saldo_inicial', 'aplicado', 'saldo', 'sin_detalle'][i], text: par[1]}));
+                totales.appendChild(nodo('div', {class: 'ca-dato'}, [nodo('dt', {text: par[0]}),
+                    nodo('dd', {class: 'fp-work-money', 'data-total': ['documentos', 'saldo_inicial', 'aplicado', 'saldo', 'sin_detalle'][i], text: par[1]})]));
             });
         pintarAvisos();
         const cuerpo = vaciar($('[data-fp-documentos]'));
@@ -300,8 +300,8 @@
             ['Cuenta', a.linea && a.linea.cuenta ? a.linea.cuenta.codigo + ' · ' + a.linea.cuenta.nombre : '—'],
             ['Saldo inicial al ' + fecha(d.corte), importe(a.saldo_inicial)], ['Aplicado', importe(a.aplicado)], ['Saldo de hoy', importe(a.saldo)]]
             .forEach(function (par, i) {
-                datos.appendChild(nodo('dt', {text: par[0]}));
-                datos.appendChild(nodo('dd', {'data-dato': ['naturaleza', 'identificacion', 'cuenta', 'saldo_inicial', 'aplicado', 'saldo'][i], text: par[1]}));
+                datos.appendChild(nodo('div', {class: 'ca-dato'}, [nodo('dt', {text: par[0]}),
+                    nodo('dd', {'data-dato': ['naturaleza', 'identificacion', 'cuenta', 'saldo_inicial', 'aplicado', 'saldo'][i], text: par[1]})]));
             });
         const vinculo = vaciar($('[data-fp-detalle-vinculo]'));
         const v = C.textoDeVinculo(a.vinculo, fp.paginaUrl('apertura', {}, {paso: 'auxiliares'}));

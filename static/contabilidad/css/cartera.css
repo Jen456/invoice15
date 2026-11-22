@@ -13,7 +13,8 @@
 .fp-cartera .ca-filtro { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0 1rem; margin-bottom: .6rem; }
 .fp-cartera .ca-filtro .form-group { margin-bottom: .5rem; min-width: 0; }
 .fp-cartera .ca-filtro .ca-ancho { flex: 1 1 16rem; }
-.fp-cartera .ca-totales, .fp-cartera .ca-datos { display: grid; grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr)); gap: .2rem 1rem; margin: .6rem 0 1rem; }
+.fp-cartera .ca-totales, .fp-cartera .ca-datos { display: grid; grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr)); gap: .6rem 1rem; margin: .6rem 0 1rem; }
+.fp-cartera .ca-dato { border-top: 3px solid var(--ca-celeste); padding-top: .4rem; min-width: 0; }
 .fp-cartera .ca-totales dt, .fp-cartera .ca-datos dt { color: var(--ca-tenue); font-weight: 600; font-size: .82rem; margin: 0; }
 .fp-cartera .ca-totales dd, .fp-cartera .ca-datos dd { margin: 0 0 .4rem; font-weight: 700; }
 .fp-cartera .ca-tabla { overflow-wrap: break-word; }

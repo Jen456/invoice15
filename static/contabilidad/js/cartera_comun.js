@@ -271,7 +271,7 @@
         const c = contabilidadDe(a);
         let t = que + ' de ' + importe(a.importe) + ' registrado';
         if (c.estado === 'confirmado' && a.contabilidad && a.contabilidad.asiento) t += ' y contabilizado (asiento ' + a.contabilidad.asiento.numero + ')';
-        else if (c.estado === 'con_excepcion') t += ', sin contabilizar todavía: ' + c.excepciones.join(' ');
+        else if (c.estado === 'con_excepcion') t += ', sin contabilizar todavía: ' + c.excepciones.join(' ').replace(/\.$/, '');
         t += '. Saldo del documento: ' + importe(datos.auxiliar && datos.auxiliar.saldo) + '.';
         if (sinRespaldo(a)) t += ' Quedó marcado «Sin respaldo» (sin archivo ni referencia) en la lista y en el detalle.';
         return t;
