@@ -1,0 +1,41 @@
+/* «Documentos anteriores al corte» y cobertura por mes (recorrido contable, paquete U6). Pantalla funcional: el diseño lo
+   hace Codex después. Solo lo que las clases compartidas (fp-work-*, static/css/facturaporaqui.css) no traen: el color de
+   cada estado de la cobertura, la tabla de meses, los datos del inicio y los paneles de un mes y de un documento. Todo
+   bajo .fp-historico (la raíz de la página): nada global. */
+.fp-historico .fp-historico-datos { display: grid; grid-template-columns: minmax(10rem, max-content) minmax(0, 1fr); gap: .35rem 1.2rem; margin: 0 0 1rem; }
+.fp-historico .fp-historico-datos dt { font-weight: 650; color: #365563; }
+.fp-historico .fp-historico-datos dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+
+.fp-historico .fp-work-tag { white-space: nowrap; }
+.fp-historico .fp-work-tag[data-state=sin_cobertura] { color: #555b60; background: #eef0f1; }
+.fp-historico .fp-work-tag[data-state=parcial] { color: #61450e; background: #fff0cd; }
+.fp-historico .fp-work-tag[data-state=conciliada] { color: #1d563b; background: #e7f3ec; }
+.fp-historico .fp-work-tag[data-state=no_aplica] { color: #365563; background: #e5f1f6; }
+
+.fp-historico .fp-historico-anio, .fp-historico .fp-historico-filtro { gap: .5rem; margin: 0 0 1rem; }
+.fp-historico .fp-historico-anio .form-control { width: 7rem; }
+.fp-historico .fp-historico-meses td { vertical-align: top; min-width: 8.5rem; }
+.fp-historico .fp-historico-meses td.fp-historico-mes-nombre { min-width: 9rem; font-weight: 650; color: #163b50; }
+.fp-historico .fp-historico-meses small, .fp-historico .fp-historico-documentos small { display: block; color: #486574; }
+.fp-historico .fp-historico-impide { color: #8a5a00; }
+.fp-historico .fp-historico-abrir { padding-left: 0; padding-right: 0; }
+.fp-historico .fp-historico-abrir[aria-pressed=true] { font-weight: 700; text-decoration: underline; }
+.fp-historico .fp-historico-sin-cobertura { color: #61450e; }
+.fp-historico .fp-historico-ambitos > li { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .75rem; padding: .6rem 0; }
+.fp-historico .fp-historico-ambito { font-weight: 650; min-width: 12rem; }
+.fp-historico .fp-historico-causas { flex-basis: 100%; margin: 0; padding-left: 1.2rem; font-size: .9rem; color: #486574; }
+.fp-historico .fp-historico-panel { margin-top: 1.2rem; padding: 1rem 1.1rem; border: 1px solid #dbe7ed; border-top: 4px solid #19617e; border-radius: 10px; background: #f8fbfc; }
+.fp-historico .fp-historico-panel h3 { font-size: 1.1rem; }
+.fp-historico .fp-historico-hechos { padding-left: 1.2rem; }
+.fp-historico .fp-historico-fecha { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.fp-historico .fp-historico-paginas { justify-content: center; }
+.fp-historico [data-fp-destinos] .form-check { margin-bottom: .6rem; }
+
+@media (max-width: 767.98px) {
+  .fp-historico .fp-historico-datos { grid-template-columns: minmax(0, 1fr); gap: .1rem; }
+  .fp-historico .fp-historico-datos dd { margin-bottom: .5rem; }
+  .fp-historico .fp-historico-meses td, .fp-historico .fp-historico-meses td.fp-historico-mes-nombre { min-width: 0; }
+  .fp-historico .fp-historico-documentos td.text-right { text-align: left !important; }
+  .fp-historico .fp-historico-ambito { min-width: 0; }
+  .fp-historico .fp-historico-panel { padding: .85rem; }
+}
