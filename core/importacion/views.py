@@ -148,6 +148,9 @@ def documento_dict(d, detalle=False):
         'cliente': {'id': d.cliente_id, 'nombre': d.cliente.user.names} if d.cliente_id else None,
         'compra_id': d.compra_id, 'venta_id': d.venta_id, 'advertencias': d.advertencias, 'creado': d.creado,
         'verificacion_sri': verificacion_dict(d),
+        # Marca de la guarda de la importación (contabilidad, Parte F): «Incluido en la apertura» o «Respalda la apertura»,
+        # con la forma de la propuesta de la compra; None con la guarda apagada (historico.marca).
+        'apertura': historico.marca(d),
     }
     if detalle:
         comprobante = desde_xml.comprobante_completo(d) if d.estado_procesamiento == 'procesado' else {}
@@ -408,7 +411,10 @@ class DocumentosApi(ApiMixin, View):
             consulta = consulta.filter(Q(numero__icontains=texto) | Q(emisor_razon_social__icontains=texto) | Q(emisor_ruc=texto) |
                                        Q(receptor_identificacion=texto) | Q(clave_acceso=texto))
         pagina = Paginator(consulta.order_by('-id'), 50).get_page(request.GET.get('pagina'))
-        return JsonResponse({'bandeja': bandeja, 'documentos': [documento_dict(d) for d in pagina], 'total': pagina.paginator.count,
+        documentos = list(pagina)
+        with historico.lectura_de_lote(request.company, documentos):   # la marca de la guarda: tres consultas por página
+            filas = [documento_dict(d) for d in documentos]
+        return JsonResponse({'bandeja': bandeja, 'documentos': filas, 'total': pagina.paginator.count,
                              'pagina': pagina.number, 'paginas': pagina.paginator.num_pages})
 
 
