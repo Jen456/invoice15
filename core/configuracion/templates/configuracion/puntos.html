@@ -44,7 +44,7 @@
                                 </section>{% endfor %}
                             </details>
                             <p class="mb-1 small">Usuarios autorizados: {% for u in p.usuarios_autorizados %}{{ u.nombre|default:u.username }} ({{ u.rol }}){% if not forloop.last %}, {% endif %}{% empty %}<span class="text-muted">sin autorizaciones explícitas (lo usan Propietario, Administrador y quienes no tienen restricción)</span>{% endfor %}</p>
-                            <div class="fp-punto-logo" aria-label="Logo del punto {{ p.codigo_completo }}">
+                            <div class="fp-punto-logo" role="group" aria-label="Logo del punto {{ p.codigo_completo }}">
                                 {% if p.logo %}
                                     <img src="{{ p.logo }}" alt="Logo actual del punto {{ p.codigo_completo }}">
                                     <p class="mb-1 small">Logo propio de este punto: lo llevan sus comprobantes nuevos (factura, ticket, notas, retención, liquidación y guía).</p>

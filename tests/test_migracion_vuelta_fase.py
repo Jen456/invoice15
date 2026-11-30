@@ -91,8 +91,9 @@ def test_vuelta_documentada_y_otra_ida_sobre_una_instalacion_con_menu(tmp_path):
             # apps; configuracion 0004-0005 (tabla y módulo) cuelgan de pos 0019, como 0001-0003, y no se deshacen. «Convertir en
             # factura» (primera entrega): proformas 0004 (borrador de factura) cae con `proformas zero` y tenancy 0013 (sus dos
             # acciones de auditoría, sobre 0012) con la vuelta a tenancy 0006. Precios con IVA: pos 0036-0037 (sobre pos 0035)
-            # caen con la vuelta a pos 0019 y proformas 0005 con `proformas zero`. 48 en total.
-            assert len(pendientes(env)) == 48
+            # caen con la vuelta a pos 0019 y proformas 0005 con `proformas zero`. Logo por punto: pos 0038 (sobre pos 0037) cae
+            # con la vuelta a pos 0019. 49 en total.
+            assert len(pendientes(env)) == 49
             sin_fase = estado(env)
             assert not NUEVOS & {m[0] for m in sin_fase['modulos']}
             assert not any(c.startswith('change_anulado_sri_') for _, codigos in sin_fase['roles'].values() for c in codigos)
@@ -128,9 +129,10 @@ def test_vuelta_del_diseno_y_otra_pasada_por_configuracion_0003(tmp_path):
             manage(env, 'migrate', app, destino, '--noinput', '-v', '0')
         # tenancy 0013 (acciones del borrador de factura) va sobre 0012: la vuelta a tenancy 0011 la deshace también. Los
         # precios con IVA (pos 0036-0037) van sobre pos 0035: la vuelta a pos 0034 los deshace (proformas 0005 no depende de pos).
+        # El logo por punto (pos 0038) va sobre pos 0037: también se deshace.
         sin_diseno = ['configuracion.0004_diseno_factura', 'configuracion.0005_modulo_diseno_factura',
                       'configuracion.0006_personalizacion_factura', 'pos.0035_sale_ride_diseno', 'pos.0036_precios_con_iva',
-                      'pos.0037_precio_con_iva_del_catalogo', 'tenancy.0012_accion_diseno_factura',
+                      'pos.0037_precio_con_iva_del_catalogo', 'pos.0038_logo_punto_emision', 'tenancy.0012_accion_diseno_factura',
                       'tenancy.0013_acciones_borrador_factura']
         assert sorted(pendientes(env)) == sin_diseno
         assert diseno not in {m[0] for m in estado(env)['modulos']}
