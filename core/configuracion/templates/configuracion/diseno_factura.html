@@ -12,7 +12,7 @@
         <h1 class="h3">Diseño de factura</h1>
         <p>Escoge una de las plantillas de FacturaPorAquí y los colores de tu comercio para el PDF de tus facturas (RIDE).
             Se aplica a las facturas <strong>nuevas</strong>; las ya emitidas conservan el diseño con el que se emitieron.</p>
-        <p class="text-muted small">El logo, la razón social y el nombre comercial son los de <a href="/pos/company/update/">los datos de la empresa</a>, los mismos del comprobante autorizado. Los textos comerciales aparecen en espacios propios, separados de los datos tributarios.</p>
+        <p class="text-muted small">La razón social y el nombre comercial son los de <a href="/pos/company/update/">los datos de la empresa</a>, los mismos del comprobante autorizado. Cada punto de emisión puede tener su propio logo (se sube en <a href="/configuracion/puntos/">Locales y puntos de emisión</a>); si el punto no tiene uno, la factura lleva el logo de la empresa. Los textos comerciales aparecen en espacios propios, separados de los datos tributarios.</p>
     </header>
     {% for message in messages %}{% if 'configuracion' in message.tags %}
         <div class="alert {% if message.level_tag == 'error' %}alert-danger{% else %}alert-success{% endif %}" role="status">{{ message }}</div>

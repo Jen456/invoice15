@@ -12,11 +12,12 @@ Todo se valida en el servidor; el identificador que envía el navegador solo ind
 """
 from django.db import transaction
 from django.utils import timezone
+from PIL import Image, UnidentifiedImageError
 
 from core.configuracion import servicios as sv
 from core.configuracion.models import PuntoAutorizado, PuntoSeleccionado
 from core.pos.choices import ENVIRONMENT_TYPE
-from core.pos.models import EmissionPoint, Establishment, Receipt
+from core.pos.models import EmissionPoint, Establishment, Receipt, logo_url_del_comprobante
 from core.tenancy.models import ROLE_ADMIN, ROLE_CLIENT, ROLE_OWNER, Membership, audit
 
 URL = '/configuracion/puntos/'
@@ -40,7 +41,23 @@ MENSAJES = {
     'confirmar': 'Marca la confirmación de la numeración indicada.',
     'punto_activado': 'Punto de emisión {punto} activado.',
     'punto_desactivado': 'Punto de emisión {punto} desactivado.',
+    'logo_falta': 'Elige una imagen PNG o JPG para el logo.',
+    'logo_vacio': 'El archivo del logo está vacío.',
+    'logo_grande': 'El logo pesa más de 2 MB. Redúcelo antes de subirlo (un PNG o JPG de 600 px de ancho basta).',
+    'logo_tipo': 'El logo debe ser una imagen PNG o JPG.',
+    'logo_ilegible': 'No se pudo leer la imagen del logo: vuelve a exportarla como PNG o JPG.',
+    'logo_pixeles': 'La imagen del logo es demasiado grande: usa como máximo 4000 × 4000 píxeles.',
+    'logo_subido': 'Logo del punto {punto} guardado. Lo llevarán los comprobantes nuevos de este punto.',
+    'logo_quitado': 'Logo del punto {punto} quitado. Sus comprobantes nuevos llevarán el logo de la empresa, si tiene uno.',
+    'logo_sin_logo': 'El punto {punto} no tiene logo propio: ya usa el logo de la empresa.',
 }
+
+# Logo propio de un punto: igual o más estricto que el de la empresa (/pos/company/update/ admite PNG y JPG).
+LOGO_MAX_BYTES = 2 * 1024 * 1024
+LOGO_MAX_LADO = 4000
+LOGO_FORMATOS = {'PNG': 'png', 'JPEG': 'jpg'}   # formato real (Pillow) → extensión con que se guarda
+LOGO_EXTENSIONES = ('.png', '.jpg', '.jpeg')
+LOGO_CABECERAS = (b'\x89PNG\r\n\x1a\n', b'\xff\xd8\xff')
 
 
 class ErrorPunto(Exception):
@@ -330,6 +347,100 @@ def configurar_numeracion(request, punto_id, tipo, ambiente, modo, ultimo_texto=
     return r
 
 
+# ---------------------------------------------------------------- logo propio del punto
+
+def punto_para_logo(company, punto_id):
+    """Punto de la empresa activa (activo o no) o None: un id ajeno, inexistente o mal escrito es un 404 en la vista."""
+    texto = str(punto_id or '').strip()
+    if not (texto.isascii() and texto.isdigit()):
+        return None
+    return EmissionPoint.all_companies.filter(company=company, pk=int(texto)).select_related('establishment').first()
+
+
+def validar_logo(archivo):
+    """Extensión real con que se guarda el logo ('png' o 'jpg') o ErrorPunto: PNG o JPG de verdad (cabecera, formato que
+    reconoce Pillow y decodificación completa), hasta 2 MB y 4000 × 4000 píxeles. La extensión del nombre no basta."""
+    if archivo is None:
+        raise ErrorPunto(MENSAJES['logo_falta'])
+    if not archivo.size:
+        raise ErrorPunto(MENSAJES['logo_vacio'])
+    if archivo.size > LOGO_MAX_BYTES:
+        raise ErrorPunto(MENSAJES['logo_grande'])
+    if not (archivo.name or '').lower().endswith(LOGO_EXTENSIONES):
+        raise ErrorPunto(MENSAJES['logo_tipo'])
+    archivo.seek(0)
+    cabecera = archivo.read(8)
+    archivo.seek(0)
+    if not cabecera.startswith(LOGO_CABECERAS):
+        raise ErrorPunto(MENSAJES['logo_tipo'])
+    try:
+        with Image.open(archivo) as imagen:
+            formato = imagen.format
+            ancho, alto = imagen.size
+            if ancho > LOGO_MAX_LADO or alto > LOGO_MAX_LADO:
+                raise ErrorPunto(MENSAJES['logo_pixeles'])
+            imagen.verify()
+        archivo.seek(0)
+        with Image.open(archivo) as imagen:   # verify() no decodifica los píxeles: una imagen truncada se detecta aquí
+            imagen.load()
+    except ErrorPunto:
+        raise
+    except (UnidentifiedImageError, Image.DecompressionBombError, OSError, ValueError, SyntaxError):
+        raise ErrorPunto(MENSAJES['logo_ilegible'])
+    finally:
+        archivo.seek(0)
+    if formato not in LOGO_FORMATOS:
+        raise ErrorPunto(MENSAJES['logo_tipo'])
+    return LOGO_FORMATOS[formato]
+
+
+# Borrado del archivo anterior: lo hace django-cleanup (INSTALLED_APPS) al guardar la fila con save(update_fields=['logo']),
+# con transaction.on_commit: solo cuando la transacción se confirma; si se deshace, el archivo anterior sigue en disco.
+
+def subir_logo(request, punto, archivo):
+    """Guarda `archivo` como logo propio de `punto` (de request.company); el anterior se borra al confirmar (django-cleanup).
+    Devuelve el punto actualizado. El archivo nuevo se escribe antes de la transacción; si esta falla, se borra."""
+    company = request.company
+    extension = validar_logo(archivo)
+    punto.logo.save(f'logo.{extension}', archivo, save=False)   # empresas/<uuid>/logo/<año>/<mes>/<aleatorio>.<ext>
+    nuevo = punto.logo.name
+    try:
+        with transaction.atomic():
+            fila = EmissionPoint.all_companies.select_for_update().get(pk=punto.pk, company=company)
+            anterior = fila.logo.name or None
+            fila.logo = nuevo
+            fila.save(update_fields=['logo'])   # django-cleanup borra `anterior` al confirmar
+            audit(request, 'billing_point_change', company=company, punto=punto.full_code, accion='logo_subido',
+                  reemplaza=bool(anterior))
+    except Exception:
+        punto.logo.storage.delete(nuevo)
+        raise
+    punto.logo = nuevo
+    return punto
+
+
+def quitar_logo(request, punto):
+    """Quita el logo propio de `punto`: sus comprobantes nuevos vuelven al de la empresa. El archivo se borra al confirmar
+    (django-cleanup)."""
+    company = request.company
+    with transaction.atomic():
+        fila = EmissionPoint.all_companies.select_for_update().get(pk=punto.pk, company=company)
+        anterior = fila.logo.name or None
+        if not anterior:
+            raise ErrorPunto(MENSAJES['logo_sin_logo'].format(punto=punto.full_code))
+        fila.logo = None
+        fila.save(update_fields=['logo'])
+        audit(request, 'billing_point_change', company=company, punto=punto.full_code, accion='logo_quitado')
+    punto.logo = None
+    return punto
+
+
+def logo_json(company, punto):
+    """Logo del punto para el navegador: el propio (URL o None), el que llevarán sus comprobantes y si es el de la empresa."""
+    efectivo = logo_url_del_comprobante(company, punto) or None
+    return {'logo': punto.get_logo(), 'logo_efectivo': efectivo, 'usa_logo_empresa': not punto.logo and efectivo is not None}
+
+
 # ---------------------------------------------------------------- estado (catálogo para las pantallas)
 
 def _usadas(company):
@@ -390,6 +501,7 @@ def estado(request):
                 'usada': any(r.pk in usadas for r in punto.sequences.all()),
                 'usuarios_autorizados': [{'id': u.pk, 'username': u.username, 'nombre': u.names, 'rol': roles.get(u.pk)}
                                          for u in autorizaciones.get(punto.pk, [])],
+                **logo_json(company, punto),
             })
         locales.append({'id': est.pk, 'codigo': est.code, 'nombre': est.name, 'direccion': est.address, 'activo': est.is_active,
                         'puntos': puntos})
@@ -402,6 +514,7 @@ def estado(request):
     return {
         'setup_completo': sv.obtener_setup(company).completed_at is not None,
         'ambiente': {'codigo': ambiente, 'nombre': sv.AMBIENTES.get(ambiente)},
+        'logo_empresa': company.get_image() if company.image else None,
         'locales': locales, 'usuarios': usuarios, 'seleccion': seleccion_json(request),
         'tipos': [{'tipo': t, 'nombre': n, 'configurable': t in CONFIGURABLES} for t, n in TIPOS_POR_PUNTO],
         'mensajes': MENSAJES,

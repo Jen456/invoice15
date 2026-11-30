@@ -877,6 +877,11 @@ tr.fp-linea-invalida .fp-total-linea{color:#9e3522}
 .fp-punto-secuencias dd { margin: 4px 0 0; font-size: 14px; }
 .fp-punto-secuencias dd span, .fp-punto-secuencias dd strong { display: block; overflow-wrap: anywhere; }
 .fp-punto .btn { margin: 8px 6px 0 0; min-height: 44px; }
+.fp-punto-logo { border-top: 1px solid #e0e9ee; margin: 14px 0; padding-top: 14px; }
+.fp-punto-logo img { display: block; max-width: 220px; max-height: 72px; width: auto; height: auto; margin: 0 0 8px; padding: 6px; background: #fff; border: 1px solid #cbdfe8; border-radius: 8px; }
+.fp-punto-logo img.fp-punto-logo-empresa { opacity: .6; }
+.fp-punto-logo-form label { display: block; }
+.fp-punto-logo-form input[type=file] { max-width: 100%; font-size: 15px; }
 .fp-puntos-altas { margin-bottom: 24px; }
 .fp-puntos-altas .fp-config-add { padding: 22px; }
 .fp-puntos-form { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 8px 24px; }

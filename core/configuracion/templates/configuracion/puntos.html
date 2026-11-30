@@ -44,6 +44,23 @@
                                 </section>{% endfor %}
                             </details>
                             <p class="mb-1 small">Usuarios autorizados: {% for u in p.usuarios_autorizados %}{{ u.nombre|default:u.username }} ({{ u.rol }}){% if not forloop.last %}, {% endif %}{% empty %}<span class="text-muted">sin autorizaciones explícitas (lo usan Propietario, Administrador y quienes no tienen restricción)</span>{% endfor %}</p>
+                            <div class="fp-punto-logo" aria-label="Logo del punto {{ p.codigo_completo }}">
+                                {% if p.logo %}
+                                    <img src="{{ p.logo }}" alt="Logo actual del punto {{ p.codigo_completo }}">
+                                    <p class="mb-1 small">Logo propio de este punto: lo llevan sus comprobantes nuevos (factura, ticket, notas, retención, liquidación y guía).</p>
+                                {% elif estado.logo_empresa %}
+                                    <img src="{{ estado.logo_empresa }}" alt="Logo de la empresa" class="fp-punto-logo-empresa">
+                                    <p class="mb-1 small text-muted">Usa el logo de la empresa. Sube uno propio si este local tiene otra marca.</p>
+                                {% else %}
+                                    <p class="mb-1 small text-muted">Usa el logo de la empresa, pero la empresa aún no tiene logo: sus comprobantes salen sin logo.</p>
+                                {% endif %}
+                                <form method="post" enctype="multipart/form-data" class="fp-punto-logo-form">{% csrf_token %}<input type="hidden" name="action" value="subir_logo"><input type="hidden" name="point" value="{{ p.id }}">
+                                    <label for="fp-logo-{{ p.id }}" class="small mb-1">{% if p.logo %}Cambiar el logo{% else %}Subir un logo propio{% endif %} (PNG o JPG, hasta 2 MB)</label>
+                                    <input type="file" id="fp-logo-{{ p.id }}" name="logo" accept="image/png,image/jpeg" required class="form-control-file">
+                                    <button type="submit" class="btn btn-outline-secondary btn-sm">{% if p.logo %}Cambiar logo{% else %}Subir logo{% endif %}</button>
+                                </form>
+                                {% if p.logo %}<form method="post" class="d-inline fp-punto-logo-quitar">{% csrf_token %}<input type="hidden" name="action" value="quitar_logo"><input type="hidden" name="point" value="{{ p.id }}"><button type="submit" class="btn btn-outline-secondary btn-sm">Quitar logo</button></form>{% endif %}
+                            </div>
                             {% if estado.setup_completo %}
                                 <button type="button" class="btn btn-outline-secondary btn-sm fp-elegir-numeracion" data-point="{{ p.id }}">Configurar numeración</button>
                                 <form method="post" class="d-inline fp-punto-activar">{% csrf_token %}<input type="hidden" name="action" value="{% if p.activo %}desactivar_punto{% else %}activar_punto{% endif %}"><input type="hidden" name="point" value="{{ p.id }}"><button type="submit" class="btn btn-outline-secondary btn-sm"{% if p.activo and p.predeterminado or p.activo and p.usada %} disabled title="No se puede desactivar el punto predeterminado ni uno con comprobantes."{% endif %}>{% if p.activo %}Desactivar{% else %}Activar{% endif %}</button></form>
