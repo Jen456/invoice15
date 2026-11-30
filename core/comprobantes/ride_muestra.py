@@ -1,7 +1,8 @@
 """Factura de MUESTRA para la vista previa de «Diseño de factura»: un comprobante ficticio armado en memoria.
 
 Lleva la identidad del comercio de la sesión (razón social, nombre comercial, RUC, direcciones, logo, contabilidad,
-contribuyente especial y RIMPE) y comprador, líneas, totales, número y clave de acceso ficticios (ambiente PRUEBAS). No
+contribuyente especial y RIMPE; el logo y la dirección son los del punto predeterminado, con el logo de la empresa si el punto
+no tiene uno propio) y comprador, líneas, totales, número y clave de acceso ficticios (ambiente PRUEBAS). No
 crea filas (Sale, Receipt, secuencias, cupo) ni archivos, no firma ni envía nada al SRI, y la plantilla imprime la marca
 «MUESTRA · SIN VALIDEZ TRIBUTARIA» en cada página (ride_muestra=True). Usa la misma plantilla que las facturas reales
 (sale/format/invoice.html), así que la muestra es fiel al RIDE que saldrá con ese estilo.
@@ -46,15 +47,17 @@ def clave_ficticia(ruc, fecha, estab, pto):
 
 
 def _punto(company):
-    """(estab, pto, dirección) de la numeración de facturas configurada, solo para leerla; 001-001 si no hay."""
+    """(estab, pto, dirección, punto de emisión) de la numeración de facturas configurada, solo para leerla; 001-001 sin
+    punto si no hay. El punto decide el logo de la muestra (el suyo o, sin él, el de la empresa)."""
     from core.configuracion.servicios import secuencia_configurada
     try:
         receipt = secuencia_configurada(company, '01')
     except Exception:   # la muestra no depende de que la configuración esté completa
         receipt = None
     if receipt is None:
-        return '001', '001', company.establishment_address
-    return receipt.establishment_code, receipt.issuing_point_code, receipt.establishment_address() or company.establishment_address
+        return '001', '001', company.establishment_address, None
+    return (receipt.establishment_code, receipt.issuing_point_code,
+            receipt.establishment_address() or company.establishment_address, receipt.emission_point)
 
 
 def contexto(company, style=None, primary=None, secondary=None):
@@ -62,7 +65,7 @@ def contexto(company, style=None, primary=None, secondary=None):
     from core.comprobantes.ride import codigo_de_barras
     from core.pos.emision import datos_proveedor
     hoy = timezone.localdate()
-    estab, pto, direccion = _punto(company)
+    estab, pto, direccion, punto = _punto(company)
     clave = clave_ficticia(company.ruc, hoy, estab, pto)
     filas, tarifas = _Filas(), {}
     for codigo, descripcion, cantidad, precio, tarifa, nombre, porcentaje in LINEAS:
@@ -79,7 +82,7 @@ def contexto(company, style=None, primary=None, secondary=None):
         company=company,   # solo se leen sus datos de identidad; nada se guarda
         client=NS(user=NS(names='COMPRADOR FICTICIO DE MUESTRA', email='comprador@example.test'), dni=RUC_RESPALDO,
                   address='Dirección ficticia del comprador', mobile=''),
-        receipt=NS(establishment_address=direccion),
+        receipt=NS(establishment_address=direccion, emission_point=punto),
         voucher_number_full=f'{estab}-{pto}-{SECUENCIAL}', access_code=clave, authorization_date=None,
         emission_date=hoy, date_joined=hoy, get_environment_type_display='PRUEBAS',
         get_proveedor=datos_proveedor(), saledetail_set=filas, impuestos_por_tarifa=impuestos,

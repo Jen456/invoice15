@@ -1,4 +1,4 @@
-{% load static %}
+{% load static ride_logo %}
 <!DOCTYPE html>
 <html lang="es">
 <head>
@@ -76,7 +76,7 @@
 <body class="fp-ticket-body">
 <main class="fp-ticket">
     <header class="fp-ticket-header">
-        {% if sale.company.image %}<img src="{{ sale.company.get_image }}" alt="" class="fp-ticket-logo">{% endif %}
+        {% logo_emisor sale as logo %}{% if logo %}<img src="{{ logo }}" alt="" class="fp-ticket-logo">{% endif %}
         <h1>{{ sale.company.tradename|default:sale.company.business_name }}</h1>
         {% if sale.company.tradename and sale.company.business_name and sale.company.business_name != sale.company.tradename %}
             <p class="fp-ticket-legal-name">{{ sale.company.business_name }}</p>

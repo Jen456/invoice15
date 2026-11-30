@@ -8,8 +8,9 @@ de las facturas NUEVAS.
 - DisenoFactura (core/configuracion/models.py): uno por empresa; sin fila, sin personalización.
 - Copia en la factura: core/pos/emision.preparar() guarda diseno_efectivo() en Sale.ride_diseno en la PRIMERA firma; los
   reintentos no la cambian. Sale.ride_pdf() arma el RIDE desde esa copia; sin copia (históricas), el original.
-- Logo y nombre comercial: los de la empresa, como hasta ahora. El establecimiento (Establishment) solo tiene nombre y
-  dirección, y el RIDE debe coincidir con el XML autorizado, cuyo nombreComercial es company.tradename (lo compara
+- Nombre comercial: el de la empresa, como hasta ahora. Logo: el del punto de emisión de la factura si tiene uno propio
+  («Locales y puntos de emisión»); si no, el de la empresa (core.pos.models.logo_del_comprobante, la misma regla en todos
+  los PDF de comprobantes). El establecimiento (Establishment) solo tiene nombre y dirección, y el RIDE debe coincidir con el XML autorizado, cuyo nombreComercial es company.tradename (lo compara
   core/comprobantes/fidelidad.py). La presentación y los textos comerciales son independientes de los datos del comprobante.
 """
 from django.conf import settings

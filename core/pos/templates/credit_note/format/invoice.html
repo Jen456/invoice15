@@ -1,4 +1,4 @@
-{% load static %}
+{% load static ride_logo %}
 <!DOCTYPE html>
 <html lang="es">
 <head>
@@ -13,7 +13,7 @@
         <colgroup><col style="width:50%"><col style="width:50%"></colgroup>
         <tbody><tr>
             <td class="fp-ride-emisor" style="padding-right:5mm">
-                {% if credit_note.company.image %}<img class="logo" alt="Logotipo del emisor" src="{{ credit_note.company.get_image }}">{% endif %}
+                {% logo_emisor credit_note as logo %}{% if logo %}<img class="logo" alt="Logotipo del emisor" src="{{ logo }}">{% endif %}
                 <p><b>{{ credit_note.company.business_name }}</b></p>
                 {% if credit_note.company.tradename and credit_note.company.tradename != credit_note.company.business_name %}<p>{{ credit_note.company.tradename }}</p>{% endif %}
                 <p><b>RUC:</b> {{ credit_note.company.ruc }}</p>

@@ -684,6 +684,9 @@ class EmissionPoint(TenantModel):
     is_default = models.BooleanField(default=False, verbose_name='Punto con el que se emite')
     is_active = models.BooleanField(default=True, verbose_name='Activo')
     created_at = models.DateTimeField(default=timezone.now, editable=False)
+    # Logo propio del punto (opcional): lo usan los comprobantes emitidos con una secuencia de este punto; sin él, el de la
+    # empresa (logo_del_comprobante). Misma carpeta que Company.image: empresas/<uuid>/logo/<año>/<mes>/<aleatorio>.<ext>.
+    logo = models.ImageField(null=True, blank=True, upload_to=CompanyPath('logo'), verbose_name='Logo del punto de emisión')
 
     class Meta:
         verbose_name = 'Punto de emisión'
@@ -700,6 +703,41 @@ class EmissionPoint(TenantModel):
     @property
     def full_code(self):
         return f'{self.establishment.code}-{self.code}'
+
+    def get_logo(self):
+        """URL del logo propio del punto, o None si no tiene (entonces sus comprobantes llevan el de la empresa)."""
+        return f'{settings.MEDIA_URL}{self.logo}' if self.logo else None
+
+
+def logo_del_comprobante(company, emission_point=None):
+    """Regla única del logo de un comprobante: el del punto de emisión de su secuencia si lo tiene; si no, el de la
+    empresa; si ninguno, None. Devuelve el archivo (FieldFile); logo_url_del_comprobante arma la URL.
+
+    `emission_point` es Receipt.emission_point (None en las secuencias anteriores al asistente). Un punto de otra empresa
+    nunca aporta su logo (defensa: secuencia y punto son siempre de la misma empresa). Acepta objetos en memoria (la
+    factura de muestra de «Diseño de factura» y las pruebas de plantillas), por eso lee los campos con getattr."""
+    if emission_point is not None and getattr(emission_point, 'logo', None):
+        empresa_del_punto = getattr(emission_point, 'company_id', None)
+        if company is None or empresa_del_punto is None or empresa_del_punto == getattr(company, 'pk', None):
+            return emission_point.logo
+    if company is not None and getattr(company, 'image', None):
+        return company.image
+    return None
+
+
+def logo_url_del_comprobante(company, emission_point=None):
+    """URL (/media/…) del logo que lleva el comprobante según logo_del_comprobante, o '' si no lleva logo."""
+    logo = logo_del_comprobante(company, emission_point)
+    return f'{settings.MEDIA_URL}{logo}' if logo else ''
+
+
+def logo_url_de(comprobante):
+    """URL del logo de un comprobante cualquiera (factura, ticket, nota de crédito, retención, liquidación, nota de débito,
+    guía): su empresa y el punto de su secuencia (comprobante.receipt.emission_point). '' si no lleva logo. Es lo que
+    usan las plantillas del RIDE y del ticket ({% logo_emisor comprobante as logo %}, core/pos/templatetags/ride_logo.py)."""
+    receipt = getattr(comprobante, 'receipt', None)   # sin secuencia todavía: RelatedObjectDoesNotExist es AttributeError
+    punto = getattr(receipt, 'emission_point', None) if receipt is not None else None
+    return logo_url_del_comprobante(getattr(comprobante, 'company', None), punto)
 
 
 class BillingSetup(TenantModel):
