@@ -64,12 +64,12 @@ Si quieres añadir JS, créalo en `static/configuracion/js/numeracion.js`, sigui
 ### 3.2 Revisión y confirmación
 - Mostrar el resumen que devuelve el servidor (`revision.resumen` y `revision.acciones[].texto`, p. ej. «004-001 Factura → próxima 004-001-000000010»; las de solo confirmar dicen «(confirmar, sin cambiar el número)») como lista agrupada por punto (`acciones[].punto`). El origen está en `acciones[].origen` (`nuevo` u `otro_sistema`) si quieres mostrarlo aparte; no cambies el texto. Las notas (`revision.notas`) van debajo.
 - Errores por casilla, resaltados y con enlace o foco a la casilla.
-- Un solo botón «Confirmar y guardar» (POST `action=aplicar` con `confirmo=on` y las mismas casillas). Después, aviso de éxito claro y persistente con el mensaje del servidor («Numeración guardada en PRODUCCIÓN: 3 numeraciones.»).
+- Un solo botón «Confirmar y guardar» (POST `action=aplicar` con `confirmo=on`, las mismas casillas y los `o-` del envío de revisión, que devuelve `revision.originales`). También aparece sin acciones cuando `revision.completa_paso_3` es `true` («usar estos números» para terminar el paso 3 del asistente). Un 409 `envio_simultaneo` pide volver a revisar. Después, aviso de éxito claro y persistente con el mensaje del servidor («Numeración guardada en PRODUCCIÓN: 3 numeraciones.»).
 - No inventar estados: lo que se muestra es lo que responde el servidor.
 
 ### 3.3 Establecimientos del SRI
 - Botón «Traer establecimientos del SRI» (hoy un enlace a `/configuracion/numeracion/sri/`; con JS puedes pedir `sri.json`), con estado de carga. El SRI puede tardar hasta 8 s (corte del servidor).
-- Lista con casillas. Cada establecimiento muestra código, nombre comercial del SRI, dirección, etiqueta «Matriz» si aplica, y su estado:
+- Lista con casillas. Cada establecimiento muestra código, nombre comercial del SRI (solo como referencia: **no se copia** al crear; el usuario lo pone luego en «Locales y puntos» si quiere), dirección, etiqueta «Matriz» si aplica, y su estado:
   - **ABIERTO:** marcado por defecto.
   - **CERRADO:** desmarcado, atenuado, con el aviso del servidor (`aviso` = mensaje `sri_cerrado`).
   - **Ya existe:** deshabilitado, con el aviso del servidor (`aviso` = mensaje `sri_existe`).
