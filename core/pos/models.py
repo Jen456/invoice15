@@ -668,7 +668,10 @@ class Establishment(TenantModel):
     # Identidad propia del establecimiento (opcional): la usan los PDF de los comprobantes emitidos con una secuencia de
     # cualquiera de sus puntos; sin ella, la de la empresa (identidad_del_comprobante). La razón social y el RUC son
     # siempre los de la empresa. Mismo largo que Company.tradename; mismo directorio que Company.image.
-    tradename = models.CharField(max_length=50, blank=True, default='', verbose_name='Nombre comercial del establecimiento')
+    # db_default: el código anterior a pos 0038 (y las migraciones de datos con modelos históricos) siguen insertando sin
+    # conocer la columna mientras dura un despliegue.
+    tradename = models.CharField(max_length=50, blank=True, default='', db_default='',
+                                 verbose_name='Nombre comercial del establecimiento')
     logo = models.ImageField(null=True, blank=True, upload_to=CompanyPath('logo'), verbose_name='Logo del establecimiento')
 
     class Meta:
