@@ -1053,3 +1053,10 @@ tr.fp-linea-invalida .fp-total-linea{color:#9e3522}
 .fp-celda-error { background: #fdf0ee; }
 .fp-numeracion-ambientes a[aria-current] { background: #163B50; color: #fff; border-color: #163B50; }
 .fp-sri-establecimiento { border-top: 1px solid #e0e9ee; padding: 10px 0; }
+.fp-numeracion-agregar-punto fieldset { display: grid; grid-template-columns: minmax(0, 160px) minmax(0, 1fr) auto; gap: 4px 12px; align-items: end; border-top: 1px solid #e0e9ee; padding-top: 10px; }
+.fp-numeracion-agregar-punto legend { grid-column: 1 / -1; font-size: 15px; margin-bottom: 2px; }
+.fp-numeracion-agregar-punto label { grid-row: 2; margin: 0; }
+.fp-numeracion-agregar-punto input { grid-row: 3; }
+.fp-numeracion-agregar-punto .btn, .fp-numeracion-agregar-punto .invalid-feedback { grid-row: 3; }
+.fp-numeracion-agregar-punto .invalid-feedback { grid-column: 1 / -1; grid-row: 4; }
+@media (max-width: 575px) { .fp-numeracion-agregar-punto fieldset { grid-template-columns: 1fr; } .fp-numeracion-agregar-punto label, .fp-numeracion-agregar-punto input, .fp-numeracion-agregar-punto .btn { grid-row: auto; } }
