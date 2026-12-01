@@ -85,6 +85,13 @@ Si quieres añadir JS, créalo en `static/configuracion/js/numeracion.js`, sigui
 - Indicar los límites antes de subir: PNG o JPG, máximo 2 MB.
 - Recomendar logos livianos: un logo pesado infla el PDF.
 
+### 3.5 Observaciones de la revisión de las capturas del prototipo (01/12)
+- A 1366 px la barra lateral abierta **tapa el inicio de la página** (título «Numeración», el botón de ambiente y la primera columna de la tabla). La tabla debe empezar a la derecha de la barra lateral, o la barra debe empujar el contenido en vez de superponerse. Ojo: en las capturas `fullPage` de AdminLTE la barra lateral aparece superpuesta también por un artefacto de la captura; compruébalo en una ventana normal de 1366 px antes de cambiar el diseño.
+- El texto de las casillas vacías («sin configurar», hoy el `placeholder`) se corta dentro del input: usa un texto corto («—» o vacío) porque el estado ya se ve arriba de la casilla.
+- La columna «Guía de remisión» queda fuera de la pantalla sin aviso: indica que hay desplazamiento horizontal o compacta las columnas.
+- «Agregar un punto de emisión» repite un formulario completo por cada establecimiento. Haz **un solo formulario** con un selector de establecimiento, o un botón «+ Punto» en la fila de cada establecimiento de la tabla que abra un formulario pequeño. No cambies los nombres de los campos ni las acciones del contrato (`action=agregar_punto`, `p-establishment`, `p-code`, `p-description`); si quitas el texto «Agregar punto a 002», ajusta `tests/test_numeracion.py::TestTabla::test_la_pantalla_html_funciona_sin_js` en el mismo commit.
+- En la celda «En uso», el texto de ayuda («Último emitido aquí… · Otro sistema · mínimo 46») ocupa 4 líneas. Resúmelo en una línea con el detalle en un tooltip accesible.
+
 ## 4. Qué NO tocar
 
 - La lógica de Python, los modelos, las migraciones, las vistas, los servicios y las reglas de numeración.
