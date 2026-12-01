@@ -18,6 +18,8 @@ ESPERADOS = {
     '/contabilidad/api/kardex/movimientos/': 404,   # pide ?producto=<id> de un producto inventariado de la empresa
     '/contabilidad/kardex/exportar/': 404,          # ídem: el XLSX es del kardex de un producto
     '/configuracion/diseno-factura/muestra.pdf': 404,   # piloto apagado en las pruebas: la vista previa no abre (la pantalla, 302)
+    '/configuracion/numeracion/estado.json': 404,   # piloto «Numeración» apagado en las pruebas: el JSON no abre (la pantalla, 302)
+    '/configuracion/numeracion/sri.json': 404,      # ídem (y nunca llama al SRI fuera del piloto)
 }
 
 
