@@ -377,7 +377,10 @@ class TestBorrarVenta:
     @pytest.fixture
     def venta(self, web, empresa, comprador, producto, sri):
         sri.respuestas_recepcion = [('DEVUELTA', [('35', 'ARCHIVO NO CUMPLE ESTRUCTURA XML')])]   # devuelta: se puede borrar
-        vender(web, comprador, producto, cantidad=3, payment_type='credito', end_credit='2026-11-30')
+        # Plazo relativo a hoy: la venta se fecha hoy y el plazo no puede ser anterior (con '2026-11-30' fijo la venta
+        # se rechazaba desde el 01/12/2026 con «La fecha de plazo del crédito no puede ser anterior…»).
+        plazo = (timezone.localdate() + timedelta(days=30)).isoformat()
+        vender(web, comprador, producto, cantidad=3, payment_type='credito', end_credit=plazo)
         venta = venta_de(empresa, 271)
         assert venta.status == 'returned' and self.stock(empresa, producto) == 97
         assert leer(empresa, lambda: CtasCollect.objects.filter(sale=venta).count()) == 1
