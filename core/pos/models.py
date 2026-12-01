@@ -10,6 +10,7 @@ from xml.etree import ElementTree
 import barcode
 from barcode import writer
 from django.contrib.contenttypes.models import ContentType
+from django.core.exceptions import ObjectDoesNotExist
 from django.core.files import File
 from django.core.files.base import ContentFile
 from django.core.validators import MaxValueValidator, MinValueValidator, RegexValidator
@@ -719,15 +720,27 @@ def establecimiento_propio(company, emission_point=None):
     """Establecimiento del punto de emisión de una secuencia, solo si es de la misma empresa (defensa: secuencia, punto y
     establecimiento son siempre de la misma empresa; uno ajeno nunca aporta su identidad). None si no hay punto (secuencias
     anteriores al asistente). Acepta objetos en memoria (la factura de muestra de «Diseño de factura» y las pruebas de
-    plantillas), por eso lee los campos con getattr: sin company_id se acepta tal cual."""
-    est = getattr(emission_point, 'establishment', None) if emission_point is not None else None
-    if est is None:
+    plantillas), por eso lee los campos con getattr: sin company_id se acepta tal cual.
+
+    La empresa del punto se comprueba ANTES de leer su establecimiento, para no consultar nunca filas de otra empresa. Si
+    el establecimiento no está cargado y la consulta no lo encuentra (en PostgreSQL, la RLS lo oculta fuera del contexto de
+    su empresa), no aporta nada: se usa la identidad de la empresa en vez de fallar al generar el PDF."""
+    if emission_point is None:
         return None
     empresa = getattr(company, 'pk', None) if company is not None else None
-    for objeto in (emission_point, est):
+
+    def ajeno(objeto):
         propia = getattr(objeto, 'company_id', None)
-        if empresa is not None and propia is not None and propia != empresa:
-            return None
+        return empresa is not None and propia is not None and propia != empresa
+
+    if ajeno(emission_point):
+        return None
+    try:
+        est = getattr(emission_point, 'establishment', None)
+    except ObjectDoesNotExist:
+        return None
+    if est is None or ajeno(est):
+        return None
     return est
 
 

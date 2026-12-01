@@ -110,6 +110,8 @@ def pdf_guardado(comprobante):
 class TestRegla:
 
     def test_establecimiento_luego_empresa_luego_ninguno(self, empresa, centro, norte):  # noqa: F811
+        # Como en la aplicación, el punto llega con su establecimiento (consultado dentro del contexto de su empresa).
+        centro = leer(empresa, lambda: EmissionPoint.objects.select_related('establishment').get(pk=centro.pk))
         assert logo_del_comprobante(empresa, centro) is None and logo_url_del_comprobante(empresa, centro) == ''
         assert nombre_comercial_del_comprobante(empresa, centro) == 'EMISORA'   # el de la empresa
         nombre_empresa = logo_de_empresa(empresa)
@@ -119,7 +121,6 @@ class TestRegla:
         assert nombre_comercial_del_comprobante(empresa, None) == 'EMISORA'
         leer(empresa, lambda: Establishment.objects.filter(code='001').update(logo='empresas/x/logo/local.png',
                                                                               tradename='Suprohosting'))
-        refrescar(centro)
         centro = leer(empresa, lambda: EmissionPoint.objects.select_related('establishment').get(pk=centro.pk))
         assert logo_del_comprobante(empresa, centro).name == 'empresas/x/logo/local.png'
         assert logo_url_del_comprobante(empresa, centro) == f'{settings.MEDIA_URL}empresas/x/logo/local.png'
@@ -128,6 +129,24 @@ class TestRegla:
         assert nombre_comercial_del_comprobante(empresa, norte) == 'EMISORA'
         assert centro.establishment.get_logo() == f'{settings.MEDIA_URL}empresas/x/logo/local.png'
         assert est_de(norte).get_logo() is None
+
+    def test_establecimiento_que_no_se_puede_leer_no_rompe_el_pdf(self, empresa, centro):  # noqa: F811
+        """Si el establecimiento no está cargado y la consulta no lo encuentra (en PostgreSQL, la RLS lo oculta fuera del
+        contexto de su empresa), la regla cae a la identidad de la empresa en vez de lanzar DoesNotExist."""
+        punto = leer(empresa, lambda: EmissionPoint.objects.get(pk=centro.pk))   # sin el establecimiento en caché
+        punto.establishment_id = 999999999   # equivalente a una fila que la consulta no devuelve
+        assert logo_del_comprobante(empresa, punto) is None
+        assert nombre_comercial_del_comprobante(empresa, punto) == 'EMISORA'
+
+    def test_punto_de_otra_empresa_no_consulta_su_establecimiento(self, empresa, centro):  # noqa: F811
+        otra = helpers.crear_empresa('OTRA')
+        helpers.configurar_facturacion(otra)
+        ajeno = leer(otra, lambda: EmissionPoint.objects.get())   # sin el establecimiento en caché
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+        with CaptureQueriesContext(connection) as consultas:
+            assert nombre_comercial_del_comprobante(empresa, ajeno) == 'EMISORA'
+        assert len(consultas) == 0
 
     def test_todos_los_puntos_del_establecimiento_comparten_su_identidad(self, empresa, centro):  # noqa: F811
         leer(empresa, lambda: Establishment.objects.filter(code='001').update(tradename='FacturaPorAquí'))
