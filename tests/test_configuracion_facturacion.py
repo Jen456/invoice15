@@ -359,3 +359,55 @@ class TestPermisosYAislamiento:
         assert 'fp-aviso-configuracion' in html and 'Continuar configuración' in html
         helpers.configurar_facturacion(empresa)
         assert 'fp-aviso-configuracion' in client.get('/dashboard/').content.decode()   # aún falta la firma
+
+
+# ---------------------------------------------------------------- paso 1: contribuyente especial
+
+class TestContribuyenteEspecial:
+    """La resolución de contribuyente especial solo se pide y se valida si la empresa ES contribuyente especial (antes se
+    exigía aunque no lo fuera). Aplica a todas las empresas (no depende de ningún piloto)."""
+
+    def datos(self, **cambios):
+        datos = {'ruc': '0991234567001', 'business_name': 'NUEVA S.A.', 'tradename': 'NUEVA', 'main_address': 'Av. 1',
+                 'obligated_accounting': 'NO', 'retention_agent': 'NO', 'mobile': '0990000000', 'phone': '042000000',
+                 'email': 'x@example.com'}
+        datos.update(cambios)
+        return datos
+
+    def test_con_no_no_se_pide_la_resolucion(self, cliente, nueva):
+        r = paso(cliente, 1, self.datos(es_contribuyente_especial='no', special_taxpayer=''))
+        assert r.status_code == 302 and r['Location'] == f'{URL}paso/2/'
+        nueva.refresh_from_db()
+        assert nueva.special_taxpayer == '' and not nueva.es_contribuyente_especial
+
+    def test_con_no_se_descarta_una_resolucion_escrita(self, cliente, nueva):
+        assert paso(cliente, 1, self.datos(es_contribuyente_especial='no', special_taxpayer='12345')).status_code == 302
+        nueva.refresh_from_db()
+        assert nueva.special_taxpayer == '' and not nueva.es_contribuyente_especial
+
+    def test_con_si_se_exige_y_se_valida(self, cliente, nueva):
+        r = paso(cliente, 1, self.datos(es_contribuyente_especial='si', special_taxpayer=''))
+        assert r.status_code == 200 and sv.MENSAJES['especial_falta'] in r.content.decode()
+        for malo in ('000', '12', '12 34', 'ab#12'):
+            r = paso(cliente, 1, self.datos(es_contribuyente_especial='si', special_taxpayer=malo))
+            assert r.status_code == 200 and sv.MENSAJES['especial_formato'] in r.content.decode(), malo
+        assert paso(cliente, 1, self.datos(es_contribuyente_especial='si', special_taxpayer='1' * 14)).status_code == 200
+        assert paso(cliente, 1, self.datos(es_contribuyente_especial='si', special_taxpayer=' 5368 ')).status_code == 302
+        nueva.refresh_from_db()
+        assert nueva.special_taxpayer == '5368' and nueva.es_contribuyente_especial
+
+    def test_sin_la_pregunta_se_deduce_de_la_resolucion(self, cliente, nueva):
+        assert paso(cliente, 1, self.datos(special_taxpayer='000')).status_code == 302   # como antes: 000 = no especial
+        nueva.refresh_from_db()
+        assert nueva.special_taxpayer == ''
+        assert paso(cliente, 1, self.datos(special_taxpayer='777')).status_code == 302
+        nueva.refresh_from_db()
+        assert nueva.special_taxpayer == '777'
+
+    def test_la_pantalla_marca_la_respuesta_actual(self, cliente, nueva):
+        html = cliente.get(f'{URL}paso/1/').content.decode()
+        assert '¿Es contribuyente especial?' in html and 'value="no"' in html
+        assert 'name="es_contribuyente_especial" value="no" class="form-check-input" id="id_es_contribuyente_especial_0" checked' in html
+        Company.objects.filter(pk=nueva.pk).update(special_taxpayer='5368')
+        html = cliente.get(f'{URL}paso/1/').content.decode()
+        assert 'id="id_es_contribuyente_especial_1" checked' in html and 'value="5368"' in html

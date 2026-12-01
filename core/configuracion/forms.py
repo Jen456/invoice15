@@ -1,4 +1,6 @@
 """Formularios del asistente de configuración de facturación (validación en el servidor)."""
+import re
+
 from django import forms
 
 from core.configuracion.servicios import MENSAJES, PRODUCCION
@@ -8,18 +10,56 @@ from core.pos.models import Company, Establishment, codigo_sri
 
 
 class EmpresaForm(forms.ModelForm):
-    """Paso 1: datos de la empresa que aparecen en los comprobantes."""
+    """Paso 1: datos de la empresa que aparecen en los comprobantes.
+
+    La resolución de contribuyente especial solo se pide y se valida si la empresa ES contribuyente especial
+    (`es_contribuyente_especial` = «si»); con «no» se guarda vacía ('', que como '000' significa «no es contribuyente
+    especial» en Company.es_contribuyente_especial, el XML y el RIDE). Antes se exigía aunque la empresa no lo fuera."""
+    ESPECIAL = (('no', 'No'), ('si', 'Sí'))
+    es_contribuyente_especial = forms.ChoiceField(
+        choices=ESPECIAL, label='¿Es contribuyente especial?', initial='no', required=False,
+        widget=forms.RadioSelect(attrs={'class': 'form-check-input'}))
+    field_order = ('ruc', 'business_name', 'tradename', 'main_address', 'obligated_accounting', 'es_contribuyente_especial',
+                   'special_taxpayer', 'retention_agent', 'rimpe', 'mobile', 'phone', 'email')
 
     class Meta:
         model = Company
         fields = ('ruc', 'business_name', 'tradename', 'main_address', 'obligated_accounting', 'special_taxpayer',
                   'retention_agent', 'rimpe', 'mobile', 'phone', 'email')
 
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        campo = self.fields['special_taxpayer']
+        campo.required = False
+        campo.label = 'Número de resolución de contribuyente especial'
+        campo.help_text = 'Solo si la empresa es contribuyente especial: el número de la resolución del SRI (solo dígitos).'
+        if self.instance is not None and self.instance.pk and not self.is_bound:
+            self.initial['es_contribuyente_especial'] = 'si' if self.instance.es_contribuyente_especial else 'no'
+            if not self.instance.es_contribuyente_especial:
+                self.initial['special_taxpayer'] = ''
+
     def clean_ruc(self):
         ruc = solo_digitos(self.cleaned_data['ruc'])
         if not ruc_valido(ruc):
             raise forms.ValidationError('Ingresa un RUC válido de 13 dígitos.')
         return ruc
+
+    def clean(self):
+        datos = super().clean()
+        if not datos.get('es_contribuyente_especial'):   # envío sin la pregunta (integraciones): se deduce de la resolución
+            escrita = (datos.get('special_taxpayer') or '').strip()
+            datos['es_contribuyente_especial'] = 'no' if escrita in ('', '000') else 'si'
+        if datos.get('es_contribuyente_especial') == 'si':
+            resolucion = (datos.get('special_taxpayer') or '').strip()
+            if not resolucion:
+                self.add_error('special_taxpayer', MENSAJES['especial_falta'])
+            elif not re.fullmatch(r'[0-9A-Za-z-]{3,13}', resolucion) or resolucion == '000':   # XSD: de 3 a 13 caracteres
+                self.add_error('special_taxpayer', MENSAJES['especial_formato'])
+            else:
+                datos['special_taxpayer'] = resolucion
+        else:
+            datos['special_taxpayer'] = ''   # no es contribuyente especial: no se pide ni se guarda resolución
+        return datos
 
 
 class EstablecimientoForm(forms.Form):

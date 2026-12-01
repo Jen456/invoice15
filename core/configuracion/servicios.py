@@ -65,6 +65,9 @@ MENSAJES = {
     'firma_sin_clave': 'Escribe la clave de la firma electrónica.',
     'pasos_pendientes': 'Antes de confirmar completa: {pasos}.',
     'confirmar_revision': 'Confirma que estos son los números con los que debes continuar.',
+    'especial_falta': 'Escribe el número de resolución de contribuyente especial.',
+    'especial_formato': ('El número de resolución de contribuyente especial lleva de 3 a 13 caracteres, sin espacios '
+                         '(por ejemplo 12345).'),
 }
 
 
