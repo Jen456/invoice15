@@ -1,7 +1,7 @@
 """«Numeración → Traer establecimientos del SRI» (core/configuracion/catastro_sri.py, piloto FPA_NUMERACION_PILOTO): consulta
 de solo lectura al catastro público del SRI SIMULADA (nunca se llama al SRI real en las pruebas): respuesta buena, 204,
 tiempo agotado, error de conexión, error HTTP, JSON ilegible, caché, solo el RUC de la empresa activa; lista con existentes y
-cerrados; creación de los elegidos con su dirección, nombre comercial y punto 001, auditoría y permisos."""
+cerrados; creación de los elegidos con su dirección y punto 001 (sin copiar el nombre comercial), auditoría y permisos."""
 import pytest
 import requests
 
@@ -147,8 +147,10 @@ class TestPantalla:
         assert r.json()['mensaje'] == (catastro.MENSAJES['sri_creados'].format(codigos='003, 004') + ' '
                                        + catastro.MENSAJES['sri_ya_existian'].format(codigos='002'))
         cuatro = leer(piloto, lambda: Establishment.objects.get(code='004'))
+        # El nombre comercial del SRI no se copia (decisión del 01/12/2026): el RIDE sigue con el de la empresa hasta que
+        # el usuario ponga uno en «Locales y puntos».
         assert (cuatro.address, cuatro.tradename, cuatro.name, cuatro.is_active) == (
-            'GUAYAS / GUAYAQUIL / XIMENA / CALLE FICTICIA 4', 'FACTURAPORAQUI', '', True)
+            'GUAYAS / GUAYAQUIL / XIMENA / CALLE FICTICIA 4', '', '', True)
         tres = leer(piloto, lambda: Establishment.objects.get(code='003'))
         assert tres.tradename == '' and tres.address == 'PICHINCHA / QUITO / CALLE CERRADA 3'
         assert leer(piloto, lambda: sorted(EmissionPoint.objects.filter(establishment__code__in=['003', '004'])
@@ -161,7 +163,8 @@ class TestPantalla:
             ('003', None, 'agregar', dueno.pk), (None, '003-001', 'agregar', dueno.pk),
             ('004', None, 'agregar', dueno.pk), (None, '004-001', 'agregar', dueno.pk)]
         tabla = r.json()['estado']['establecimientos']
-        assert [e['codigo'] for e in tabla] == ['001', '002', '003', '004'] and tabla[3]['etiqueta'] == 'FACTURAPORAQUI'
+        assert [e['codigo'] for e in tabla] == ['001', '002', '003', '004']
+        assert tabla[3]['etiqueta'] == 'GUAYAS / GUAYAQUIL / XIMENA / CALLE FICTICIA 4' and tabla[3]['nombre_comercial'] is None
         assert sri_simulado.llamadas == [piloto.ruc]
 
     def test_rechazos_al_crear(self, web, piloto, sri_simulado, centro):  # noqa: F811
@@ -177,6 +180,21 @@ class TestPantalla:
         assert r.status_code == 502 and r.json()['codigo'] == 'sri_conexion'
         r = web.post(URL, {'action': 'crear_desde_sri', 'sri': ['004']})
         assert r.status_code == 302 and r['Location'] == SRI
+        assert not leer(piloto, lambda: Establishment.objects.filter(code='004').exists())
+
+    def test_la_lista_muestra_el_nombre_del_sri_solo_como_referencia(self, web, piloto, sri_simulado, centro):  # noqa: F811
+        html = web.get(SRI).content.decode()
+        assert 'Nombre comercial en el SRI: FACTURAPORAQUI' in html and 'no se copia' in html
+
+    def test_envio_simultaneo_no_da_500(self, web, piloto, sri_simulado, centro, monkeypatch):  # noqa: F811
+        from django.db import IntegrityError
+
+        def choca(*args, **kwargs):   # otra transacción creó el mismo establecimiento (restricción única)
+            raise IntegrityError('establecimiento_unico_por_empresa')
+        monkeypatch.setattr(catastro, 'audit', choca)
+        r = web.post(URL, {'action': 'crear_desde_sri', 'sri': '004'}, **JSON)
+        assert r.status_code == 409 and r.json()['codigo'] == 'sri_concurrente'
+        assert r.json()['mensaje'] == catastro.MENSAJES['sri_concurrente']
         assert not leer(piloto, lambda: Establishment.objects.filter(code='004').exists())
 
     def test_formulario_normal(self, web, piloto, sri_simulado, centro):  # noqa: F811

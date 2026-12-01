@@ -378,6 +378,97 @@ class TestAsistentePendiente:
         assert seq(nueva, '002', '001', '07', 1).confirmed_at is not None and seq(nueva, '002', '001', '07', 1).sequence == 3
 
 
+class TestPaso3SinCambios:
+    """Números escritos antes de elegir el punto predeterminado (o secuencias anteriores al asistente): «usar estos
+    números» sin cambios completa el paso 3, que en el piloto se hace en «Numeración» (antes el asistente quedaba atascado)."""
+
+    def test_numeros_antes_del_punto_predeterminado(self, settings, client):
+        from tests.test_configuracion_facturacion import completar_pasos_1_y_2
+        nueva = helpers.crear_empresa('NUEVA', establishment_code='', issuing_point_code='', establishment_address='')
+        helpers.iniciar_sesion(client, helpers.crear_usuario('dueno.nueva', nueva, ROLE_OWNER), empresa=nueva)
+        pto = completar_pasos_1_y_2(client, nueva, estab='002', punto='001')   # punto agregado, aún SIN confirmar
+        nueva.refresh_from_db()
+        settings.FPA_NUMERACION_PILOTO = [nueva.ruc]
+        celdas = {c(pto, '01'): '126', c(pto, '04'): '1'}
+        r = client.post(URL, {'action': 'aplicar', 'confirmo': 'on', **celdas}, **JSON)
+        assert r.status_code == 200 and r.json()['aplicadas'] == 2 and r.json()['paso_3'] is False   # sin predeterminado
+        assert client.post('/configuracion/facturacion/paso/2/', {'action': 'confirmar', 'point': pto.pk, 'confirm': 'on'}).status_code == 302
+        assert client.get('/configuracion/facturacion/paso/3/')['Location'] == URL
+        datos = {**celdas, f'o-{pto.pk}-01': '126', f'o-{pto.pk}-04': '1'}
+        r = client.post(URL, {'action': 'revisar', **datos}, **JSON)
+        rev = r.json()['revision']
+        assert rev['acciones'] == [] and rev['completa_paso_3'] is True and nm.MENSAJES['revision_paso_3'] in rev['notas']
+        html = client.post(URL, {'action': 'revisar', **datos}).content.decode()
+        assert 'Confirmar y guardar' in html and nm.MENSAJES['revision_paso_3'] in html
+        r = client.post(URL, {'action': 'aplicar', 'confirmo': 'on', **datos}, **JSON)
+        assert r.status_code == 200 and r.json()['aplicadas'] == 0 and r.json()['paso_3'] is True
+        assert r.json()['url_siguiente'] == '/configuracion/facturacion/paso/4/'
+        assert leer(nueva, lambda: sv.paso_completo(nueva, BillingSetup.objects.get(), 3))
+        assert client.post('/configuracion/facturacion/paso/4/', {'environment_type': '1'}).status_code == 302
+        assert client.post('/configuracion/facturacion/paso/5/', {'confirm': 'on'}).status_code == 302
+        assert leer(nueva, lambda: BillingSetup.objects.get().completed_at) is not None
+        assert seq(nueva, '002', '001', '01', 1).confirmed_at is not None
+        # Ya confirmado: el mismo envío no vuelve a tocar el paso 3 ni audita nada.
+        cuenta = AuditLog.objects.count()
+        r = client.post(URL, {'action': 'aplicar', 'confirmo': 'on', **datos}, **JSON)
+        assert r.json()['aplicadas'] == 0 and r.json()['paso_3'] is False and AuditLog.objects.count() == cuenta
+
+    def test_secuencias_existentes_anteriores_al_asistente(self, settings, web, piloto, centro):  # noqa: F811
+        leer(piloto, lambda: BillingSetup.objects.update(completed_at=None, completed_steps=[1, 2, 4]))
+        leer(piloto, lambda: Receipt.objects.filter(establishment_code='001').update(origin='existente', confirmed_at=None))
+        rev = revisar(web, {c(centro, '01'): '271', c(centro, '04'): '5'}).json()['revision']
+        assert rev['completa_paso_3'] is True
+        r = aplicar(web, {c(centro, '01'): '271', c(centro, '04'): '5'})
+        assert r.json()['paso_3'] is True and seq(piloto, '001', '002', '01').origin == 'existente'
+        assert leer(piloto, lambda: 3 in BillingSetup.objects.get().completed_steps)
+
+
+class TestConfirmacionConEmisionEnMedio:
+
+    def test_una_celda_no_tocada_que_avanza_no_rechaza_el_lote(self, web, piloto, centro, norte):  # noqa: F811
+        import re as _re
+        html = web.get(URL).content.decode()
+        datos = dict(_re.findall(r'name="([co]-\d+-\d{2})" value="([^"]*)"', html))
+        datos[c(norte, '07')] = '10'                     # el único cambio
+        r = web.post(URL, {'action': 'revisar', 'ambiente': '2', 'empresa': piloto.pk, **datos})
+        formulario = r.content.decode().split('fp-numeracion-confirmar', 1)[1].split('</form>', 1)[0]
+        confirmar = dict(_re.findall(r'name="([^"]+)" value="([^"]*)"', formulario))
+        assert confirmar[f'o-{centro.pk}-01'] == '271' and confirmar[c(centro, '01')] == '271'
+        # Entre revisar y confirmar alguien emite con 001-002: su factura avanza.
+        leer(piloto, lambda: Receipt.objects.filter(voucher_type='01', establishment_code='001', environment_type=2)
+             .update(sequence=275))
+        confirmar.pop('csrfmiddlewaretoken', None)
+        r = web.post(URL, {**confirmar, 'confirmo': 'on'})
+        assert r.status_code == 302, r.content.decode()[:500]
+        assert seq(piloto, '002', '001', '07').sequence == 9 and seq(piloto, '001', '002', '01').sequence == 275
+
+    def test_al_repintar_con_errores_se_conservan_los_originales(self, web, piloto, centro, norte):  # noqa: F811
+        r = web.post(URL, {'action': 'revisar', 'ambiente': '2', c(norte, '07'): 'x', c(centro, '01'): '271',
+                           f'o-{centro.pk}-01': '260'})
+        assert f'name="o-{centro.pk}-01" value="260"' in r.content.decode()
+
+
+class TestCamposYEnviosSimultaneos:
+
+    @pytest.mark.parametrize('nombre', ['c-0{pk}-07', 'c-{pk}-٠٧', 'c-١-07'])
+    def test_nombres_de_celda_no_ascii_o_con_ceros_se_ignoran(self, web, piloto, norte, nombre):  # noqa: F811
+        rev = revisar(web, {nombre.format(pk=norte.pk): '5'}).json()['revision']
+        assert rev['acciones'] == [] and rev['errores'] == {}
+
+    def test_envio_simultaneo_no_da_500(self, web, piloto, norte, monkeypatch):  # noqa: F811
+        from django.db import IntegrityError
+
+        def choca(*args, **kwargs):   # otra transacción creó la misma secuencia (restricción única)
+            raise IntegrityError('secuencia_unica_por_ambiente_punto_y_tipo')
+        monkeypatch.setattr(sv, 'configurar_y_confirmar', choca)
+        r = aplicar(web, {c(norte, '07'): '10'})
+        assert r.status_code == 409 and r.json() == {'ok': False, 'codigo': 'envio_simultaneo',
+                                                     'mensaje': nm.MENSAJES['envio_simultaneo']}
+        r = aplicar(web, {c(norte, '07'): '10'}, json=False)
+        assert r.status_code == 302 and nm.MENSAJES['envio_simultaneo'] in web.get(r['Location']).content.decode()
+        assert seq(piloto, '002', '001', '07') is None
+
+
 # ---------------------------------------------------------------- permisos y empresa activa
 
 class TestPermisos:

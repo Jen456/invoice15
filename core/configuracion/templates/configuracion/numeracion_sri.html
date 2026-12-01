@@ -9,7 +9,7 @@
     <header class="fp-config-header">
         <p class="fp-eyebrow">Configuración · Numeración</p>
         <h1 class="h3">Establecimientos de tu RUC en el SRI</h1>
-        <p class="text-muted">Consulta de solo lectura al catastro público del SRI para el RUC <strong>{{ ruc }}</strong>. Elige los establecimientos que quieres crear en FacturaPorAquí: cada uno se crea con su dirección, su nombre comercial del SRI y su punto de emisión 001.</p>
+        <p class="text-muted">Consulta de solo lectura al catastro público del SRI para el RUC <strong>{{ ruc }}</strong>. Elige los establecimientos que quieres crear en FacturaPorAquí: cada uno se crea con su dirección del SRI y su punto de emisión 001. El nombre comercial del SRI se muestra como referencia y no se copia: si quieres que salga en tus comprobantes, ponlo después en <a href="/configuracion/puntos/">Locales y puntos de emisión</a>.</p>
     </header>
     {% for message in messages %}{% if 'configuracion' in message.tags %}
         <div class="alert {% if message.level_tag == 'error' %}alert-danger{% else %}alert-success{% endif %}" role="status">{{ message }}</div>
@@ -29,7 +29,7 @@
                 <li class="fp-sri-establecimiento{% if e.existe %} fp-sri-existe{% elif not e.abierto %} fp-sri-cerrado{% endif %}" data-codigo="{{ e.codigo }}" data-estado="{{ e.estado|default:'' }}">
                     <div class="form-check">
                         <input type="checkbox" class="form-check-input" name="sri" value="{{ e.codigo }}" id="fp-sri-{{ e.codigo }}"{% if e.marcado %} checked{% endif %}{% if e.existe %} disabled{% endif %}{% if e.aviso %} aria-describedby="fp-sri-aviso-{{ e.codigo }}"{% endif %}>
-                        <label class="form-check-label" for="fp-sri-{{ e.codigo }}"><strong>{{ e.codigo }}</strong> · {{ e.nombre_comercial|default:"(sin nombre comercial en el SRI)" }}{% if e.matriz %} · Matriz{% endif %} · {{ e.estado|default:"estado desconocido" }}{% if e.tipo %} · {{ e.tipo }}{% endif %}</label>
+                        <label class="form-check-label" for="fp-sri-{{ e.codigo }}"><strong>{{ e.codigo }}</strong> · {% if e.nombre_comercial %}Nombre comercial en el SRI: {{ e.nombre_comercial }}{% else %}(sin nombre comercial en el SRI){% endif %}{% if e.matriz %} · Matriz{% endif %} · {{ e.estado|default:"estado desconocido" }}{% if e.tipo %} · {{ e.tipo }}{% endif %}</label>
                     </div>
                     <p class="small text-muted mb-1">{{ e.direccion|default:"Dirección no registrada en el SRI" }}</p>
                     {% if e.aviso %}<p class="small mb-1{% if not e.existe %} text-danger{% endif %}" id="fp-sri-aviso-{{ e.codigo }}">{{ e.aviso }}</p>{% endif %}

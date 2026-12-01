@@ -12,9 +12,9 @@ import logging
 
 import requests
 from django.core.cache import cache
-from django.db import transaction
+from django.db import IntegrityError, transaction
 
-from core.pos.models import EmissionPoint, Establishment, codigo_sri
+from core.pos.models import BillingSetup, EmissionPoint, Establishment, codigo_sri
 from core.tenancy.models import audit
 
 log = logging.getLogger(__name__)
@@ -29,7 +29,6 @@ CABECERAS = {
 TIEMPO = 8
 CACHE_SEGUNDOS = 300
 DIRECCION_MAX = Establishment._meta.get_field('address').max_length
-NOMBRE_MAX = Establishment._meta.get_field('tradename').max_length
 SIN_DIRECCION = 'Dirección no registrada en el SRI'
 
 # Mensajes exactos (contrato en entregas/facturaporaqui/HANDOFF.md).
@@ -45,6 +44,7 @@ MENSAJES = {
     'sri_nada_elegido': 'Marca al menos un establecimiento para crearlo.',
     'sri_no_listado': 'El establecimiento {codigo} no está en la lista del SRI para tu RUC; vuelve a consultarla.',
     'sri_creados': 'Establecimientos creados desde el SRI: {codigos} (cada uno con su punto de emisión 001).',
+    'sri_concurrente': 'Otro envío creó establecimientos al mismo tiempo y este no se aplicó. Vuelve a consultar la lista.',
     'sri_ya_existian': 'Ya existían y no se tocaron: {codigos}.',
 }
 
@@ -80,7 +80,7 @@ def normalizar(item):
     nombre = _texto(item.get('nombreFantasiaComercial'))
     return {
         'codigo': codigo,
-        'nombre_comercial': nombre[:NOMBRE_MAX] or None,
+        'nombre_comercial': nombre or None,   # solo referencia en la lista: no se guarda
         'tipo': _texto(item.get('tipoEstablecimiento')) or None,
         'direccion': _texto(item.get('direccionCompleta'))[:DIRECCION_MAX] or None,
         'estado': estado or None,
@@ -145,8 +145,11 @@ def lista_para(company):
 
 
 def crear_desde_sri(request, codigos):
-    """Crea los establecimientos elegidos con su dirección y nombre comercial del SRI, y su punto 001. Los ya existentes no
-    se tocan. Todo en una transacción. Devuelve (creados, ya_existian) como listas de códigos."""
+    """Crea los establecimientos elegidos con su dirección del SRI y su punto 001. El nombre comercial del SRI NO se copia
+    (decisión del 01/12/2026): cambiaría el nombre del RIDE sin que el usuario lo pida; la lista lo muestra como referencia
+    y el usuario lo pone, si quiere, en «Locales y puntos de emisión». Los ya existentes no se tocan. Todo en una
+    transacción, con la fila de configuración de la empresa bloqueada (dos envíos a la vez se ordenan). Devuelve
+    (creados, ya_existian) como listas de códigos."""
     company = request.company
     pedidos = sorted({str(c or '').strip() for c in codigos if str(c or '').strip()})
     if not pedidos:
@@ -155,22 +158,27 @@ def crear_desde_sri(request, codigos):
     for codigo in pedidos:
         if codigo not in del_sri:
             raise ErrorSRI('sri_no_listado', MENSAJES['sri_no_listado'].format(codigo=codigo[:10]))
+    from core.configuracion.servicios import obtener_setup
+    obtener_setup(company)   # la fila que se bloquea existe antes de la transacción
     creados, ya = [], []
-    with transaction.atomic():
-        existentes = set(Establishment.all_companies.select_for_update().filter(company=company)
-                         .values_list('code', flat=True))
-        for codigo in pedidos:
-            if codigo in existentes:
-                ya.append(codigo)
-                continue
-            e = del_sri[codigo]
-            est = Establishment(company=company, code=codigo, address=e['direccion'] or SIN_DIRECCION,
-                                tradename=e['nombre_comercial'] or '')
-            est.save()
-            punto = EmissionPoint(company=company, establishment=est, code='001')
-            punto.save()
-            audit(request, 'billing_point_change', company=company, establecimiento=codigo, accion='agregar', origen='sri',
-                  estado_sri=e['estado'])
-            audit(request, 'billing_point_change', company=company, punto=punto.full_code, accion='agregar', origen='sri')
-            creados.append(codigo)
+    try:
+        with transaction.atomic():
+            BillingSetup.all_companies.select_for_update().get(company=company)
+            existentes = set(Establishment.all_companies.filter(company=company).values_list('code', flat=True))
+            for codigo in pedidos:
+                if codigo in existentes:
+                    ya.append(codigo)
+                    continue
+                e = del_sri[codigo]
+                est = Establishment(company=company, code=codigo, address=e['direccion'] or SIN_DIRECCION)
+                est.save()
+                punto = EmissionPoint(company=company, establishment=est, code='001')
+                punto.save()
+                audit(request, 'billing_point_change', company=company, establecimiento=codigo, accion='agregar',
+                      origen='sri', estado_sri=e['estado'])
+                audit(request, 'billing_point_change', company=company, punto=punto.full_code, accion='agregar',
+                      origen='sri')
+                creados.append(codigo)
+    except IntegrityError:
+        raise ErrorSRI('sri_concurrente', MENSAJES['sri_concurrente']) from None
     return creados, ya

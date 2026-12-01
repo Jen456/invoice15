@@ -34,14 +34,14 @@
             <ul class="fp-numeracion-errores">{% for campo, error in revision.errores.items %}<li><a href="#{{ campo }}">{{ error }}</a></li>{% endfor %}</ul>
         {% else %}
             <p><strong>{{ revision.resumen }}</strong></p>
-            {% if revision.acciones %}
-                <ul class="fp-numeracion-resumen">{% for a in revision.acciones %}<li data-campo="{{ a.campo }}" data-accion="{{ a.accion }}">{{ a.texto }}</li>{% endfor %}</ul>
+            {% if puede_confirmar %}
+                {% if revision.acciones %}<ul class="fp-numeracion-resumen">{% for a in revision.acciones %}<li data-campo="{{ a.campo }}" data-accion="{{ a.accion }}">{{ a.texto }}</li>{% endfor %}</ul>{% endif %}
                 {% for nota in revision.notas %}<p class="small text-muted mb-1">{{ nota }}</p>{% endfor %}
                 <form method="post" class="fp-numeracion-confirmar">{% csrf_token %}
                     <input type="hidden" name="action" value="aplicar"><input type="hidden" name="empresa" value="{{ empresa_id }}">
                     <input type="hidden" name="ambiente" value="{{ revision.ambiente.codigo }}">
                     {% for campo, valor in valores_confirmar %}<input type="hidden" name="{{ campo }}" value="{{ valor }}">{% endfor %}
-                    {% for p in tabla.establecimientos %}{% for pt in p.puntos %}{% for c in pt.celdas %}<input type="hidden" name="{{ c.original }}" value="{{ c.original_valor }}">{% endfor %}{% endfor %}{% endfor %}
+                    {% for campo, valor in originales_confirmar %}<input type="hidden" name="{{ campo }}" value="{{ valor }}">{% endfor %}
                     <div class="form-check mb-2"><input type="checkbox" class="form-check-input" name="confirmo" id="fp-confirmo" required><label class="form-check-label" for="fp-confirmo">Confirmo que estos son los números con los que debo continuar</label></div>
                     <button type="submit" class="btn fpa-btn-pagar">Confirmar y guardar</button>
                     <a href="?ambiente={{ revision.ambiente.codigo }}" class="btn btn-outline-secondary">Descartar</a>

@@ -676,18 +676,23 @@ class NumeracionView(NumeracionAccessMixin, TemplateView):
         tabla = nm.estado(company, ambiente)
         valores = revision['valores'] if revision else {}
         errores = revision['errores'] if revision else {}
+        originales = revision.get('originales', {}) if revision else {}
         for est in tabla['establecimientos']:
             est['error_punto'] = (errores_punto or {}).get(est['id'])
             for p in est['puntos']:
                 for c in p['celdas']:
                     c['valor'] = valores.get(c['campo'], '' if c['proximo'] is None else str(c['proximo'])) \
                         if revision else ('' if c['proximo'] is None else str(c['proximo']))
-                    c['original_valor'] = '' if c['proximo'] is None else str(c['proximo'])
+                    # Tras una revisión se conserva el valor que mostraba la pantalla al revisar (o-…): si alguien emite
+                    # entre revisar y confirmar, una celda no tocada no se confunde con un retroceso.
+                    c['original_valor'] = originales.get(c['original'], '' if c['proximo'] is None else str(c['proximo']))
                     c['error'] = errores.get(c['campo'])
         context.update({
             'title': 'Numeración', 'tabla': tabla, 'revision': revision, 'empresa_id': company.pk,
             'hay_errores': bool(errores), 'mensajes': nm.MENSAJES,
             'valores_confirmar': sorted((revision or {}).get('valores', {}).items()) if revision and not errores else [],
+            'originales_confirmar': sorted(originales.items()) if revision and not errores else [],
+            'puede_confirmar': bool(revision and not errores and (revision['acciones'] or revision.get('completa_paso_3'))),
         })
         return context
 
@@ -734,6 +739,11 @@ class NumeracionView(NumeracionAccessMixin, TemplateView):
             return self.render_to_response(self.get_context_data(revision=revision), status=400)
         try:
             revision = nm.aplicar(request, ambiente, request.POST)
+        except nm.LoteSimultaneo as e:
+            if quiere_json(request):
+                return JsonResponse({'ok': False, 'codigo': 'envio_simultaneo', 'mensaje': str(e)}, status=409)
+            avisar(request, messages.ERROR, str(e))
+            return HttpResponseRedirect(f'{nm.URL}?ambiente={ambiente}')
         except nm.ErrorLote as e:
             if quiere_json(request):
                 return JsonResponse({'ok': False, 'mensaje': str(e), 'revision': nm.revision_json(e.revision)}, status=400)
@@ -771,7 +781,7 @@ class NumeracionView(NumeracionAccessMixin, TemplateView):
         try:
             creados, ya = catastro.crear_desde_sri(request, request.POST.getlist('sri'))
         except catastro.ErrorSRI as e:
-            estado_http = 400 if e.codigo in ('sri_nada_elegido', 'sri_no_listado', 'sri_ruc') else 502
+            estado_http = {'sri_nada_elegido': 400, 'sri_no_listado': 400, 'sri_ruc': 400, 'sri_concurrente': 409}.get(e.codigo, 502)
             if quiere_json(request):
                 return JsonResponse({'ok': False, 'codigo': e.codigo, 'mensaje': str(e), 'reintentar': nm.URL_SRI_JSON},
                                     status=estado_http)

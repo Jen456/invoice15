@@ -23,12 +23,12 @@ Reglas (no se duplican: todo pasa por core/configuracion/servicios.py):
 import re
 
 from django.conf import settings
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import Max
 
 from core.configuracion import servicios as sv
 from core.pos.choices import ENVIRONMENT_TYPE
-from core.pos.models import MAX_SECUENCIAL, EmissionPoint, Establishment, Receipt
+from core.pos.models import MAX_SECUENCIAL, BillingSetup, EmissionPoint, Establishment, Receipt
 
 URL = '/configuracion/numeracion/'
 URL_ESTADO = URL + 'estado.json'
@@ -43,7 +43,9 @@ ORDEN_TIPO = {t: i for i, (t, _) in enumerate(TIPOS)}
 ESTADOS = {'sin_configurar': 'Sin configurar', 'por_confirmar': 'Por confirmar', 'confirmada': 'Confirmada',
            'en_uso': 'En uso'}
 ORIGENES = {'nuevo': 'Nuevo', 'otro_sistema': 'Otro sistema', 'existente': 'Anterior al asistente'}
-CAMPO = re.compile(r'^c-(\d{1,10})-(\d{2})$')   # c-<id del punto>-<tipo>; el valor original va en o-<id>-<tipo>
+# c-<id del punto>-<tipo>; el valor que mostraba la pantalla va en o-<id>-<tipo>. Solo dígitos ASCII, sin ceros a la izquierda.
+CAMPO = re.compile(r'^c-([1-9][0-9]{0,9})-([0-9]{2})$', re.ASCII)
+ORIGINAL = re.compile(r'^o-([1-9][0-9]{0,9})-([0-9]{2})$', re.ASCII)
 
 # Mensajes exactos (contrato en entregas/facturaporaqui/HANDOFF.md).
 MENSAJES = {
@@ -65,12 +67,19 @@ MENSAJES = {
     'guardado': 'Numeración guardada en {ambiente}: {cantidad}.',
     'paso_3_listo': 'Numeración del punto predeterminado lista. Sigue con el paso 4 del asistente (firma electrónica y ambiente).',
     'cambio_concurrente': 'No se guardó nada: {mensaje} Vuelve a revisar los números.',
+    'envio_simultaneo': 'Otro envío guardó cambios al mismo tiempo y este no se aplicó. Vuelve a revisar los números.',
+    'revision_paso_3': ('Al confirmar, la numeración de factura y nota de crédito del punto predeterminado queda lista '
+                        'para seguir con el paso 4 del asistente.'),
     'punto_agregado': 'Punto de emisión {punto} agregado.',
 }
 
 
 class NoEncontrado(Exception):
     """El envío nombra un punto que no es de la empresa activa (o no existe): 404."""
+
+
+class LoteSimultaneo(Exception):
+    """Otro envío creó a la vez las mismas filas (restricción única): no se guardó nada; hay que volver a revisar."""
 
 
 class ErrorLote(Exception):
@@ -288,19 +297,41 @@ def revisar(company, ambiente, datos):
                          'origen': 'nuevo' if numero == 1 else 'otro_sistema',
                          'texto': f'{prefijo} {NOMBRE_TIPO[tipo]} → próxima {completo}'})
     nombre_ambiente = sv.AMBIENTES.get(ambiente)
+    paso_3 = completa_paso_3(company, ambiente, acciones, confirma)
     notas = []
     if acciones:
         notas.append(MENSAJES['revision_confirma'] if confirma else MENSAJES['revision_sin_confirmar'])
         if any(a['tipo'] == sv.FACTURA for a in acciones):
             notas.append(MENSAJES['revision_ticket'])
+    if paso_3:
+        notas.append(MENSAJES['revision_paso_3'])
+    originales = {str(k): str(datos.get(k) or '').strip() for k in datos.keys() if ORIGINAL.match(str(k))}
     return {
         'ambiente': {'codigo': ambiente, 'nombre': nombre_ambiente},
-        'acciones': acciones, 'errores': errores, 'valores': valores, 'confirma': confirma,
+        'acciones': acciones, 'errores': errores, 'valores': valores, 'originales': originales, 'confirma': confirma,
+        'completa_paso_3': paso_3,
         'resumen': (MENSAJES['revision'].format(cantidad=cantidad(len(acciones)), ambiente=nombre_ambiente)
                     if acciones else MENSAJES['sin_cambios']),
         'notas': notas,
         'uno_en_vacios': sorted(uno),
     }
+
+
+def completa_paso_3(company, ambiente, acciones, confirma):
+    """Con el asistente sin confirmar y en el ambiente actual: True si, aplicado el lote, la factura y la nota de crédito
+    del punto predeterminado tienen numeración y el paso 3 falta o el lote las cambia. Así el paso 3 (que en el piloto se
+    hace aquí) se completa también con «usar estos números» sin cambios: números escritos antes de elegir el punto
+    predeterminado, establecimientos traídos del SRI o secuencias anteriores al asistente (origen «existente»)."""
+    if confirma or ambiente != company.environment_type:
+        return False
+    predeterminado = sv.punto_predeterminado(company)
+    if predeterminado is None:
+        return False
+    tocadas = {a['tipo'] for a in acciones if a['_punto'].pk == predeterminado.pk}
+    documentos = (sv.FACTURA, sv.NOTA_CREDITO)
+    if not all(t in tocadas or sv.secuencia(company, predeterminado, ambiente, t) is not None for t in documentos):
+        return False
+    return bool(tocadas & set(documentos)) or 3 not in (sv.obtener_setup(company).completed_steps or [])
 
 
 def revision_json(revision):
@@ -313,34 +344,41 @@ def revision_json(revision):
 # ---------------------------------------------------------------- aplicar (todo o nada)
 
 def aplicar(request, ambiente, datos):
-    """Aplica el lote en UNA transacción: vuelve a revisar dentro de ella y, si algo falla (incluido un cambio concurrente
-    que detecte configurar_secuencia con la fila bloqueada), no guarda nada (ErrorLote). Devuelve la revisión aplicada;
-    sin acciones, no hizo nada (envío repetido)."""
+    """Aplica el lote en UNA transacción: bloquea primero la fila de configuración de la empresa (dos envíos a la vez se
+    ordenan: el segundo ve lo que guardó el primero), vuelve a revisar dentro de ella y, si algo falla (incluido un cambio
+    concurrente que detecte configurar_secuencia con la fila bloqueada), no guarda nada (ErrorLote). Si aun así otra
+    transacción creó las mismas filas, LoteSimultaneo. Devuelve la revisión aplicada; sin acciones ni paso 3 que completar,
+    no hizo nada (envío repetido)."""
     company = request.company
-    with transaction.atomic():
-        revision = revisar(company, ambiente, datos)
-        if revision['errores']:
-            raise ErrorLote(revision)
-        accion = None
-        try:
-            for accion in revision['acciones']:
-                punto = accion['_punto']
-                if revision['confirma']:
-                    sv.configurar_y_confirmar(company, punto, ambiente, accion['tipo'], accion['modo'], accion['ultimo_texto'],
-                                              request.user, request)
-                else:
-                    sv.configurar_secuencia(company, punto, ambiente, accion['tipo'], accion['modo'], accion['ultimo_texto'],
-                                            True, request.user, request)
-        except sv.ErrorConfiguracion as e:
-            revision['errores'][accion['campo']] = MENSAJES['cambio_concurrente'].format(mensaje=str(e))
-            raise ErrorLote(revision)
-        revision['paso_3'] = False
-        if revision['acciones'] and not revision['confirma'] and ambiente == company.environment_type:
-            predeterminado = sv.punto_predeterminado(company)
-            if predeterminado is not None and any(a['_punto'].pk == predeterminado.pk and a['tipo'] in (sv.FACTURA, sv.NOTA_CREDITO)
-                                                  for a in revision['acciones']):
-                setup = sv.marcar_paso(company, 3, request, invalida=True)
+    sv.obtener_setup(company)   # la fila que se bloquea existe antes de la transacción
+    try:
+        with transaction.atomic():
+            BillingSetup.all_companies.select_for_update().get(company=company)
+            revision = revisar(company, ambiente, datos)
+            if revision['errores']:
+                raise ErrorLote(revision)
+            accion = None
+            try:
+                for accion in revision['acciones']:
+                    punto = accion['_punto']
+                    if revision['confirma']:
+                        sv.configurar_y_confirmar(company, punto, ambiente, accion['tipo'], accion['modo'],
+                                                  accion['ultimo_texto'], request.user, request)
+                    else:
+                        sv.configurar_secuencia(company, punto, ambiente, accion['tipo'], accion['modo'],
+                                                accion['ultimo_texto'], True, request.user, request)
+            except sv.ErrorConfiguracion as e:
+                revision['errores'][accion['campo']] = MENSAJES['cambio_concurrente'].format(mensaje=str(e))
+                raise ErrorLote(revision)
+            revision['paso_3'] = False
+            if revision['completa_paso_3']:
+                predeterminado = sv.punto_predeterminado(company)
+                toca = any(a['_punto'].pk == predeterminado.pk and a['tipo'] in (sv.FACTURA, sv.NOTA_CREDITO)
+                           for a in revision['acciones'])
+                setup = sv.marcar_paso(company, 3, request, invalida=toca)
                 revision['paso_3'] = sv.paso_completo(company, setup, 3, predeterminado)
+    except IntegrityError:
+        raise LoteSimultaneo(MENSAJES['envio_simultaneo']) from None
     revision['mensaje'] = (MENSAJES['guardado'].format(ambiente=revision['ambiente']['nombre'],
                                                        cantidad=cantidad(len(revision['acciones'])))
                            if revision['acciones'] else MENSAJES['sin_cambios'])
