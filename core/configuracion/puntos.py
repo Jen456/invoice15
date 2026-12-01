@@ -10,6 +10,8 @@ Dos locales del mismo RUC facturan a la vez sin cambiarse el punto ni mezclar nu
   (Receipt.reservar_numero), así que dos emisiones simultáneas sobre el mismo punto no repiten número.
 Todo se valida en el servidor; el identificador que envía el navegador solo indica cuál se pide.
 """
+import unicodedata
+
 from django.db import transaction
 from django.utils import timezone
 from PIL import Image, UnidentifiedImageError
@@ -17,7 +19,7 @@ from PIL import Image, UnidentifiedImageError
 from core.configuracion import servicios as sv
 from core.configuracion.models import PuntoAutorizado, PuntoSeleccionado
 from core.pos.choices import ENVIRONMENT_TYPE
-from core.pos.models import EmissionPoint, Establishment, Receipt, logo_url_del_comprobante
+from core.pos.models import EmissionPoint, Establishment, Receipt, logo_url_del_comprobante, nombre_comercial_del_comprobante
 from core.tenancy.models import ROLE_ADMIN, ROLE_CLIENT, ROLE_OWNER, Membership, audit
 
 URL = '/configuracion/puntos/'
@@ -41,18 +43,26 @@ MENSAJES = {
     'confirmar': 'Marca la confirmación de la numeración indicada.',
     'punto_activado': 'Punto de emisión {punto} activado.',
     'punto_desactivado': 'Punto de emisión {punto} desactivado.',
+    'establecimiento_desconocido': 'Ese establecimiento no existe en esta empresa.',
     'logo_falta': 'Elige una imagen PNG o JPG para el logo.',
     'logo_vacio': 'El archivo del logo está vacío.',
     'logo_grande': 'El logo pesa más de 2 MB. Redúcelo antes de subirlo (un PNG o JPG de 600 px de ancho basta).',
     'logo_tipo': 'El logo debe ser una imagen PNG o JPG.',
     'logo_ilegible': 'No se pudo leer la imagen del logo: vuelve a exportarla como PNG o JPG.',
     'logo_pixeles': 'La imagen del logo es demasiado grande: usa como máximo 4000 × 4000 píxeles.',
-    'logo_subido': 'Logo del punto {punto} guardado. Lo llevarán los comprobantes nuevos de este punto.',
-    'logo_quitado': 'Logo del punto {punto} quitado. Sus comprobantes nuevos llevarán el logo de la empresa, si tiene uno.',
-    'logo_sin_logo': 'El punto {punto} no tiene logo propio: ya usa el logo de la empresa.',
+    'logo_subido': 'Logo del establecimiento {establecimiento} guardado. Lo llevarán los comprobantes nuevos de todos sus puntos.',
+    'logo_quitado': ('Logo del establecimiento {establecimiento} quitado. Sus comprobantes nuevos llevarán el logo de la '
+                     'empresa, si tiene uno.'),
+    'logo_sin_logo': 'El establecimiento {establecimiento} no tiene logo propio: ya usa el logo de la empresa.',
+    'nombre_comercial_guardado': ('Nombre comercial del establecimiento {establecimiento} guardado: {nombre}. Lo llevarán '
+                                  'los comprobantes nuevos de todos sus puntos.'),
+    'nombre_comercial_quitado': ('El establecimiento {establecimiento} ya no tiene nombre comercial propio: sus comprobantes '
+                                 'nuevos llevarán el de la empresa.'),
+    'nombre_comercial_largo': 'El nombre comercial puede tener como máximo {maximo} caracteres.',
+    'nombre_comercial_linea': 'Escribe el nombre comercial en una sola línea, sin caracteres especiales de control.',
 }
 
-# Logo propio de un punto: igual o más estricto que el de la empresa (/pos/company/update/ admite PNG y JPG).
+# Logo propio de un establecimiento: igual o más estricto que el de la empresa (/pos/company/update/ admite PNG y JPG).
 LOGO_MAX_BYTES = 2 * 1024 * 1024
 LOGO_MAX_LADO = 4000
 LOGO_FORMATOS = {'PNG': 'png', 'JPEG': 'jpg'}   # formato real (Pillow) → extensión con que se guarda
@@ -347,14 +357,18 @@ def configurar_numeracion(request, punto_id, tipo, ambiente, modo, ultimo_texto=
     return r
 
 
-# ---------------------------------------------------------------- logo propio del punto
+# ---------------------------------------------------------------- identidad propia del establecimiento (logo y nombre comercial)
 
-def punto_para_logo(company, punto_id):
-    """Punto de la empresa activa (activo o no) o None: un id ajeno, inexistente o mal escrito es un 404 en la vista."""
-    texto = str(punto_id or '').strip()
+NOMBRE_COMERCIAL_MAX = Establishment._meta.get_field('tradename').max_length   # el mismo largo que Company.tradename
+
+
+def establecimiento_de(company, establecimiento_id):
+    """Establecimiento de la empresa activa (activo o no) o None: un id ajeno, inexistente o mal escrito es un 404 en la
+    vista."""
+    texto = str(establecimiento_id or '').strip()
     if not (texto.isascii() and texto.isdigit()):
         return None
-    return EmissionPoint.all_companies.filter(company=company, pk=int(texto)).select_related('establishment').first()
+    return Establishment.all_companies.filter(company=company, pk=int(texto)).first()
 
 
 def validar_logo(archivo):
@@ -397,48 +411,88 @@ def validar_logo(archivo):
 # Borrado del archivo anterior: lo hace django-cleanup (INSTALLED_APPS) al guardar la fila con save(update_fields=['logo']),
 # con transaction.on_commit: solo cuando la transacción se confirma; si se deshace, el archivo anterior sigue en disco.
 
-def subir_logo(request, punto, archivo):
-    """Guarda `archivo` como logo propio de `punto` (de request.company); el anterior se borra al confirmar (django-cleanup).
-    Devuelve el punto actualizado. El archivo nuevo se escribe antes de la transacción; si esta falla, se borra."""
+def subir_logo(request, est, archivo):
+    """Guarda `archivo` como logo propio del establecimiento `est` (de request.company); el anterior se borra al confirmar
+    (django-cleanup). Devuelve el establecimiento actualizado. El archivo nuevo se escribe antes de la transacción; si esta
+    falla, se borra."""
     company = request.company
     extension = validar_logo(archivo)
-    punto.logo.save(f'logo.{extension}', archivo, save=False)   # empresas/<uuid>/logo/<año>/<mes>/<aleatorio>.<ext>
-    nuevo = punto.logo.name
+    est.logo.save(f'logo.{extension}', archivo, save=False)   # empresas/<uuid>/logo/<año>/<mes>/<aleatorio>.<ext>
+    nuevo = est.logo.name
     try:
         with transaction.atomic():
-            fila = EmissionPoint.all_companies.select_for_update().get(pk=punto.pk, company=company)
+            fila = Establishment.all_companies.select_for_update().get(pk=est.pk, company=company)
             anterior = fila.logo.name or None
             fila.logo = nuevo
             fila.save(update_fields=['logo'])   # django-cleanup borra `anterior` al confirmar
-            audit(request, 'billing_point_change', company=company, punto=punto.full_code, accion='logo_subido',
+            audit(request, 'billing_point_change', company=company, establecimiento=est.code, accion='logo_subido',
                   reemplaza=bool(anterior))
     except Exception:
-        punto.logo.storage.delete(nuevo)
+        est.logo.storage.delete(nuevo)
         raise
-    punto.logo = nuevo
-    return punto
+    est.logo = nuevo
+    return est
 
 
-def quitar_logo(request, punto):
-    """Quita el logo propio de `punto`: sus comprobantes nuevos vuelven al de la empresa. El archivo se borra al confirmar
-    (django-cleanup)."""
+def quitar_logo(request, est):
+    """Quita el logo propio del establecimiento: sus comprobantes nuevos vuelven al de la empresa. El archivo se borra al
+    confirmar (django-cleanup)."""
     company = request.company
     with transaction.atomic():
-        fila = EmissionPoint.all_companies.select_for_update().get(pk=punto.pk, company=company)
-        anterior = fila.logo.name or None
-        if not anterior:
-            raise ErrorPunto(MENSAJES['logo_sin_logo'].format(punto=punto.full_code))
+        fila = Establishment.all_companies.select_for_update().get(pk=est.pk, company=company)
+        if not fila.logo.name:
+            raise ErrorPunto(MENSAJES['logo_sin_logo'].format(establecimiento=est.code))
         fila.logo = None
         fila.save(update_fields=['logo'])
-        audit(request, 'billing_point_change', company=company, punto=punto.full_code, accion='logo_quitado')
-    punto.logo = None
-    return punto
+        audit(request, 'billing_point_change', company=company, establecimiento=est.code, accion='logo_quitado')
+    est.logo = None
+    return est
 
 
-def logo_json(company, punto):
-    """Logo del punto para el navegador: el propio (URL o None), el que llevarán sus comprobantes y si es el de la empresa."""
-    efectivo = logo_url_del_comprobante(company, punto) or None
-    return {'logo': punto.get_logo(), 'logo_efectivo': efectivo, 'usa_logo_empresa': not punto.logo and efectivo is not None}
+def validar_nombre_comercial(texto):
+    """Nombre comercial limpio ('' = sin nombre propio) o ErrorPunto: una línea, sin caracteres de control, hasta 50."""
+    texto = str(texto or '').strip()
+    if any(unicodedata.category(c).startswith('C') for c in texto):   # saltos de línea, tabuladores, controles, invisibles
+        raise ErrorPunto(MENSAJES['nombre_comercial_linea'])
+    nombre = ' '.join(texto.split())
+    if len(nombre) > NOMBRE_COMERCIAL_MAX:
+        raise ErrorPunto(MENSAJES['nombre_comercial_largo'].format(maximo=NOMBRE_COMERCIAL_MAX))
+    return nombre
+
+
+def guardar_nombre_comercial(request, est, texto):
+    """Guarda (o, vacío, quita) el nombre comercial propio del establecimiento. Devuelve (establecimiento, mensaje)."""
+    company = request.company
+    nombre = validar_nombre_comercial(texto)
+    with transaction.atomic():
+        fila = Establishment.all_companies.select_for_update().get(pk=est.pk, company=company)
+        antes = fila.tradename
+        if antes != nombre:
+            fila.tradename = nombre
+            fila.save(update_fields=['tradename'])
+            audit(request, 'billing_point_change', company=company, establecimiento=est.code, accion='nombre_comercial',
+                  antes=antes, despues=nombre)
+    est.tradename = nombre
+    if nombre:
+        return est, MENSAJES['nombre_comercial_guardado'].format(establecimiento=est.code, nombre=nombre)
+    return est, MENSAJES['nombre_comercial_quitado'].format(establecimiento=est.code)
+
+
+def identidad_json(company, est):
+    """Identidad del establecimiento para el navegador: la propia (logo y nombre comercial o None), la que llevarán los
+    comprobantes de sus puntos y si es la de la empresa."""
+    efectivo = logo_url_del_comprobante(company, _PuntoDe(est)) or None
+    return {'logo': est.get_logo(), 'logo_efectivo': efectivo, 'usa_logo_empresa': not est.logo and efectivo is not None,
+            'nombre_comercial': est.tradename or None,
+            'nombre_comercial_efectivo': nombre_comercial_del_comprobante(company, _PuntoDe(est)) or None,
+            'usa_nombre_comercial_empresa': not est.tradename}
+
+
+class _PuntoDe:
+    """Un punto cualquiera del establecimiento (la regla solo mira su establecimiento y su empresa)."""
+
+    def __init__(self, est):
+        self.establishment, self.company_id = est, est.company_id
 
 
 # ---------------------------------------------------------------- estado (catálogo para las pantallas)
@@ -501,10 +555,9 @@ def estado(request):
                 'usada': any(r.pk in usadas for r in punto.sequences.all()),
                 'usuarios_autorizados': [{'id': u.pk, 'username': u.username, 'nombre': u.names, 'rol': roles.get(u.pk)}
                                          for u in autorizaciones.get(punto.pk, [])],
-                **logo_json(company, punto),
             })
         locales.append({'id': est.pk, 'codigo': est.code, 'nombre': est.name, 'direccion': est.address, 'activo': est.is_active,
-                        'puntos': puntos})
+                        'puntos': puntos, **identidad_json(company, est)})
     usuarios = []
     for u, rol in personal:
         ids = sorted(p.pk for p in puntos_activos(company)) if rol in ADMINISTRAN else \
@@ -515,6 +568,8 @@ def estado(request):
         'setup_completo': sv.obtener_setup(company).completed_at is not None,
         'ambiente': {'codigo': ambiente, 'nombre': sv.AMBIENTES.get(ambiente)},
         'logo_empresa': company.get_image() if company.image else None,
+        'nombre_comercial_empresa': company.tradename or None,
+        'nombre_comercial_max': NOMBRE_COMERCIAL_MAX,
         'locales': locales, 'usuarios': usuarios, 'seleccion': seleccion_json(request),
         'tipos': [{'tipo': t, 'nombre': n, 'configurable': t in CONFIGURABLES} for t, n in TIPOS_POR_PUNTO],
         'mensajes': MENSAJES,

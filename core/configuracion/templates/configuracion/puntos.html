@@ -26,8 +26,33 @@
         {% for local in estado.locales %}
             <article class="card fp-config-panel mb-3 fp-local{% if not local.activo %} fp-local-inactivo{% endif %}" data-local="{{ local.id }}"><div class="card-body">
                 <span class="fp-eyebrow">Establecimiento {{ local.codigo }}</span>
-                <h3 class="h5">{{ local.nombre|default:local.direccion }}{% if not local.activo %} <span class="badge badge-secondary">Inactivo</span>{% endif %}</h3>
+                <h3 class="h5">{{ local.nombre|default:local.nombre_comercial|default:local.direccion }}{% if not local.activo %} <span class="badge badge-secondary">Inactivo</span>{% endif %}</h3>
                 <p class="text-muted mb-2">{{ local.direccion }}</p>
+                <div class="fp-local-identidad" role="group" aria-label="Identidad del establecimiento {{ local.codigo }} en los comprobantes">
+                    <p class="mb-1 small">Nombre comercial en sus comprobantes: <strong>{{ local.nombre_comercial_efectivo|default:"(ninguno)" }}</strong>{% if local.usa_nombre_comercial_empresa %} <span class="text-muted">(el de la empresa)</span>{% endif %}</p>
+                    <form method="post" class="fp-local-nombre-form">{% csrf_token %}<input type="hidden" name="action" value="nombre_comercial"><input type="hidden" name="establishment" value="{{ local.id }}">
+                        <label for="fp-nombre-{{ local.id }}" class="small mb-1">Nombre comercial propio de este establecimiento (opcional, hasta {{ estado.nombre_comercial_max }} caracteres; vacío = el de la empresa)</label>
+                        <input type="text" id="fp-nombre-{{ local.id }}" name="tradename" value="{{ local.nombre_comercial|default:'' }}" maxlength="{{ estado.nombre_comercial_max }}" class="form-control form-control-sm" autocomplete="organization">
+                        <button type="submit" class="btn btn-outline-secondary btn-sm">Guardar nombre comercial</button>
+                    </form>
+                    <div class="fp-punto-logo">
+                        {% if local.logo %}
+                            <img src="{{ local.logo }}" alt="Logo actual del establecimiento {{ local.codigo }}">
+                            <p class="mb-1 small">Logo propio de este establecimiento: lo llevan los comprobantes nuevos de todos sus puntos (factura, ticket, notas, retención, liquidación y guía).</p>
+                        {% elif estado.logo_empresa %}
+                            <img src="{{ estado.logo_empresa }}" alt="Logo de la empresa" class="fp-punto-logo-empresa">
+                            <p class="mb-1 small text-muted">Usa el logo de la empresa. Sube uno propio si este establecimiento tiene otra marca.</p>
+                        {% else %}
+                            <p class="mb-1 small text-muted">Usa el logo de la empresa, pero la empresa aún no tiene logo: sus comprobantes salen sin logo.</p>
+                        {% endif %}
+                        <form method="post" enctype="multipart/form-data" class="fp-punto-logo-form">{% csrf_token %}<input type="hidden" name="action" value="subir_logo"><input type="hidden" name="establishment" value="{{ local.id }}">
+                            <label for="fp-logo-{{ local.id }}" class="small mb-1">{% if local.logo %}Cambiar el logo{% else %}Subir un logo propio{% endif %} (PNG o JPG, hasta 2 MB)</label>
+                            <input type="file" id="fp-logo-{{ local.id }}" name="logo" accept="image/png,image/jpeg" required class="form-control-file">
+                            <button type="submit" class="btn btn-outline-secondary btn-sm">{% if local.logo %}Cambiar logo{% else %}Subir logo{% endif %}</button>
+                        </form>
+                        {% if local.logo %}<form method="post" class="d-inline fp-punto-logo-quitar">{% csrf_token %}<input type="hidden" name="action" value="quitar_logo"><input type="hidden" name="establishment" value="{{ local.id }}"><button type="submit" class="btn btn-outline-secondary btn-sm">Quitar logo</button></form>{% endif %}
+                    </div>
+                </div>
                 <ul class="fp-puntos-lista list-unstyled mb-0">
                     {% for p in local.puntos %}
                         <li class="fp-punto{% if not p.activo %} fp-punto-inactivo{% endif %}" data-punto="{{ p.id }}">
@@ -44,23 +69,6 @@
                                 </section>{% endfor %}
                             </details>
                             <p class="mb-1 small">Usuarios autorizados: {% for u in p.usuarios_autorizados %}{{ u.nombre|default:u.username }} ({{ u.rol }}){% if not forloop.last %}, {% endif %}{% empty %}<span class="text-muted">sin autorizaciones explícitas (lo usan Propietario, Administrador y quienes no tienen restricción)</span>{% endfor %}</p>
-                            <div class="fp-punto-logo" role="group" aria-label="Logo del punto {{ p.codigo_completo }}">
-                                {% if p.logo %}
-                                    <img src="{{ p.logo }}" alt="Logo actual del punto {{ p.codigo_completo }}">
-                                    <p class="mb-1 small">Logo propio de este punto: lo llevan sus comprobantes nuevos (factura, ticket, notas, retención, liquidación y guía).</p>
-                                {% elif estado.logo_empresa %}
-                                    <img src="{{ estado.logo_empresa }}" alt="Logo de la empresa" class="fp-punto-logo-empresa">
-                                    <p class="mb-1 small text-muted">Usa el logo de la empresa. Sube uno propio si este local tiene otra marca.</p>
-                                {% else %}
-                                    <p class="mb-1 small text-muted">Usa el logo de la empresa, pero la empresa aún no tiene logo: sus comprobantes salen sin logo.</p>
-                                {% endif %}
-                                <form method="post" enctype="multipart/form-data" class="fp-punto-logo-form">{% csrf_token %}<input type="hidden" name="action" value="subir_logo"><input type="hidden" name="point" value="{{ p.id }}">
-                                    <label for="fp-logo-{{ p.id }}" class="small mb-1">{% if p.logo %}Cambiar el logo{% else %}Subir un logo propio{% endif %} (PNG o JPG, hasta 2 MB)</label>
-                                    <input type="file" id="fp-logo-{{ p.id }}" name="logo" accept="image/png,image/jpeg" required class="form-control-file">
-                                    <button type="submit" class="btn btn-outline-secondary btn-sm">{% if p.logo %}Cambiar logo{% else %}Subir logo{% endif %}</button>
-                                </form>
-                                {% if p.logo %}<form method="post" class="d-inline fp-punto-logo-quitar">{% csrf_token %}<input type="hidden" name="action" value="quitar_logo"><input type="hidden" name="point" value="{{ p.id }}"><button type="submit" class="btn btn-outline-secondary btn-sm">Quitar logo</button></form>{% endif %}
-                            </div>
                             {% if estado.setup_completo %}
                                 <button type="button" class="btn btn-outline-secondary btn-sm fp-elegir-numeracion" data-point="{{ p.id }}">Configurar numeración</button>
                                 <form method="post" class="d-inline fp-punto-activar">{% csrf_token %}<input type="hidden" name="action" value="{% if p.activo %}desactivar_punto{% else %}activar_punto{% endif %}"><input type="hidden" name="point" value="{{ p.id }}"><button type="submit" class="btn btn-outline-secondary btn-sm"{% if p.activo and p.predeterminado or p.activo and p.usada %} disabled title="No se puede desactivar el punto predeterminado ni uno con comprobantes."{% endif %}>{% if p.activo %}Desactivar{% else %}Activar{% endif %}</button></form>

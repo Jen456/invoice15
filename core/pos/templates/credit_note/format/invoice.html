@@ -15,7 +15,7 @@
             <td class="fp-ride-emisor" style="padding-right:5mm">
                 {% logo_emisor credit_note as logo %}{% if logo %}<img class="logo" alt="Logotipo del emisor" src="{{ logo }}">{% endif %}
                 <p><b>{{ credit_note.company.business_name }}</b></p>
-                {% if credit_note.company.tradename and credit_note.company.tradename != credit_note.company.business_name %}<p>{{ credit_note.company.tradename }}</p>{% endif %}
+                {% nombre_comercial_emisor credit_note as nombre_comercial %}{% if nombre_comercial and nombre_comercial != credit_note.company.business_name %}<p>{{ nombre_comercial }}</p>{% endif %}
                 <p><b>RUC:</b> {{ credit_note.company.ruc }}</p>
                 <p><b>Dirección matriz:</b> {{ credit_note.company.main_address }}</p>
                 <p><b>Establecimiento:</b> {{ credit_note.receipt.establishment_address|default:credit_note.company.establishment_address }}</p>

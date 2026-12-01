@@ -434,17 +434,20 @@ class PuntosView(PuntosAccessMixin, TemplateView):
                 r = pt.configurar_numeracion(request, d['point'].pk, d['tipo'], d['ambiente'], d['mode'], d['last_number'], d['confirm'])
                 return self.respuesta(request, (f'Numeración de {sv.NOMBRE_DOCUMENTO[d["tipo"]]} de {d["point"].full_code} en '
                                                 f'{sv.AMBIENTES[d["ambiente"]]} confirmada: próximo {r.next_number_full()}.'))
-            if accion in ('subir_logo', 'quitar_logo'):
-                punto = pt.punto_para_logo(company, request.POST.get('point'))
-                if punto is None:   # de otra empresa, inexistente o mal escrito
+            if accion in ('subir_logo', 'quitar_logo', 'nombre_comercial'):
+                est = pt.establecimiento_de(company, request.POST.get('establishment'))
+                if est is None:   # de otra empresa, inexistente o mal escrito
                     if quiere_json(request):
-                        return JsonResponse({'ok': False, 'mensaje': pt.MENSAJES['punto_desconocido']}, status=404)
+                        return JsonResponse({'ok': False, 'mensaje': pt.MENSAJES['establecimiento_desconocido']}, status=404)
                     raise Http404
                 if accion == 'subir_logo':
-                    punto = pt.subir_logo(request, punto, request.FILES.get('logo'))
-                    return self.respuesta(request, pt.MENSAJES['logo_subido'].format(punto=punto.full_code))
-                punto = pt.quitar_logo(request, punto)
-                return self.respuesta(request, pt.MENSAJES['logo_quitado'].format(punto=punto.full_code))
+                    est = pt.subir_logo(request, est, request.FILES.get('logo'))
+                    return self.respuesta(request, pt.MENSAJES['logo_subido'].format(establecimiento=est.code))
+                if accion == 'quitar_logo':
+                    est = pt.quitar_logo(request, est)
+                    return self.respuesta(request, pt.MENSAJES['logo_quitado'].format(establecimiento=est.code))
+                est, mensaje = pt.guardar_nombre_comercial(request, est, request.POST.get('tradename', ''))
+                return self.respuesta(request, mensaje)
             if accion in ('autorizar', 'quitar_autorizacion'):
                 form = AutorizacionForm(request.POST, company=company, activos=accion == 'autorizar')
                 if not form.is_valid():

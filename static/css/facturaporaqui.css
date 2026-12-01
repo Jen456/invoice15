@@ -882,6 +882,9 @@ tr.fp-linea-invalida .fp-total-linea{color:#9e3522}
 .fp-punto-logo img.fp-punto-logo-empresa { opacity: .6; }
 .fp-punto-logo-form label { display: block; }
 .fp-punto-logo-form input[type=file] { max-width: 100%; font-size: 15px; }
+.fp-local-identidad { border-top: 1px solid #e0e9ee; margin: 10px 0 14px; padding-top: 12px; }
+.fp-local-nombre-form label { display: block; }
+.fp-local-nombre-form input[type=text] { max-width: 420px; margin-bottom: 6px; }
 .fp-puntos-altas { margin-bottom: 24px; }
 .fp-puntos-altas .fp-config-add { padding: 22px; }
 .fp-puntos-form { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 8px 24px; }

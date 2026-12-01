@@ -1,8 +1,8 @@
 """Factura de MUESTRA para la vista previa de «Diseño de factura»: un comprobante ficticio armado en memoria.
 
 Lleva la identidad del comercio de la sesión (razón social, nombre comercial, RUC, direcciones, logo, contabilidad,
-contribuyente especial y RIMPE; el logo y la dirección son los del punto predeterminado, con el logo de la empresa si el punto
-no tiene uno propio) y comprador, líneas, totales, número y clave de acceso ficticios (ambiente PRUEBAS). No
+contribuyente especial y RIMPE; la dirección es la del punto predeterminado y el logo y el nombre comercial, los de su
+establecimiento, con los de la empresa si el establecimiento no tiene propios) y comprador, líneas, totales, número y clave de acceso ficticios (ambiente PRUEBAS). No
 crea filas (Sale, Receipt, secuencias, cupo) ni archivos, no firma ni envía nada al SRI, y la plantilla imprime la marca
 «MUESTRA · SIN VALIDEZ TRIBUTARIA» en cada página (ride_muestra=True). Usa la misma plantilla que las facturas reales
 (sale/format/invoice.html), así que la muestra es fiel al RIDE que saldrá con ese estilo.
@@ -48,7 +48,8 @@ def clave_ficticia(ruc, fecha, estab, pto):
 
 def _punto(company):
     """(estab, pto, dirección, punto de emisión) de la numeración de facturas configurada, solo para leerla; 001-001 sin
-    punto si no hay. El punto decide el logo de la muestra (el suyo o, sin él, el de la empresa)."""
+    punto si no hay. El establecimiento del punto decide el logo y el nombre comercial de la muestra (los suyos o, sin
+    ellos, los de la empresa)."""
     from core.configuracion.servicios import secuencia_configurada
     try:
         receipt = secuencia_configurada(company, '01')

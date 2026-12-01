@@ -403,8 +403,8 @@ class TestCatalogo:
         sur = estado['locales'][2]
         assert (sur['nombre'], sur['direccion'], sur['activo']) == ('Local Sur', 'Av. Sur 3', True)
         assert [(p['codigo_completo'], p['descripcion'], p['listo']) for p in sur['puntos']] == [('003-001', 'Caja 1', False), ('003-002', 'Ventas web', False)]
-        assert set(estado) == {'setup_completo', 'ambiente', 'logo_empresa', 'locales', 'usuarios', 'seleccion', 'tipos',
-                              'mensajes'}
+        assert set(estado) == {'setup_completo', 'ambiente', 'logo_empresa', 'nombre_comercial_empresa', 'nombre_comercial_max',
+                              'locales', 'usuarios', 'seleccion', 'tipos', 'mensajes'}
         html = web.get(URL).content.decode()
         assert 'Local Sur' in html and 'Falta configurar la numeración' in html and 'Listo para emitir' in html
         assert AuditLog.objects.filter(action='billing_point_change', detail__accion='desactivar', detail__punto='003-002').exists()

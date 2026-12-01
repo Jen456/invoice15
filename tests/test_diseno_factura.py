@@ -131,20 +131,25 @@ def sin_pie(textos):
     return plano(' '.join(salida))
 
 
-# Logo por punto de emisión (pos 0038): el único cambio deliberado del encabezado. Con un punto sin logo propio, la etiqueta
-# da la misma URL que company.get_image (o ninguna), así que el HTML renderizado sigue siendo el de producción.
+# Identidad por establecimiento (pos 0038): el único cambio deliberado del encabezado. Con un establecimiento sin logo ni
+# nombre comercial propios, las etiquetas dan la misma URL que company.get_image (o ninguna) y el mismo nombre comercial que
+# company.tradename, así que el HTML renderizado sigue siendo el de producción.
 LOGO_POR_PUNTO = (('{% load static ride_logo %}', '{% load static %}'),
                   ('{% logo_emisor sale as logo %}{% if logo %}<img class="logo" alt="Logotipo del emisor" src="{{ logo }}">'
                    '{% endif %}',
                    '{% if sale.company.image %}<img class="logo" alt="Logotipo del emisor" src="{{ sale.company.get_image }}">'
-                   '{% endif %}'))
+                   '{% endif %}'),
+                  ('{% nombre_comercial_emisor sale as nombre_comercial %}{% if nombre_comercial and nombre_comercial != '
+                   'sale.company.business_name %}<p>{{ nombre_comercial }}</p>{% endif %}',
+                   '{% if sale.company.tradename and sale.company.tradename != sale.company.business_name %}'
+                   '<p>{{ sale.company.tradename }}</p>{% endif %}'))
 
 
 def fuente_sin_diseno(lineas_anteriores=False):
     """Fuente de la plantilla de la factura sin lo que añadió el diseño de factura (todo bajo ride_style / ride_muestra).
     `lineas_anteriores`: además, las celdas de los precios con IVA reducidas a su rama anterior ({% if
     detail.con_iva_incluido %}…{% else %}X{% endif %} → X): con las líneas de antes del cambio, la plantilla es la de
-    producción byte a byte. El logo por punto (LOGO_POR_PUNTO) vuelve siempre a la línea anterior."""
+    producción byte a byte. La identidad por establecimiento (LOGO_POR_PUNTO) vuelve siempre a la línea anterior."""
     fuente = Path(get_template(FACTURA).origin.name).read_text(encoding='utf-8')
     for actual, anterior in LOGO_POR_PUNTO:
         assert fuente.count(actual) == 1, actual

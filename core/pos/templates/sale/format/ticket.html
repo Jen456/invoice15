@@ -77,8 +77,8 @@
 <main class="fp-ticket">
     <header class="fp-ticket-header">
         {% logo_emisor sale as logo %}{% if logo %}<img src="{{ logo }}" alt="" class="fp-ticket-logo">{% endif %}
-        <h1>{{ sale.company.tradename|default:sale.company.business_name }}</h1>
-        {% if sale.company.tradename and sale.company.business_name and sale.company.business_name != sale.company.tradename %}
+        {% nombre_comercial_emisor sale as nombre_comercial %}<h1>{{ nombre_comercial|default:sale.company.business_name }}</h1>
+        {% if nombre_comercial and sale.company.business_name and sale.company.business_name != nombre_comercial %}
             <p class="fp-ticket-legal-name">{{ sale.company.business_name }}</p>
         {% endif %}
         <div class="fp-ticket-company">
