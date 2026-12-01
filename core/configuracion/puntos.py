@@ -13,7 +13,6 @@ Todo se valida en el servidor; el identificador que envía el navegador solo ind
 import unicodedata
 
 from django.db import transaction
-from django.utils import timezone
 from PIL import Image, UnidentifiedImageError
 
 from core.configuracion import servicios as sv
@@ -338,23 +337,7 @@ def configurar_numeracion(request, punto_id, tipo, ambiente, modo, ultimo_texto=
     if not confirmado:
         raise sv.ErrorConfiguracion(MENSAJES['confirmar'])
     punto = _punto_de_la_empresa(company, punto_id)
-    ahora = timezone.now()
-    with transaction.atomic():
-        r = sv.configurar_secuencia(company, punto, ambiente, tipo, modo, ultimo_texto, confirmado, request.user, request)
-        r.confirmed_at, r.confirmed_by = ahora, request.user
-        r.save(update_fields=['confirmed_at', 'confirmed_by'])
-        if tipo == sv.FACTURA:
-            ticket = sv.secuencia(company, punto, ambiente, sv.TICKET)
-            if ticket is None:   # tickets internos (no SRI): empiezan en 1
-                ticket = Receipt(company=company, environment_type=ambiente, voucher_type=sv.TICKET,
-                                 establishment_code=punto.establishment.code, issuing_point_code=punto.code,
-                                 emission_point=punto, sequence=0, origin='nuevo')
-            if ticket.confirmed_at is None:
-                ticket.confirmed_at, ticket.confirmed_by = ahora, request.user
-                ticket.save()
-    audit(request, 'billing_setup_confirm', company=company, tipo=tipo, punto=punto.full_code, ambiente=ambiente,
-          proximo=r.next_number_full())
-    return r
+    return sv.configurar_y_confirmar(company, punto, ambiente, tipo, modo, ultimo_texto, request.user, request)
 
 
 # ---------------------------------------------------------------- identidad propia del establecimiento (logo y nombre comercial)

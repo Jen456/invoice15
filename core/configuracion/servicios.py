@@ -248,6 +248,15 @@ def interpretar_ultimo(texto, punto):
     return numero
 
 
+def ultimo_minimo(r, maximo_usado=None):
+    """Menor «último número utilizado» que admite la secuencia `r` (0 si no existe): nunca por debajo de lo que ya alcanzó
+    ni de lo ya emitido en FacturaPorAquí. El próximo número mínimo es este + 1. `maximo_usado` evita la consulta si ya se
+    conoce (pantalla «Numeración», que lo calcula para todas las secuencias de una vez)."""
+    if r is None:
+        return 0
+    return max(r.sequence, r.max_used() if maximo_usado is None else maximo_usado)
+
+
 def configurar_secuencia(company, punto, ambiente, tipo, modo, ultimo_texto='', confirmado=False, usuario=None, request=None):
     """Crea o ajusta la numeración de `tipo` (sin retroceder ni reiniciar lo ya usado). Devuelve la secuencia."""
     if punto is None:
@@ -273,7 +282,7 @@ def configurar_secuencia(company, punto, ambiente, tipo, modo, ultimo_texto='', 
             nuevo, origen = 0, 'nuevo'
         elif modo == 'otro_sistema':
             numero = interpretar_ultimo(ultimo_texto, punto)
-            minimo = max(r.sequence, r.max_used()) if r else 0
+            minimo = ultimo_minimo(r)
             if numero < minimo:
                 raise ErrorConfiguracion(MENSAJES['retroceso'].format(minimo=minimo))
             if not confirmado:
@@ -291,6 +300,29 @@ def configurar_secuencia(company, punto, ambiente, tipo, modo, ultimo_texto='', 
     if cambio:
         audit(request, 'billing_sequence_change', company=company, tipo=tipo, punto=punto.full_code,
               ambiente=ambiente, antes=antes, ultimo=nuevo, proximo=nuevo + 1, origen=origen)
+    return r
+
+
+def configurar_y_confirmar(company, punto, ambiente, tipo, modo, ultimo_texto='', usuario=None, request=None):
+    """Configura (configurar_secuencia, con sus reglas) y confirma en un solo paso la numeración de `tipo` en `ambiente`
+    para `punto`; con la factura deja confirmado también el ticket (tickets internos: empiezan en 1). Es lo que hacen
+    «Otros comprobantes», «Locales y puntos» y la pantalla «Numeración» con la configuración ya confirmada."""
+    ahora = timezone.now()
+    with transaction.atomic():
+        r = configurar_secuencia(company, punto, ambiente, tipo, modo, ultimo_texto, True, usuario, request)
+        r.confirmed_at, r.confirmed_by = ahora, usuario
+        r.save(update_fields=['confirmed_at', 'confirmed_by'])
+        if tipo == FACTURA:
+            ticket = secuencia(company, punto, ambiente, TICKET)
+            if ticket is None:
+                ticket = Receipt(company=company, environment_type=ambiente, voucher_type=TICKET,
+                                 establishment_code=punto.establishment.code, issuing_point_code=punto.code,
+                                 emission_point=punto, sequence=0, origin='nuevo')
+            if ticket.confirmed_at is None:
+                ticket.confirmed_at, ticket.confirmed_by = ahora, usuario
+                ticket.save()
+    audit(request, 'billing_setup_confirm', company=company, tipo=tipo, punto=punto.full_code, ambiente=ambiente,
+          proximo=r.next_number_full())
     return r
 
 
@@ -350,11 +382,7 @@ def configurar_otro_documento(company, tipo, modo, ultimo_texto='', confirmado=F
     if not confirmado:
         raise ErrorConfiguracion('Marca la confirmación de la numeración indicada.')
     punto = punto_predeterminado(company)
-    with transaction.atomic():
-        r = configurar_secuencia(company, punto, company.environment_type, tipo, modo, ultimo_texto, confirmado, usuario, request)
-        r.confirmed_at, r.confirmed_by = timezone.now(), usuario
-        r.save(update_fields=['confirmed_at', 'confirmed_by'])
-    audit(request, 'billing_setup_confirm', company=company, tipo=tipo, punto=punto.full_code,
-          ambiente=company.environment_type, proximo=r.next_number_full())
-    return r
+    if punto is None:
+        raise ErrorConfiguracion(MENSAJES['falta_punto'])
+    return configurar_y_confirmar(company, punto, company.environment_type, tipo, modo, ultimo_texto, usuario, request)
 
