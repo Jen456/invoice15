@@ -45,7 +45,8 @@ Sustituye a «logo propio por punto de emisión» (rama `fase/logo-por-punto`, n
 
 ### 5. Pruebas, vista previa y publicación
 
-- Pruebas nuevas: `tests/test_identidad_establecimiento.py`, `tests/test_numeracion.py`, `tests/test_catastro_sri.py`, `TestContribuyenteEspecial` en `tests/test_configuracion_facturacion.py`. Resultados de las suites: ver el informe de la rama (sección «Resultados» más abajo).
+- Pruebas nuevas: `tests/test_identidad_establecimiento.py`, `tests/test_numeracion.py`, `tests/test_catastro_sri.py`, `TestContribuyenteEspecial` en `tests/test_configuracion_facturacion.py`.
+- **Resultados (código de `62cc476`; después solo cambia este HANDOFF):** SQLite completa 2131 pasadas, 58 omitidas (solo PostgreSQL), 0 fallidas (`/root/invoice15/wt-numeracion-sqlite-62cc476.log`); PostgreSQL completa 2189 pasadas, 0 fallidas (`/root/invoice15/wt-numeracion-pg-62cc476.log`); `makemigrations --check`: sin cambios. `TestBorrarVenta` (test_b0_contratos) fallaba desde el 01/12/2026 también en 472c30d por un plazo de crédito fijo (2026-11-30) anterior a la fecha de la venta: se hizo relativo a hoy. Aviso aparte: `tests/test_respaldo_cobros.py` usa `end_credit='2026-12-31'` fijo y fallará desde el 01/01/2027.
 - Vista previa local (VM101): `herramientas/previa_numeracion.sh` (127.0.0.1:8791, datos ficticios: 3 establecimientos, el 002 con 2 puntos, celdas en los cuatro estados, lista del SRI en caché) y `/root/capturas/fpa-numeracion.mjs`; RIDE de muestra por establecimiento con `herramientas/previa_numeracion_ride.py`. Capturas en `/root/invoice15/entregas-numeracion/capturas/`.
 - Publicación propuesta (cuando la propietaria lo apruebe): desplegar la rama (migraciones pos 0038 y configuracion 0007), añadir `FPA_NUMERACION_PILOTO=<RUC de la cuenta pedestaltek>` al entorno y reiniciar; volver atrás = vaciar la variable (la pantalla desaparece y todo vuelve a las vías de siempre) o migrar atrás configuracion 0006 y pos 0037.
 
