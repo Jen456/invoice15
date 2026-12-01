@@ -24,6 +24,10 @@ FPA_COMPLEMENTO_CONTABLE_REVISION = env.list('FPA_COMPLEMENTO_CONTABLE_REVISION'
 # Piloto de «Configuración → Diseño de factura» (RUC, misma regla que la lista anterior); vacío = nadie lo ve y las facturas
 # nuevas salen con el RIDE original (core/configuracion/diseno.py).
 FPA_DISENO_FACTURA_PILOTO = env.list('FPA_DISENO_FACTURA_PILOTO', default=[])
+# Piloto de «Configuración → Numeración» (pantalla única por establecimiento, punto y documento) y de «Traer establecimientos
+# del SRI» (RUC separados por coma; «*» = todas). Vacío = nadie: el asistente, «Otros comprobantes» y «Locales y puntos»
+# siguen como siempre (core/configuracion/numeracion.py).
+FPA_NUMERACION_PILOTO = env.list('FPA_NUMERACION_PILOTO', default=[])
 
 SECRET_KEY = env('SECRET_KEY')
 # Llaves Fernet de los secretos guardados en la base (core/tenancy/cifrado.py); la primera cifra, las demás descifran.

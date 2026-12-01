@@ -38,6 +38,7 @@ NOMBRE_DOCUMENTO = {FACTURA: 'facturas', NOTA_CREDITO: 'notas de crédito', TICK
                     NOTA_DEBITO: 'notas de débito', GUIA: 'guías de remisión'}
 URL_OTROS = URL + 'otros/'
 URL_PUNTOS = '/configuracion/puntos/'   # locales, puntos y numeración por punto (core/configuracion/puntos.py)
+URL_NUMERACION = '/configuracion/numeracion/'   # piloto: toda la numeración en una pantalla (core/configuracion/numeracion.py)
 AMBIENTES = dict(ENVIRONMENT_TYPE)
 PRODUCCION = 2
 
@@ -156,6 +157,11 @@ def secuencia_configurada(company, tipo, punto=None):
     return r if r is not None and r.confirmed_at else None
 
 
+def _numeracion_piloto(company):
+    from core.configuracion.numeracion import numeracion_habilitada
+    return numeracion_habilitada(company)
+
+
 def requisitos_de_emision(company, tipo, electronica, punto=None):
     """Lo que falta para emitir `tipo` desde `punto` (sin punto, el predeterminado): [{codigo, mensaje, paso, url}]
     (vacío = se puede). La numeración de un punto que no es el predeterminado se configura en «Locales y puntos»."""
@@ -167,6 +173,12 @@ def requisitos_de_emision(company, tipo, electronica, punto=None):
         paso = next((n for n, _ in PASOS if setup is None or not paso_completo(company, setup, n)), 5)
         faltan.append({'codigo': 'configuracion', 'paso': paso, 'url': f'{URL}paso/{paso}/',
                        'mensaje': f'Para emitir {nombre} completa la configuración de facturación (paso {paso}).'})
+    elif secuencia_configurada(company, tipo, punto) is None and _numeracion_piloto(company):
+        punto_texto = (punto if punto is not None else punto_predeterminado(company))
+        donde = f' del punto {punto_texto.full_code}' if punto_texto is not None else ''
+        faltan.append({'codigo': 'secuencia', 'paso': 'numeracion', 'url': URL_NUMERACION,
+                       'mensaje': (f'Configura y confirma la numeración de {nombre}{donde} para el ambiente {ambiente} '
+                                   'en «Numeración».')})
     elif secuencia_configurada(company, tipo, punto) is None and punto is not None and not punto.is_default:
         faltan.append({'codigo': 'secuencia', 'paso': 'puntos', 'url': URL_PUNTOS,
                        'mensaje': (f'Configura y confirma la numeración de {nombre} del punto {punto.full_code} para el '
@@ -189,7 +201,8 @@ def receipt_para_emitir(company, tipo, electronica, punto=None):
     explica cómo resolverlo."""
     faltan = requisitos_de_emision(company, tipo, electronica, punto)
     if faltan:
-        donde = 'Locales y puntos de emisión' if faltan[0]['paso'] == 'puntos' else 'Configuración de facturación'
+        donde = {'puntos': 'Locales y puntos de emisión', 'numeracion': 'Numeración'}.get(faltan[0]['paso'],
+                                                                                         'Configuración de facturación')
         raise ConfiguracionPendiente(f'{faltan[0]["mensaje"]} Ve a «{donde}»: {faltan[0]["url"]}')
     return secuencia_configurada(company, tipo, punto)
 

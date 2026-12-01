@@ -35,6 +35,7 @@ urlpatterns = [
     path('configuracion/facturacion/', include('core.configuracion.urls')),
     path('configuracion/puntos/', include('core.configuracion.urls_puntos')),
     path('configuracion/diseno-factura/', include('core.configuracion.urls_diseno')),
+    path('configuracion/numeracion/', include('core.configuracion.urls_numeracion')),
     path('cobros/', include('core.cobros.urls')),
     path('comprobantes/', include('core.comprobantes.urls')),
     path('importacion/', include('core.importacion.urls')),

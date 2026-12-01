@@ -1,0 +1,110 @@
+{% extends 'skin.html' %}
+{% load static %}
+{% block breadcrumb_li %}
+    <li class="breadcrumb-item"><a href="/configuracion/puntos/"><i class="fas fa-store"></i> Locales y puntos de emisión</a></li>
+    <li class="breadcrumb-item active" aria-current="page">Numeración</li>
+{% endblock %}
+{% block content %}
+{# Interfaz FUNCIONAL (sin JS): Codex hará el pulido visual. Contrato en entregas/facturaporaqui/HANDOFF.md. #}
+<div class="fp-config fp-numeracion" data-estado-url="{{ tabla.urls.estado }}" data-ambiente="{{ tabla.ambiente.codigo }}">
+    <header class="fp-config-header">
+        <p class="fp-eyebrow">Configuración</p>
+        <h1 class="h3">Numeración</h1>
+        <p class="text-muted">Escribe el <strong>próximo número</strong> que emitirás con cada documento en cada punto. El prefijo establecimiento-punto ya está puesto. Las numeraciones con comprobantes solo pueden avanzar.</p>
+    </header>
+    {% for message in messages %}{% if 'configuracion' in message.tags %}
+        <div class="alert {% if message.level_tag == 'error' %}alert-danger{% elif message.level_tag == 'warning' %}alert-warning{% elif message.level_tag == 'info' %}alert-info{% else %}alert-success{% endif %}" role="status">{{ message }}{% if message.message == mensajes.paso_3_listo %} <a href="{{ tabla.urls.asistente }}paso/4/">Ir al paso 4</a>{% endif %}</div>
+    {% endif %}{% endfor %}
+    {% if not tabla.setup_completo %}
+        <div class="alert alert-warning fp-numeracion-asistente">Tu configuración de facturación aún no está confirmada: lo que guardes aquí quedará <strong>por confirmar</strong> hasta el paso 5 del <a href="{{ tabla.urls.asistente }}">asistente</a>.</div>
+    {% endif %}
+
+    <nav class="fp-puntos-atajos fp-numeracion-ambientes" aria-label="Ambiente de la numeración">
+        {% for a in tabla.ambientes %}
+            <a href="?ambiente={{ a.codigo }}"{% if a.codigo == tabla.ambiente.codigo %} aria-current="true" class="fp-ambiente-actual"{% endif %}>{{ a.nombre }}{% if a.codigo == tabla.ambiente_empresa.codigo %} (ambiente actual){% endif %}</a>
+        {% endfor %}
+        <a href="{{ tabla.urls.sri }}" class="fp-numeracion-sri">Traer establecimientos del SRI</a>
+    </nav>
+
+    {% if revision %}
+    <section class="card fp-config-panel mb-3 fp-numeracion-revision{% if hay_errores %} fp-numeracion-revision-errores{% endif %}" aria-labelledby="fp-revision-titulo" tabindex="-1" id="fp-revision"><div class="card-body">
+        <h2 id="fp-revision-titulo" class="h5">Revisión</h2>
+        {% if hay_errores %}
+            <div class="alert alert-danger" role="alert">Revisa {{ revision.errores|length }} {% if revision.errores|length == 1 %}numeración{% else %}numeraciones{% endif %} marcada{% if revision.errores|length != 1 %}s{% endif %} en la tabla: no se guardó nada.</div>
+            <ul class="fp-numeracion-errores">{% for campo, error in revision.errores.items %}<li><a href="#{{ campo }}">{{ error }}</a></li>{% endfor %}</ul>
+        {% else %}
+            <p><strong>{{ revision.resumen }}</strong></p>
+            {% if revision.acciones %}
+                <ul class="fp-numeracion-resumen">{% for a in revision.acciones %}<li data-campo="{{ a.campo }}" data-accion="{{ a.accion }}">{{ a.texto }}</li>{% endfor %}</ul>
+                {% for nota in revision.notas %}<p class="small text-muted mb-1">{{ nota }}</p>{% endfor %}
+                <form method="post" class="fp-numeracion-confirmar">{% csrf_token %}
+                    <input type="hidden" name="action" value="aplicar"><input type="hidden" name="empresa" value="{{ empresa_id }}">
+                    <input type="hidden" name="ambiente" value="{{ revision.ambiente.codigo }}">
+                    {% for campo, valor in valores_confirmar %}<input type="hidden" name="{{ campo }}" value="{{ valor }}">{% endfor %}
+                    {% for p in tabla.establecimientos %}{% for pt in p.puntos %}{% for c in pt.celdas %}<input type="hidden" name="{{ c.original }}" value="{{ c.original_valor }}">{% endfor %}{% endfor %}{% endfor %}
+                    <div class="form-check mb-2"><input type="checkbox" class="form-check-input" name="confirmo" id="fp-confirmo" required><label class="form-check-label" for="fp-confirmo">Confirmo que estos son los números con los que debo continuar</label></div>
+                    <button type="submit" class="btn fpa-btn-pagar">Confirmar y guardar</button>
+                    <a href="?ambiente={{ revision.ambiente.codigo }}" class="btn btn-outline-secondary">Descartar</a>
+                </form>
+            {% endif %}
+        {% endif %}
+    </div></section>
+    {% endif %}
+
+    <form method="post" novalidate class="fp-numeracion-form">{% csrf_token %}
+        <input type="hidden" name="action" value="revisar"><input type="hidden" name="empresa" value="{{ empresa_id }}">
+        <input type="hidden" name="ambiente" value="{{ tabla.ambiente.codigo }}">
+        <div class="table-responsive fp-numeracion-tabla" role="region" aria-label="Numeración de {{ tabla.ambiente.nombre }}" tabindex="0">
+        <table class="table table-sm">
+            <caption>Próximo número por punto y documento en {{ tabla.ambiente.nombre }}</caption>
+            <thead><tr><th scope="col">Punto</th>{% for t in tabla.tipos %}<th scope="col">{{ t.nombre }}</th>{% endfor %}<th scope="col"><span class="sr-only">Acciones</span></th></tr></thead>
+            {% for est in tabla.establecimientos %}
+            <tbody data-establecimiento="{{ est.id }}">
+                <tr class="fp-numeracion-local"><th scope="rowgroup" colspan="{{ tabla.tipos|length|add:2 }}">Establecimiento {{ est.codigo }} · {{ est.etiqueta }}{% if est.nombre_comercial and est.nombre_comercial != est.direccion %} <small class="text-muted">{{ est.direccion }}</small>{% endif %}</th></tr>
+                {% for p in est.puntos %}
+                <tr data-punto="{{ p.id }}">
+                    <th scope="row">{{ p.codigo_completo }}{% if p.descripcion %}<br><small>{{ p.descripcion }}</small>{% endif %}{% if p.predeterminado %}<br><small class="badge fpa-badge">Predeterminado</small>{% endif %}</th>
+                    {% for c in p.celdas %}
+                    <td class="fp-celda fp-celda-{{ c.estado }}{% if c.error %} fp-celda-error{% endif %}" data-tipo="{{ c.tipo }}" data-estado="{{ c.estado }}">
+                        <span class="fp-celda-estado">{{ c.estado_texto }}</span>
+                        <label for="{{ c.campo }}" class="sr-only">Próximo número de {{ c.documento }} en {{ c.prefijo }}</label>
+                        <span class="fp-celda-numero"><span class="fp-celda-prefijo" aria-hidden="true">{{ c.prefijo }}-</span><input type="text" inputmode="numeric" pattern="[0-9]*" maxlength="9" id="{{ c.campo }}" name="{{ c.campo }}" value="{{ c.valor }}" class="form-control form-control-sm{% if c.error %} is-invalid{% endif %}" placeholder="{% if c.proximo %}{{ c.proximo }}{% else %}sin configurar{% endif %}"{% if c.error %} aria-invalid="true" aria-describedby="{{ c.campo }}-error"{% endif %}></span>
+                        <input type="hidden" name="{{ c.original }}" value="{{ c.original_valor }}">
+                        {% if c.error %}<span class="invalid-feedback d-block" id="{{ c.campo }}-error" role="alert">{{ c.error }}</span>{% endif %}
+                        <small class="d-block text-muted">{% if c.ultimo_emitido %}Último emitido aquí: {{ c.ultimo_emitido_completo }}{% else %}Sin emitir aquí{% endif %}{% if c.origen_texto %} · {{ c.origen_texto }}{% endif %}{% if c.estado == 'en_uso' %} · mínimo {{ c.minimo }}{% endif %}</small>
+                    </td>
+                    {% endfor %}
+                    <td>{% if p.vacias %}<button type="submit" name="uno_en_vacios" value="{{ p.id }}" class="btn btn-outline-secondary btn-sm">Empezar en 1 los vacíos</button>{% endif %}</td>
+                </tr>
+                {% empty %}
+                <tr><td colspan="{{ tabla.tipos|length|add:2 }}" class="text-muted">Este establecimiento no tiene puntos de emisión activos.</td></tr>
+                {% endfor %}
+            </tbody>
+            {% empty %}
+            <tbody><tr><td colspan="{{ tabla.tipos|length|add:2 }}" class="text-muted">Aún no registras establecimientos. <a href="{{ tabla.urls.sri }}">Tráelos del SRI</a> o agrégalos en <a href="{{ tabla.urls.puntos }}">Locales y puntos de emisión</a>.</td></tr></tbody>
+            {% endfor %}
+        </table>
+        </div>
+        <p class="small text-muted">El ticket de venta sigue a la factura. Revisar no guarda nada: primero verás el resumen y luego confirmas una sola vez.</p>
+        <button type="submit" class="btn fpa-btn-pagar">Revisar cambios</button>
+    </form>
+
+    <section class="card fp-config-panel mt-3 fp-numeracion-puntos" aria-labelledby="fp-agregar-punto-titulo"><div class="card-body">
+        <h2 id="fp-agregar-punto-titulo" class="h5">Agregar un punto de emisión</h2>
+        {% for est in tabla.establecimientos %}
+            <form method="post" class="fp-numeracion-agregar-punto mb-2" novalidate>{% csrf_token %}
+                <input type="hidden" name="action" value="agregar_punto"><input type="hidden" name="empresa" value="{{ empresa_id }}">
+                <input type="hidden" name="ambiente" value="{{ tabla.ambiente.codigo }}"><input type="hidden" name="p-establishment" value="{{ est.id }}">
+                <fieldset><legend class="h6">Establecimiento {{ est.codigo }} · {{ est.etiqueta }}</legend>
+                    <label for="fp-p-code-{{ est.id }}" class="small">Código del punto (tres dígitos)</label>
+                    <input type="text" id="fp-p-code-{{ est.id }}" name="p-code" maxlength="3" inputmode="numeric" class="form-control form-control-sm" required>
+                    <label for="fp-p-desc-{{ est.id }}" class="small">Descripción (opcional)</label>
+                    <input type="text" id="fp-p-desc-{{ est.id }}" name="p-description" maxlength="100" class="form-control form-control-sm">
+                    {% if est.error_punto %}<span class="invalid-feedback d-block" role="alert">{{ est.error_punto }}</span>{% endif %}
+                    <button type="submit" class="btn btn-outline-secondary btn-sm">Agregar punto a {{ est.codigo }}</button>
+                </fieldset>
+            </form>
+        {% empty %}<p class="text-muted">Primero registra un establecimiento.</p>{% endfor %}
+    </div></section>
+</div>
+{% endblock %}

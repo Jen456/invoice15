@@ -1,0 +1,45 @@
+{% extends 'skin.html' %}
+{% block breadcrumb_li %}
+    <li class="breadcrumb-item"><a href="/configuracion/numeracion/"><i class="fas fa-list-ol"></i> Numeración</a></li>
+    <li class="breadcrumb-item active" aria-current="page">Establecimientos en el SRI</li>
+{% endblock %}
+{% block content %}
+{# Interfaz FUNCIONAL (sin JS): Codex hará el pulido visual. Contrato en entregas/facturaporaqui/HANDOFF.md. #}
+<div class="fp-config fp-numeracion-sri">
+    <header class="fp-config-header">
+        <p class="fp-eyebrow">Configuración · Numeración</p>
+        <h1 class="h3">Establecimientos de tu RUC en el SRI</h1>
+        <p class="text-muted">Consulta de solo lectura al catastro público del SRI para el RUC <strong>{{ ruc }}</strong>. Elige los establecimientos que quieres crear en FacturaPorAquí: cada uno se crea con su dirección, su nombre comercial del SRI y su punto de emisión 001.</p>
+    </header>
+    {% for message in messages %}{% if 'configuracion' in message.tags %}
+        <div class="alert {% if message.level_tag == 'error' %}alert-danger{% else %}alert-success{% endif %}" role="status">{{ message }}</div>
+    {% endif %}{% endfor %}
+    {% if error %}
+        <div class="alert alert-danger fp-sri-error" role="alert" data-codigo="{{ error.codigo }}">{{ error }}</div>
+        <p><a href="" class="btn btn-outline-secondary">Reintentar</a> <a href="/configuracion/numeracion/" class="btn btn-link">Volver a Numeración</a></p>
+    {% elif not filas %}
+        <div class="alert alert-info" role="status">{{ sin_datos }}</div>
+        <p><a href="/configuracion/numeracion/" class="btn btn-link">Volver a Numeración</a></p>
+    {% else %}
+        <form method="post" action="/configuracion/numeracion/" novalidate>{% csrf_token %}
+            <input type="hidden" name="action" value="crear_desde_sri"><input type="hidden" name="empresa" value="{{ empresa_id }}">
+            <fieldset><legend class="h5">Establecimientos registrados en el SRI</legend>
+            <ul class="list-unstyled fp-sri-lista">
+                {% for e in filas %}
+                <li class="fp-sri-establecimiento{% if e.existe %} fp-sri-existe{% elif not e.abierto %} fp-sri-cerrado{% endif %}" data-codigo="{{ e.codigo }}" data-estado="{{ e.estado|default:'' }}">
+                    <div class="form-check">
+                        <input type="checkbox" class="form-check-input" name="sri" value="{{ e.codigo }}" id="fp-sri-{{ e.codigo }}"{% if e.marcado %} checked{% endif %}{% if e.existe %} disabled{% endif %}{% if e.aviso %} aria-describedby="fp-sri-aviso-{{ e.codigo }}"{% endif %}>
+                        <label class="form-check-label" for="fp-sri-{{ e.codigo }}"><strong>{{ e.codigo }}</strong> · {{ e.nombre_comercial|default:"(sin nombre comercial en el SRI)" }}{% if e.matriz %} · Matriz{% endif %} · {{ e.estado|default:"estado desconocido" }}{% if e.tipo %} · {{ e.tipo }}{% endif %}</label>
+                    </div>
+                    <p class="small text-muted mb-1">{{ e.direccion|default:"Dirección no registrada en el SRI" }}</p>
+                    {% if e.aviso %}<p class="small mb-1{% if not e.existe %} text-danger{% endif %}" id="fp-sri-aviso-{{ e.codigo }}">{{ e.aviso }}</p>{% endif %}
+                </li>
+                {% endfor %}
+            </ul>
+            </fieldset>
+            <button type="submit" class="btn fpa-btn-pagar">Crear los establecimientos marcados</button>
+            <a href="/configuracion/numeracion/" class="btn btn-outline-secondary">Cancelar</a>
+        </form>
+    {% endif %}
+</div>
+{% endblock %}

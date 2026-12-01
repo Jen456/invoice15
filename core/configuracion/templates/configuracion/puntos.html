@@ -16,11 +16,14 @@
     {% for message in messages %}{% if 'configuracion' in message.tags %}
         <div class="alert {% if message.level_tag == 'error' %}alert-danger{% else %}alert-success{% endif %}" role="status">{{ message }}</div>
     {% endif %}{% endfor %}
+    {% if numeracion_piloto %}
+        <p class="fp-puntos-sri"><a href="{{ url_numeracion }}sri/" class="btn btn-outline-secondary">Traer establecimientos del SRI</a></p>
+    {% endif %}
     {% if not estado.setup_completo %}
         <div class="alert alert-warning">Primero completa y confirma la <a href="{{ url_asistente }}">configuración de facturación</a> (pasos 1 a 5). Aquí podrás después agregar más locales y puntos y configurar su numeración.</div>
     {% endif %}
 
-    <nav class="fp-puntos-atajos" aria-label="Configurar locales"><a href="#fp-agregar-local">Agregar local</a><a href="#fp-agregar-punto">Agregar punto</a>{% if estado.setup_completo %}<a href="#fp-numeracion-titulo">Numeración</a><a href="#fp-usuarios-titulo">Usuarios autorizados</a>{% endif %}</nav>
+    <nav class="fp-puntos-atajos" aria-label="Configurar locales"><a href="#fp-agregar-local">Agregar local</a><a href="#fp-agregar-punto">Agregar punto</a>{% if numeracion_piloto %}<a href="{{ url_numeracion }}">Numeración</a>{% endif %}{% if estado.setup_completo %}{% if not numeracion_piloto %}<a href="#fp-numeracion-titulo">Numeración</a>{% endif %}<a href="#fp-usuarios-titulo">Usuarios autorizados</a>{% endif %}</nav>
     <section class="fp-puntos-locales" aria-labelledby="fp-locales-titulo">
         <h2 id="fp-locales-titulo" class="h5">Tus locales</h2>
         {% for local in estado.locales %}
@@ -70,7 +73,7 @@
                             </details>
                             <p class="mb-1 small">Usuarios autorizados: {% for u in p.usuarios_autorizados %}{{ u.nombre|default:u.username }} ({{ u.rol }}){% if not forloop.last %}, {% endif %}{% empty %}<span class="text-muted">sin autorizaciones explícitas (lo usan Propietario, Administrador y quienes no tienen restricción)</span>{% endfor %}</p>
                             {% if estado.setup_completo %}
-                                <button type="button" class="btn btn-outline-secondary btn-sm fp-elegir-numeracion" data-point="{{ p.id }}">Configurar numeración</button>
+                                {% if numeracion_piloto %}<a href="{{ url_numeracion }}" class="btn btn-outline-secondary btn-sm">Configurar numeración</a>{% else %}<button type="button" class="btn btn-outline-secondary btn-sm fp-elegir-numeracion" data-point="{{ p.id }}">Configurar numeración</button>{% endif %}
                                 <form method="post" class="d-inline fp-punto-activar">{% csrf_token %}<input type="hidden" name="action" value="{% if p.activo %}desactivar_punto{% else %}activar_punto{% endif %}"><input type="hidden" name="point" value="{{ p.id }}"><button type="submit" class="btn btn-outline-secondary btn-sm"{% if p.activo and p.predeterminado or p.activo and p.usada %} disabled title="No se puede desactivar el punto predeterminado ni uno con comprobantes."{% endif %}>{% if p.activo %}Desactivar{% else %}Activar{% endif %}</button></form>
                                 {% if p.activo and p.predeterminado or p.activo and p.usada %}<small class="d-block mt-2">Este punto no puede desactivarse: es predeterminado o ya tiene comprobantes.</small>{% endif %}
                             {% endif %}
@@ -105,11 +108,16 @@
     {% if estado.setup_completo %}
     <section class="card fp-config-panel mb-3 fp-puntos-numeracion" aria-labelledby="fp-numeracion-titulo"><div class="card-body">
         <h2 id="fp-numeracion-titulo" class="h5">Numeración por punto</h2>
+        {% if numeracion_piloto %}
+        <p>La numeración de todos tus establecimientos, puntos y documentos se configura en una sola pantalla.</p>
+        <a href="{{ url_numeracion }}" class="btn fpa-btn-pagar fp-ir-numeracion">Ir a Numeración</a>
+        {% else %}
         <p class="text-muted">Por cada documento y ambiente: si vienes de otro sistema indica el último número usado; el próximo se confirma al emitir. Abrir esta ficha no consume números. Las numeraciones con comprobantes no retroceden ni se reinician.</p>
         <form method="post" novalidate class="fp-numeracion-form fp-puntos-form">{% csrf_token %}<input type="hidden" name="action" value="numeracion">
             {% include 'configuracion/_campos.html' with form=form_numeracion %}
             <button type="submit" class="btn fpa-btn-pagar">Guardar y confirmar numeración</button>
         </form>
+        {% endif %}
     </div></section>
 
     <section class="card fp-config-panel mb-3 fp-puntos-usuarios" aria-labelledby="fp-usuarios-titulo"><div class="card-body">

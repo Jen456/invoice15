@@ -68,8 +68,9 @@ ESTRUCTURA = (
         ('/configuracion/facturacion/', 'Facturación y numeración', 2),
         ('/configuracion/diseno-factura/', 'Diseño de factura', 3),   # oculto si la empresa no está habilitada (FPA_DISENO_FACTURA_PILOTO)
         ('/configuracion/puntos/', 'Locales y puntos de emisión', 4),
-        ('/importacion/reglas/', 'Reglas de importación y contabilización', 5),
-        ('/pos/receipt/', 'Numeraciones registradas', 6),
+        ('/configuracion/numeracion/', 'Numeración', 5),   # oculto fuera del piloto (FPA_NUMERACION_PILOTO)
+        ('/importacion/reglas/', 'Reglas de importación y contabilización', 6),
+        ('/pos/receipt/', 'Numeraciones registradas', 7),
     )),
     ('Seguridad', 'fas fa-lock', 90, ()),
 )
@@ -132,6 +133,11 @@ MODULOS_NUEVOS = (
     ('configuracion', '/configuracion/diseno-factura/', 'fas fa-palette',
      'Estilo y colores de las facturas nuevas del comercio, con plantillas de FacturaPorAquí y vista previa',
      ('view_disenofactura', 'change_disenofactura')),
+    # Numeración en una pantalla (piloto): lo crea configuracion 0007 en instalaciones existentes. Fuera del piloto el menú
+    # lo oculta y sus URL no abren (core/configuracion/numeracion.py). No tiene modelo propio: usa los permisos de los puntos.
+    ('configuracion', '/configuracion/numeracion/', 'fas fa-list-ol',
+     'Numeración de todos los establecimientos, puntos y documentos en una sola pantalla, con establecimientos del SRI',
+     ('view_puntoautorizado',)),
 )
 
 

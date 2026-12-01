@@ -30,6 +30,13 @@ def diseno_piloto_apagado(settings):
 
 
 @pytest.fixture(autouse=True)
+def numeracion_piloto_apagado(settings):
+    """«Numeración» fuera del piloto aunque el entorno exporte FPA_NUMERACION_PILOTO: las empresas fuera del piloto ven lo de
+    siempre; tests/test_numeracion.py lo enciende donde hace falta."""
+    settings.FPA_NUMERACION_PILOTO = []
+
+
+@pytest.fixture(autouse=True)
 def limpiar_cache(request):
     if 'django_db' not in request.keywords and 'db' not in request.fixturenames:
         yield

@@ -129,9 +129,11 @@ def test_vuelta_del_diseno_y_otra_pasada_por_configuracion_0003(tmp_path):
             manage(env, 'migrate', app, destino, '--noinput', '-v', '0')
         # tenancy 0013 (acciones del borrador de factura) va sobre 0012: la vuelta a tenancy 0011 la deshace también. Los
         # precios con IVA (pos 0036-0037) van sobre pos 0035: la vuelta a pos 0034 los deshace (proformas 0005 no depende de pos).
-        # La identidad por establecimiento (pos 0038) va sobre pos 0037: también se deshace.
+        # La identidad por establecimiento (pos 0038) va sobre pos 0037: también se deshace. El módulo «Numeración»
+        # (configuracion 0007) va sobre configuracion 0006: cae con la vuelta a configuracion 0003.
         sin_diseno = ['configuracion.0004_diseno_factura', 'configuracion.0005_modulo_diseno_factura',
-                      'configuracion.0006_personalizacion_factura', 'pos.0035_sale_ride_diseno', 'pos.0036_precios_con_iva',
+                      'configuracion.0006_personalizacion_factura', 'configuracion.0007_modulo_numeracion',
+                      'pos.0035_sale_ride_diseno', 'pos.0036_precios_con_iva',
                       'pos.0037_precio_con_iva_del_catalogo', 'pos.0038_identidad_establecimiento', 'tenancy.0012_accion_diseno_factura',
                       'tenancy.0013_acciones_borrador_factura']
         assert sorted(pendientes(env)) == sin_diseno

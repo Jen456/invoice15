@@ -16,7 +16,9 @@ from django.views.generic import TemplateView
 
 from config import settings
 from core.comprobantes import ride_muestra, ride_styles
+from core.configuracion import catastro_sri as catastro
 from core.configuracion import diseno as dz
+from core.configuracion import numeracion as nm
 from core.configuracion import puntos as pt
 from core.configuracion import servicios as sv
 from core.configuracion.forms import (AmbienteFirmaForm, AutorizacionForm, ConfirmacionForm, ConfirmarPuntoForm,
@@ -86,6 +88,11 @@ class PasoView(ConfiguracionAccessMixin, TemplateView):
             raise Http404
         return super().dispatch(request, *args, **kwargs)
 
+    def get(self, request, *args, **kwargs):
+        if self.kwargs['paso'] == 3 and nm.numeracion_habilitada(request.company):
+            return ir_a_numeracion(request)
+        return super().get(request, *args, **kwargs)
+
     # ------------------------------------------------------------ contexto
 
     def ambiente_elegido(self):
@@ -98,7 +105,8 @@ class PasoView(ConfiguracionAccessMixin, TemplateView):
         paso = self.kwargs['paso']
         estado = sv.estado(company)
         context.update({'title': 'Configuración de facturación', 'paso': paso, 'estado': estado,
-                        'titulo_paso': dict(sv.PASOS)[paso], 'mensajes': sv.MENSAJES})
+                        'titulo_paso': dict(sv.PASOS)[paso], 'mensajes': sv.MENSAJES,
+                        'numeracion_piloto': nm.numeracion_habilitada(company)})
         if paso == 1:
             context.setdefault('form', EmpresaForm(instance=company))
         elif paso == 2:
@@ -136,6 +144,8 @@ class PasoView(ConfiguracionAccessMixin, TemplateView):
 
     def post(self, request, *args, **kwargs):
         paso = self.kwargs['paso']
+        if paso == 3 and nm.numeracion_habilitada(request.company):   # piloto: la numeración se configura en «Numeración»
+            return ir_a_numeracion(request)
         manejador = getattr(self, f'post_paso_{paso}')
         return manejador(request, request.company)
 
@@ -270,6 +280,15 @@ class PasoView(ConfiguracionAccessMixin, TemplateView):
         return HttpResponseRedirect(f'{sv.URL}paso/5/')
 
 
+def ir_a_numeracion(request):
+    """Piloto «Numeración»: el paso 3, «Otros comprobantes» y la numeración de «Locales y puntos» llevan a la pantalla
+    nueva (fetch/XHR: 400 JSON con la URL)."""
+    if quiere_json(request):
+        return JsonResponse({'ok': False, 'mensaje': nm.MENSAJES['usa_numeracion'], 'url': nm.URL}, status=400)
+    avisar(request, messages.INFO, nm.MENSAJES['usa_numeracion'])
+    return HttpResponseRedirect(nm.URL)
+
+
 def guardar_ambiente_y_firma(company, datos, request):
     """Paso 4. Devuelve True si cambió el ambiente (exige revisar la numeración y confirmar de nuevo)."""
     from cryptography.hazmat.primitives.serialization import pkcs12
@@ -313,6 +332,11 @@ class OtrosComprobantesView(ConfiguracionAccessMixin, TemplateView):
     """Numeración de los comprobantes opcionales (retención, …): se configura y confirma en un paso."""
     template_name = 'configuracion/otros.html'
 
+    def get(self, request, *args, **kwargs):
+        if nm.numeracion_habilitada(request.company):
+            return ir_a_numeracion(request)
+        return super().get(request, *args, **kwargs)
+
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         company = self.request.company
@@ -328,6 +352,8 @@ class OtrosComprobantesView(ConfiguracionAccessMixin, TemplateView):
         return context
 
     def post(self, request, *args, **kwargs):
+        if nm.numeracion_habilitada(request.company):
+            return ir_a_numeracion(request)
         tipo = request.POST.get('tipo', '')
         if tipo not in dict(sv.OTROS_DOCUMENTOS):
             raise Http404
@@ -374,6 +400,7 @@ class PuntosView(PuntosAccessMixin, TemplateView):
             'form_autorizacion': kwargs.get('form_autorizacion') or AutorizacionForm(company=company, activos=False),
             'mensajes': {**sv.MENSAJES, **pt.MENSAJES},
             'url_asistente': sv.URL, 'url_estado': pt.URL + 'estado.json', 'url_seleccionar': pt.URL_SELECCIONAR,
+            'numeracion_piloto': nm.numeracion_habilitada(company), 'url_numeracion': nm.URL,
         })
         return context
 
@@ -427,6 +454,8 @@ class PuntosView(PuntosAccessMixin, TemplateView):
                 clave = 'punto_activado' if accion == 'activar_punto' else 'punto_desactivado'
                 return self.respuesta(request, pt.MENSAJES[clave].format(punto=punto.full_code))
             if accion == 'numeracion':
+                if nm.numeracion_habilitada(company):   # piloto: la numeración se configura en «Numeración»
+                    return ir_a_numeracion(request)
                 form = NumeracionPuntoForm(request.POST, company=company)
                 if not form.is_valid():
                     return self.respuesta(request, 'Revisa los datos de la numeración.', form, 'form_numeracion', 400)
@@ -599,3 +628,201 @@ class DisenoFacturaMuestraView(DisenoFacturaAccessMixin, View):
         respuesta['Content-Disposition'] = 'inline; filename="factura-de-muestra.pdf"'
         respuesta['Cache-Control'] = 'private, no-store'
         return respuesta
+
+
+# ---------------------------------------------------------------- numeración en una pantalla (piloto)
+
+class NumeracionAccessMixin(SessionGroupMixin):
+    """Módulo «Numeración» (Propietario y Administrador: core/tenancy/roles.py), solo para las empresas del piloto
+    (FPA_NUMERACION_PILOTO). Fuera del piloto la pantalla y la lista del SRI vuelven a «Locales y puntos» con un aviso y
+    lo demás (JSON y envíos) responde 404. Un envío armado para otra empresa (campo `empresa` de una pestaña que cambió de
+    empresa) se rechaza antes de nada: formulario normal, de vuelta a la pantalla con el aviso; fetch/XHR, 409 JSON."""
+    pagina = True
+
+    def get_group_module(self, group):
+        return group.groupmodule_set.filter(module__url=nm.URL).first()
+
+    def has_access(self, group):
+        return self.get_group_module(group) is not None
+
+    def dispatch(self, request, *args, **kwargs):
+        if not request.user.is_authenticated:
+            return self.handle_no_permission()
+        if request.method == 'POST' and empresa_cambiada(request):
+            if quiere_json(request):
+                return rechazo_empresa_cambiada(request)
+            avisar(request, messages.ERROR, EMPRESA_CAMBIADA)
+            return HttpResponseRedirect(nm.URL)
+        if not nm.numeracion_habilitada(getattr(request, 'company', None)):
+            if request.method == 'GET' and self.pagina and not quiere_json(request):
+                messages.warning(request, nm.MENSAJES['no_disponible'])
+                return HttpResponseRedirect(pt.URL)
+            raise Http404
+        return super().dispatch(request, *args, **kwargs)
+
+
+class NumeracionView(NumeracionAccessMixin, TemplateView):
+    """Tabla establecimientos/puntos × documentos con el PRÓXIMO número de cada uno; revisión y confirmación en lote."""
+    template_name = 'configuracion/numeracion.html'
+    http_method_names = ['get', 'post']
+
+    def ambiente(self):
+        return nm.ambiente_de(self.request.POST.get('ambiente') or self.request.GET.get('ambiente'), self.request.company)
+
+    def get_context_data(self, revision=None, errores_punto=None, **kwargs):
+        context = super().get_context_data(**kwargs)
+        company = self.request.company
+        ambiente = self.ambiente()
+        tabla = nm.estado(company, ambiente)
+        valores = revision['valores'] if revision else {}
+        errores = revision['errores'] if revision else {}
+        for est in tabla['establecimientos']:
+            est['error_punto'] = (errores_punto or {}).get(est['id'])
+            for p in est['puntos']:
+                for c in p['celdas']:
+                    c['valor'] = valores.get(c['campo'], '' if c['proximo'] is None else str(c['proximo'])) \
+                        if revision else ('' if c['proximo'] is None else str(c['proximo']))
+                    c['original_valor'] = '' if c['proximo'] is None else str(c['proximo'])
+                    c['error'] = errores.get(c['campo'])
+        context.update({
+            'title': 'Numeración', 'tabla': tabla, 'revision': revision, 'empresa_id': company.pk,
+            'hay_errores': bool(errores), 'mensajes': nm.MENSAJES,
+            'valores_confirmar': sorted((revision or {}).get('valores', {}).items()) if revision and not errores else [],
+        })
+        return context
+
+    # ------------------------------------------------------------ envío
+
+    def json_o_pagina(self, request, datos, estado_http, **contexto):
+        if quiere_json(request):
+            return JsonResponse(datos, status=estado_http)
+        return self.render_to_response(self.get_context_data(**contexto), status=estado_http)
+
+    def post(self, request, *args, **kwargs):
+        accion = request.POST.get('action')
+        try:
+            if accion == 'revisar':
+                return self.revisar(request)
+            if accion == 'aplicar':
+                return self.aplicar(request)
+            if accion == 'agregar_punto':
+                return self.agregar_punto(request)
+            if accion == 'crear_desde_sri':
+                return self.crear_desde_sri(request)
+        except nm.NoEncontrado:
+            if quiere_json(request):
+                return JsonResponse({'ok': False, 'mensaje': pt.MENSAJES['punto_desconocido']}, status=404)
+            raise Http404
+        raise Http404
+
+    def revisar(self, request):
+        revision = nm.revisar(request.company, self.ambiente(), request.POST)
+        ok = not revision['errores']
+        mensaje = revision['resumen'] if ok else nm.MENSAJES['revision_errores'].format(
+            cantidad=nm.cantidad(len(revision['errores'])))
+        return self.json_o_pagina(request, {'ok': ok, 'mensaje': mensaje, 'revision': nm.revision_json(revision)},
+                                  200 if ok else 400, revision=revision)
+
+    def aplicar(self, request):
+        ambiente = self.ambiente()
+        if request.POST.get('confirmo') not in ('on', 'true', '1'):
+            revision = nm.revisar(request.company, ambiente, request.POST)
+            if quiere_json(request):
+                return JsonResponse({'ok': False, 'mensaje': nm.MENSAJES['confirmar_lote'],
+                                     'revision': nm.revision_json(revision)}, status=400)
+            avisar(request, messages.ERROR, nm.MENSAJES['confirmar_lote'])
+            return self.render_to_response(self.get_context_data(revision=revision), status=400)
+        try:
+            revision = nm.aplicar(request, ambiente, request.POST)
+        except nm.ErrorLote as e:
+            if quiere_json(request):
+                return JsonResponse({'ok': False, 'mensaje': str(e), 'revision': nm.revision_json(e.revision)}, status=400)
+            return self.render_to_response(self.get_context_data(revision=e.revision), status=400)
+        siguiente = f'{sv.URL}paso/4/' if revision.get('paso_3') else None
+        if quiere_json(request):
+            return JsonResponse({'ok': True, 'mensaje': revision['mensaje'], 'aplicadas': len(revision['acciones']),
+                                 'revision': nm.revision_json(revision), 'paso_3': revision.get('paso_3', False),
+                                 'url_siguiente': siguiente, 'estado': nm.estado(request.company, ambiente)})
+        avisar(request, messages.SUCCESS, revision['mensaje'])
+        if siguiente:
+            avisar(request, messages.INFO, nm.MENSAJES['paso_3_listo'])
+        return HttpResponseRedirect(f'{nm.URL}?ambiente={ambiente}')
+
+    def agregar_punto(self, request):
+        company = request.company
+        form = PuntoForm(request.POST, company=company, prefix='p')
+        if not form.is_valid():
+            errores = [str(e) for lista in form.errors.values() for e in lista]
+            mensaje = 'Revisa los datos del punto de emisión: ' + ' '.join(errores)
+            est_id = request.POST.get('p-establishment')
+            return self.json_o_pagina(request, {'ok': False, 'mensaje': mensaje, 'errores': form.errors.get_json_data()}, 400,
+                                      errores_punto={int(est_id): mensaje} if str(est_id or '').isdigit() else None)
+        punto = EmissionPoint(company=company, **form.cleaned_data)
+        punto.save()
+        audit(request, 'billing_point_change', company=company, punto=punto.full_code, accion='agregar', origen='numeracion')
+        mensaje = nm.MENSAJES['punto_agregado'].format(punto=punto.full_code)
+        if quiere_json(request):
+            return JsonResponse({'ok': True, 'mensaje': mensaje, 'punto': {'id': punto.pk, 'codigo_completo': punto.full_code},
+                                 'estado': nm.estado(company, self.ambiente())})
+        avisar(request, messages.SUCCESS, mensaje)
+        return HttpResponseRedirect(f'{nm.URL}?ambiente={self.ambiente()}')
+
+    def crear_desde_sri(self, request):
+        try:
+            creados, ya = catastro.crear_desde_sri(request, request.POST.getlist('sri'))
+        except catastro.ErrorSRI as e:
+            estado_http = 400 if e.codigo in ('sri_nada_elegido', 'sri_no_listado', 'sri_ruc') else 502
+            if quiere_json(request):
+                return JsonResponse({'ok': False, 'codigo': e.codigo, 'mensaje': str(e), 'reintentar': nm.URL_SRI_JSON},
+                                    status=estado_http)
+            avisar(request, messages.ERROR, str(e))
+            return HttpResponseRedirect(nm.URL_SRI)
+        partes = []
+        if creados:
+            partes.append(catastro.MENSAJES['sri_creados'].format(codigos=', '.join(creados)))
+        if ya:
+            partes.append(catastro.MENSAJES['sri_ya_existian'].format(codigos=', '.join(ya)))
+        mensaje = ' '.join(partes)
+        if quiere_json(request):
+            return JsonResponse({'ok': True, 'mensaje': mensaje, 'creados': creados, 'ya_existian': ya,
+                                 'estado': nm.estado(request.company, self.ambiente())})
+        avisar(request, messages.SUCCESS, mensaje)
+        return HttpResponseRedirect(nm.URL)
+
+
+class NumeracionEstadoView(NumeracionAccessMixin, View):
+    """Tabla en JSON (?ambiente=1|2; por defecto, el de la empresa)."""
+    pagina = False
+
+    def get(self, request, *args, **kwargs):
+        return JsonResponse(nm.estado(request.company, nm.ambiente_de(request.GET.get('ambiente'), request.company)))
+
+
+class NumeracionSriView(NumeracionAccessMixin, TemplateView):
+    """Establecimientos del RUC de la empresa activa en el catastro del SRI (solo lectura; nunca otro RUC): página con
+    casillas para crearlos (/sri/) o JSON (/sri.json)."""
+    template_name = 'configuracion/numeracion_sri.html'
+    http_method_names = ['get']
+    formato = 'html'
+
+    def dispatch(self, request, *args, **kwargs):
+        self.pagina = self.formato == 'html'
+        return super().dispatch(request, *args, **kwargs)
+
+    def get(self, request, *args, **kwargs):
+        company = request.company
+        try:
+            filas, error = catastro.lista_para(company), None
+        except catastro.ErrorSRI as e:
+            filas, error = None, e
+        if self.formato == 'json':
+            if error is not None:
+                return JsonResponse({'ok': False, 'codigo': error.codigo, 'mensaje': str(error), 'reintentar': nm.URL_SRI_JSON},
+                                    status=400 if error.codigo == 'sri_ruc' else 502)
+            return JsonResponse({'ok': True, 'ruc': company.ruc, 'establecimientos': filas,
+                                 'mensaje': None if filas else catastro.MENSAJES['sri_sin_datos'].format(ruc=company.ruc),
+                                 'mensajes': catastro.MENSAJES})
+        contexto = self.get_context_data(filas=filas, error=error, ruc=company.ruc, empresa_id=company.pk,
+                                         title='Establecimientos en el SRI',
+                                         sin_datos=catastro.MENSAJES['sri_sin_datos'].format(ruc=company.ruc))
+        return self.render_to_response(contexto, status=200 if error is None else 502)
