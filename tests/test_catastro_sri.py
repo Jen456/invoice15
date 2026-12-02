@@ -68,18 +68,18 @@ def sri_simulado(monkeypatch):
 class TestConsulta:
 
     def test_respuesta_buena_normalizada_y_en_cache(self, sri_simulado):
-        lista = catastro.consultar('0993212164001')
+        lista = catastro.consultar('0990000000001')
         assert [e['codigo'] for e in lista] == ['001', '002', '003', '004']
         cuatro = lista[3]
         assert cuatro == {'codigo': '004', 'nombre_comercial': 'FACTURAPORAQUI', 'tipo': 'LOC',
                           'direccion': 'GUAYAS / GUAYAQUIL / XIMENA / CALLE FICTICIA 4', 'estado': 'ABIERTO', 'abierto': True,
                           'matriz': False}
         assert lista[0]['matriz'] is True and lista[2]['abierto'] is False and lista[2]['nombre_comercial'] is None
-        assert catastro.consultar('0993212164001') == lista and sri_simulado.llamadas == ['0993212164001']   # caché
+        assert catastro.consultar('0990000000001') == lista and sri_simulado.llamadas == ['0990000000001']   # caché
 
     def test_204_sin_datos(self, sri_simulado):
         sri_simulado.respuesta = Respuesta(204, contenido=b'')
-        assert catastro.consultar('0993212164001') == []
+        assert catastro.consultar('0990000000001') == []
 
     @pytest.mark.parametrize('respuesta, codigo', [
         (requests.Timeout('lento'), 'sri_tiempo'), (requests.ConnectionError('caído'), 'sri_conexion'),
@@ -88,13 +88,13 @@ class TestConsulta:
     def test_errores_con_mensaje_claro_y_sin_cache(self, sri_simulado, respuesta, codigo):
         sri_simulado.respuesta = respuesta
         with pytest.raises(catastro.ErrorSRI) as error:
-            catastro.consultar('0993212164001')
+            catastro.consultar('0990000000001')
         assert error.value.codigo == codigo
         assert str(error.value) == catastro.MENSAJES[codigo].format(codigo=500)
         sri_simulado.respuesta = Respuesta(200, RESPUESTA)   # reintento: no quedó un error en caché
-        assert len(catastro.consultar('0993212164001')) == 4
+        assert len(catastro.consultar('0990000000001')) == 4
 
-    @pytest.mark.parametrize('ruc', ['', '123', '09932121640011', '099321216400a'])
+    @pytest.mark.parametrize('ruc', ['', '123', '09900000000011', '099000000000a'])
     def test_ruc_invalido_no_consulta(self, sri_simulado, ruc):
         with pytest.raises(catastro.ErrorSRI) as error:
             catastro.consultar(ruc)
@@ -107,8 +107,8 @@ class TestConsulta:
             vista.update(url=url, params=params, headers=headers, timeout=timeout)
             return Respuesta(204, contenido=b'')
         monkeypatch.setattr(catastro.requests, 'get', get)
-        catastro._pedir('0993212164001')
-        assert vista['url'] == catastro.URL_CATASTRO and vista['params'] == {'numeroRuc': '0993212164001'}
+        catastro._pedir('0990000000001')
+        assert vista['url'] == catastro.URL_CATASTRO and vista['params'] == {'numeroRuc': '0990000000001'}
         assert vista['headers']['User-Agent'].startswith('Mozilla/5.0') and 0 < vista['timeout'] <= 10
 
 
