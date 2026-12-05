@@ -11,6 +11,13 @@
 {% endblock %}
 
 {% block form_fields %}
+    {% if ruc_del_directorio %}
+        <div class="alert alert-info" role="note" data-directorio-compartido="{{ ruc_del_directorio }}">
+            <i class="fas fa-share-alt"></i> Los clientes se comparten entre los {{ ruc_del_directorio }} RUC de tu plan
+            Multiempresa: lo que guardes aquí se guarda también en los demás. Si lo borras, se borra en los RUC donde no
+            tenga facturas ni proformas.
+        </div>
+    {% endif %}
     {% for field in frmUser.visible_fields %}
         <div class="form-group">
             <label>{{ field.label }}:</label>

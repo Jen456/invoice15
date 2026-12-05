@@ -1,5 +1,48 @@
 # Handoff compartido — frontend
 
+## Clientes compartidos entre los RUC de un plan Multiempresa (piloto), rama `fase/clientes-compartidos` sin publicar (Claude, 04/12/2026)
+
+Pedido de la propietaria: «la base de datos de clientes universal para los comercios dentro de pedestaltek». Decisiones
+(04/12): copias sincronizadas por RUC (no una tabla única); al unificar gana la ficha más reciente; borrar quita el cliente
+en los RUC donde no tiene facturas ni proformas; piloto solo pedestaltek.
+
+**Cómo funciona.** `Client` sigue siendo por empresa (RLS intacta; ventas, proformas y cartera siguen siendo de cada RUC).
+`core/pos/clientes_compartidos.py` mantiene igual el directorio de todo el grupo (empresa titular + sus
+`EmpresaAdicional`):
+
+- crear un cliente (Clientes → Nuevo, alta rápida en Ventas, importación del facturero) lo crea en los demás RUC;
+- editarlo actualiza la ficha con la misma identificación en los demás (si cambió la identificación, la busca por la anterior);
+- borrarlo lo borra en los demás RUC donde no tiene ventas ni proformas; si no se puede borrar en el RUC actual (tiene
+  ventas), no se borra en ninguno;
+- el consumidor final no se comparte; las copias tienen usuario propio **inactivo y sin clave** (como las del facturero):
+  solo la ficha original entra al portal del comprador;
+- un RUC que se suma al plan (`agregar_empresa`, `vincular_empresa`) recibe el directorio; si eso falla, el RUC se agrega
+  igual y se repite con el comando.
+- Todo va en la misma transacción que el guardado: si una copia falla, no se guarda nada.
+
+**Piloto.** `FPA_CLIENTES_COMPARTIDOS` = RUC de la empresa **titular** separados por coma («*» = todos los grupos). Vacío =
+nadie. Un RUC de adicional en la lista no habilita. Sin migraciones.
+
+**Comando.** `manage.py unificar_clientes_grupo --titular RUC [--informe f.csv] [--aplicar]`: por cada identificación gana
+la ficha de id mayor y se copia a todos los RUC; sin `--aplicar` solo informa. No borra nada.
+
+**Pantalla (para Codex).** El formulario de cliente (crear y editar) muestra, solo en el piloto, un aviso
+`.alert.alert-info[data-directorio-compartido="N"]` con el número de RUC del grupo. No hay más cambios de interfaz: la
+búsqueda de clientes en Ventas y Proformas no cambia porque cada RUC tiene su copia. Pulido visual libre; no quitar el
+atributo `data-directorio-compartido` (lo usan las pruebas).
+
+**Pruebas.** `tests/test_clientes_compartidos.py` (17): grupo y piloto, crear/editar (con cambio de identificación)/borrar,
+alta rápida desde Ventas, aviso, consumidor final, RUC nuevo en el plan, comando (simulación, aplicar, errores) y
+aislamiento por RLS. SQLite y PostgreSQL.
+
+**Simulación sobre los datos reales de pedestaltek (04/12, sin cambios):** 9 RUC, 40 clientes; 285 copias a crear, 25 fichas
+a actualizar, 50 iguales. El detalle (con datos de clientes) NO va en el repositorio: está en el hipervisor,
+`/root/entregas/facturaporaqui/clientes-compartidos/`.
+
+**Publicación (pendiente de aprobación):** desplegar la rama, añadir `FPA_CLIENTES_COMPARTIDOS=0993212164001` al env con
+respaldo, reiniciar, `unificar_clientes_grupo --titular 0993212164001 --aplicar`. Vuelta atrás: vaciar la variable y
+reiniciar (las copias creadas quedan como clientes normales de cada RUC; borrar las que no tengan uso, si se pide).
+
 ## Numeración en una pantalla e identidad por establecimiento (piloto), rama `fase/identidad-y-numeracion` sin publicar (Claude, 01/12/2026)
 
 Sustituye a «logo propio por punto de emisión» (rama `fase/logo-por-punto`, nunca publicada: su migración pos 0038 se reescribió). Decisiones de la propietaria del 01/12/2026. Encargo de pulido visual: [ENCARGO-CODEX-NUMERACION.md](ENCARGO-CODEX-NUMERACION.md). Los textos citados son exactos; los demás mensajes, en los diccionarios `MENSAJES` indicados (el JSON de estado los repite en `mensajes`).

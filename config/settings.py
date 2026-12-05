@@ -28,6 +28,9 @@ FPA_DISENO_FACTURA_PILOTO = env.list('FPA_DISENO_FACTURA_PILOTO', default=[])
 # del SRI» (RUC separados por coma; «*» = todas). Vacío = nadie: el asistente, «Otros comprobantes» y «Locales y puntos»
 # siguen como siempre (core/configuracion/numeracion.py).
 FPA_NUMERACION_PILOTO = env.list('FPA_NUMERACION_PILOTO', default=[])
+# Piloto del directorio de clientes compartido entre los RUC de un plan Multiempresa (RUC de la empresa TITULAR separados por
+# coma; «*» = todos los grupos). Vacío = nadie: cada RUC sigue con sus propios clientes (core/pos/clientes_compartidos.py).
+FPA_CLIENTES_COMPARTIDOS = env.list('FPA_CLIENTES_COMPARTIDOS', default=[])
 
 SECRET_KEY = env('SECRET_KEY')
 # Llaves Fernet de los secretos guardados en la base (core/tenancy/cifrado.py); la primera cifra, las demás descifran.

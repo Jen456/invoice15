@@ -579,6 +579,7 @@ def agregar_empresa(titular, usuario, datos, ahora=None):
             electronic_signature_key='', email_host_user='', email_host_password='')
         Membership.objects.create(user=usuario, company=empresa, group=Group.objects.get(name=ROLE_OWNER))
         EmpresaAdicional.objects.create(titular=titular, company=empresa, added_by=usuario, created_at=ahora)
+    _compartir_clientes(empresa)
     return empresa
 
 
@@ -604,7 +605,18 @@ def vincular_empresa(titular, usuario, empresa, ahora=None):
             raise ReglaPlan('Solo puedes agregar empresas que administras como Propietario, con un RUC distinto y que no '
                             'pertenezcan ya a un plan multiempresa.')
         EmpresaAdicional.objects.create(titular=titular, company=empresa, added_by=usuario, created_at=ahora)
+    _compartir_clientes(empresa)
     return empresa
+
+
+def _compartir_clientes(empresa):
+    """RUC recién sumado a un grupo que comparte clientes (piloto FPA_CLIENTES_COMPARTIDOS): recibe el directorio del grupo.
+    Si falla, el RUC queda agregado igual y se puede repetir con `manage.py unificar_clientes_grupo`."""
+    from core.pos import clientes_compartidos
+    try:
+        clientes_compartidos.copiar_directorio(empresa)
+    except Exception:
+        logger.exception('No se pudo copiar el directorio de clientes a la empresa %s', empresa.pk)
 
 
 def cancelar_por_usuario(pago):
