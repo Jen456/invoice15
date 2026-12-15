@@ -1881,7 +1881,7 @@ Verificación (14/12/2026, datos ficticios, SRI simulado):
   aprobadas, 0 fallos.
 - `manage.py check` sin incidencias; `makemigrations --check` sin cambios pendientes.
 - Navegador (vista previa local, escritorio 1440 px y móvil 390 px): 55 comprobaciones aprobadas y 0 errores de consola;
-  28 capturas reales en `capturas/cotizaciones-20261214/` (`LEEME.md` explica cada una; las dos marcas «mismo total» de
+  27 capturas reales en `capturas/cotizaciones-20261214/` (`LEEME.md` explica cada una; las dos marcas «mismo total» de
   `resultado.json` fueron un defecto del guion, ya corregido, no de la aplicación).
 
 Para Codex (visual, sin tocar contratos): botón de confirmación morado de SweetAlert en el aviso nuevo; tabla de líneas
