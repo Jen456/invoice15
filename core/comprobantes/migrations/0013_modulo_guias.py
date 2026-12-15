@@ -18,7 +18,7 @@ def forwards(apps, schema_editor):
     Module = apps.get_model('security', 'Module')
     if not Module.objects.exists() or Module.objects.filter(url=URL).exists():
         return
-    tipo = apps.get_model('security', 'ModuleType').objects.filter(name__in=('Comprobantes Electrónicos', 'Facturación')).first()
+    tipo = apps.get_model('security', 'ModuleType').objects.filter(name__in=('Comprobantes emitidos', 'Comprobantes Electrónicos', 'Facturación')).first()
     modulo = Module.objects.create(url=URL, name='Guías de remisión', icon='fas fa-truck', module_type=tipo,
                                    description='Guías de remisión electrónicas del traslado de lo vendido, emitidas desde las facturas')
     Permission = apps.get_model('auth', 'Permission')

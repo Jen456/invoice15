@@ -63,58 +63,60 @@ URL_VENTAS = '/pos/sale/admin/'
 
 
 class ErrorProforma(ValueError):
-    """Mensaje para el usuario. `campos` = errores por campo; `estado_http` 400/403/404/409/502; `url` adónde volver (GET)."""
+    """Mensaje para el usuario. `campos` = errores por campo; `estado_http` 400/403/404/409/502; `url` adónde volver (GET);
+    `codigo` identifica el caso cuando la pantalla lo trata aparte («ya_facturada»: lleva a la cotización y su factura)."""
 
-    def __init__(self, mensaje, campos=None, estado_http=400, url=None):
+    def __init__(self, mensaje, campos=None, estado_http=400, url=None, codigo=None):
         super().__init__(mensaje)
         self.mensaje = mensaje
         self.campos = campos or {}
         self.estado_http = estado_http
         self.url = url
+        self.codigo = codigo
 
 
 # Textos exactos, publicados también en el contrato de pantallas.
 MENSAJES = {
-    'no_existe': 'La proforma no existe.',
+    'no_existe': 'La cotización no existe.',
     'sin_permiso': 'Tu perfil no puede realizar esta acción.',
     'sin_opcion': 'No ha seleccionado ninguna opción',
-    'transicion': 'La proforma {numero} está {estado}: no se puede {accion}.',
-    'vencida': 'La proforma {numero} venció el {fecha}. Cambia la fecha de validez antes de {accion}.',
-    'no_editable': 'La proforma {numero} está {estado} y ya no se puede editar. Puedes duplicarla.',
-    'guardada': 'Proforma {numero} guardada.',
-    'vuelve_borrador': 'Proforma {numero} guardada. Volvió a borrador: envíala de nuevo a tu cliente.',
-    'duplicada': 'Se creó la proforma {numero}, copia de {origen}.',
-    'estado_cambiado': 'La proforma {numero} quedó {estado}.',
-    'enviada': 'Proforma {numero} enviada a {destinatarios}.',
-    'enviada_cambio': ('Proforma {numero} enviada a {destinatarios}, pero mientras salía el correo quedó {estado}: el envío '
+    'transicion': 'La cotización {numero} está {estado}: no se puede {accion}.',
+    'vencida': 'La cotización {numero} venció el {fecha}. Cambia la fecha de validez antes de {accion}.',
+    'no_editable': 'La cotización {numero} está {estado} y ya no se puede editar. Puedes duplicarla.',
+    'guardada': 'Cotización {numero} guardada.',
+    'vuelve_borrador': 'Cotización {numero} guardada. Volvió a borrador: envíala de nuevo a tu cliente.',
+    'duplicada': 'Se creó la cotización {numero}, copia de {origen}.',
+    'estado_cambiado': 'La cotización {numero} quedó {estado}.',
+    'enviada': 'Cotización {numero} enviada a {destinatarios}.',
+    'enviada_cambio': ('Cotización {numero} enviada a {destinatarios}, pero mientras salía el correo quedó {estado}: el envío '
                        'se registró y su estado no cambió.'),
-    'sin_correo': 'Escribe al menos un correo válido para enviar la proforma.',
+    'sin_correo': 'Escribe al menos un correo válido para enviar la cotización.',
     'correo_invalido': 'Este correo no es válido: {correo}.',
-    'demasiados_correos': 'Puedes enviar la proforma a un máximo de 5 correos.',
-    'limite_envios': 'Alcanzaste el límite de 60 envíos de proformas por hora. Inténtalo más tarde.',
-    'correo_fallo': 'No se pudo enviar la proforma {numero} ({detalle}). Revisa el correo de la empresa e inténtalo de nuevo.',
+    'demasiados_correos': 'Puedes enviar la cotización a un máximo de 5 correos.',
+    'limite_envios': 'Alcanzaste el límite de 60 envíos de cotizaciones por hora. Inténtalo más tarde.',
+    'correo_fallo': 'No se pudo enviar la cotización {numero} ({detalle}). Revisa el correo de la empresa e inténtalo de nuevo.',
     'mensaje_largo': 'El mensaje admite hasta 1000 caracteres.',
-    'eliminar_no': 'Solo se elimina un borrador que nunca se envió. Anula la proforma en su lugar.',
-    'eliminada': 'Proforma {numero} eliminada.',
-    'ya_facturada': 'La proforma {numero} ya se facturó con la factura {factura}.',
-    'no_facturable': ('La proforma {numero} está {estado}: solo se facturan las proformas enviadas y vigentes, '
+    'eliminar_no': 'Solo se elimina un borrador que nunca se envió. Anula la cotización en su lugar.',
+    'eliminada': 'Cotización {numero} eliminada.',
+    'ya_facturada': 'La cotización {numero} ya se facturó con la factura {factura}.',
+    'no_facturable': ('La cotización {numero} está {estado}: solo se facturan las cotizaciones enviadas y vigentes, '
                       'o las aceptadas.'),
-    'solo_factura': 'Una proforma se convierte en una factura electrónica (01), no en un ticket.',
-    'sin_lineas_facturables': 'Ningún producto de la proforma {numero} se puede facturar ahora (sin stock o eliminado).',
-    'facturar_sin_permiso': 'Tu perfil no puede facturar proformas.',
-    'total_maximo': 'El total de la proforma supera USD 9.999.999,99.',
+    'solo_factura': 'Una cotización se convierte en una factura electrónica (01), no en un ticket.',
+    'sin_lineas_facturables': 'Ningún producto de la cotización {numero} se puede facturar ahora (sin stock o eliminado).',
+    'facturar_sin_permiso': 'Tu perfil no puede facturar cotizaciones.',
+    'total_maximo': 'El total de la cotización supera USD 9.999.999,99.',
     'revisa': 'Revisa los datos marcados.',
-    'pdf_fallo': 'No se pudo generar el PDF de la proforma {numero}. Inténtalo de nuevo.',
+    'pdf_fallo': 'No se pudo generar el PDF de la cotización {numero}. Inténtalo de nuevo.',
     # Factura en borrador («Convertir en factura»)
-    'con_borrador': ('La proforma {numero} tiene una factura en borrador sin emitir: emítela o descártala antes de '
+    'con_borrador': ('La cotización {numero} tiene una factura en borrador sin emitir: emítela o descártala antes de '
                      '{accion}.'),
-    'sin_borrador': 'La proforma {numero} no tiene una factura en borrador.',
-    'borrador_no_existe': 'La factura en borrador ya no existe: se emitió o se descartó. Vuelve a la proforma.',
-    'borrador_creado': ('Se creó la factura en borrador de la proforma {numero}. Revísala y pulsa «Emitir factura» para '
+    'sin_borrador': 'La cotización {numero} no tiene una factura en borrador.',
+    'borrador_no_existe': 'La factura en borrador ya no existe: se emitió o se descartó. Vuelve a la cotización.',
+    'borrador_creado': ('Se creó la factura en borrador de la cotización {numero}. Revísala y pulsa «Emitir factura» para '
                         'enviarla al SRI.'),
-    'borrador_abierto': 'La proforma {numero} ya tiene una factura en borrador: se abre esa misma.',
+    'borrador_abierto': 'La cotización {numero} ya tiene una factura en borrador: se abre esa misma.',
     'borrador_guardado': 'Factura en borrador guardada. No se envió nada al SRI.',
-    'borrador_descartado': 'Se descartó la factura en borrador de la proforma {numero}: sigue {estado}.',
+    'borrador_descartado': 'Se descartó la factura en borrador de la cotización {numero}: sigue {estado}.',
     'info_adicional': 'La información adicional admite hasta 15 campos de 300 caracteres como máximo.',
     'plazo_credito': 'Indica la fecha de plazo del crédito (AAAA-MM-DD).',
     'vencimiento_pasado': 'La fecha de plazo del crédito ({fecha}) ya pasó: elige una fecha desde hoy.',
@@ -131,12 +133,12 @@ CAMPOS = {
     'cliente_telefono': 'Usa de 7 a 20 dígitos (puede llevar +, espacios, guiones o paréntesis).',
     'cliente_direccion': 'La dirección admite hasta 500 caracteres.',
     'fecha': 'La fecha no es válida o es futura.',
-    'valida_hasta': 'La validez debe ir de la fecha de la proforma hasta 365 días después.',
+    'valida_hasta': 'La validez debe ir de la fecha de la cotización hasta 365 días después.',
     'forma_pago_sugerida': 'Elige una forma de pago de la lista.',
     'medio_pago_sugerido': 'Elige un medio de pago de la lista.',
     'condiciones': 'Las condiciones admiten hasta 2000 caracteres.',
     'lineas': 'Agrega al menos un producto.',
-    'lineas_max': 'Una proforma admite hasta 200 líneas.',
+    'lineas_max': 'Una cotización admite hasta 200 líneas.',
 }
 
 # Errores por línea: {indice (desde 0, en el orden enviado), campo, texto}.
@@ -153,17 +155,17 @@ LINEAS = {
 AVISOS = {
     'emitir': 'Al guardar se emite la factura y se envía al SRI. Revisa el cliente, los productos y la forma de pago.',
     'producto_eliminado': 'La línea «{descripcion}» no se cargó: el producto ya no existe.',
-    'sin_stock': 'No se cargó «{nombre}»: no tiene stock (la proforma pedía {cant}).',
-    'stock_parcial': '«{nombre}»: hay {stock} en stock y la proforma pedía {cant}; se cargaron {stock}.',
+    'sin_stock': 'No se cargó «{nombre}»: no tiene stock (la cotización pedía {cant}).',
+    'stock_parcial': '«{nombre}»: hay {stock} en stock y la cotización pedía {cant}; se cargaron {stock}.',
     'tarifa_cambiada': '«{nombre}»: el IVA cambió de {antes} a {ahora}; la factura usa la tarifa actual.',
-    'precio_distinto': '«{nombre}»: se usa el precio de la proforma (USD {precio}) y no el actual (USD {actual}).',
-    'prospecto': 'La proforma es para un prospecto: registra al cliente antes de emitir.',
-    'pruebas': ('La empresa está en PRUEBAS: la factura no tendrá validez tributaria y la proforma quedará facturada con '
+    'precio_distinto': '«{nombre}»: se usa el precio de la cotización (USD {precio}) y no el actual (USD {actual}).',
+    'prospecto': 'La cotización es para un prospecto: registra al cliente antes de emitir.',
+    'pruebas': ('La empresa está en PRUEBAS: la factura no tendrá validez tributaria y la cotización quedará facturada con '
                 'ella. Para volver a cotizar, duplícala.'),
     # Factura en borrador
     'borrador': ('Factura en borrador: todavía no se envió nada al SRI ni se usó número, cupo o stock. Revisa los datos y '
                  'pulsa «Emitir factura» para emitirla.'),
-    'notas_recortadas': ('Las condiciones de la proforma pasan a «Notas» en la información adicional, que admite 300 '
+    'notas_recortadas': ('Las condiciones de la cotización pasan a «Notas» en la información adicional, que admite 300 '
                          'caracteres: revisa el texto recortado.'),
     'stock_borrador': ('«{nombre}»: el borrador tiene {cant} y hay {stock} en stock. La factura no se emite hasta que haya '
                        'stock suficiente o cambies la cantidad.'),
@@ -172,9 +174,9 @@ AVISOS = {
     'tarifa_revisada': '«{nombre}»: esta factura usa IVA {elegida}; el catálogo tiene {catalogo} y no cambia.',
 }
 
-AVISO_EDITAR_ENVIADA = 'Al guardar, la proforma vuelve a borrador y tendrás que enviarla de nuevo.'
+AVISO_EDITAR_ENVIADA = 'Al guardar, la cotización vuelve a borrador y tendrás que enviarla de nuevo.'
 AVISO_FACTURA_PENDIENTE = ('La factura {numero} está «{estado}»: corrígela o reenvíala desde «Facturas emitidas». Si la '
-                           'eliminas, la proforma vuelve a su estado anterior («Aceptada» o «Enviada»).')
+                           'eliminas, la cotización vuelve a su estado anterior («Aceptada» o «Enviada»).')
 AVISO_FACTURA_EN_PROCESO = ('La factura {numero} está «{estado}»: consulta su autorización desde «Facturas emitidas»; '
                             'mientras tanto no se puede eliminar.')
 AVISO_FACTURA_PRUEBAS = 'Factura emitida en el ambiente de PRUEBAS: sin validez tributaria.'
@@ -880,7 +882,7 @@ def _error_ya_facturada(p):
     from core.pos.models import Sale
     factura = Sale.all_companies.filter(pk=p.venta_id).values_list('voucher_number_full', flat=True).first() or ''
     return ErrorProforma(MENSAJES['ya_facturada'].format(numero=p.numero_completo, factura=factura), estado_http=409,
-                         url=_url_ver(p.pk))
+                         url=_url_ver(p.pk), codigo='ya_facturada')
 
 
 def _error_no_facturable(p, hoy=None):

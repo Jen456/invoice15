@@ -27,7 +27,7 @@
             {% with b=proforma.borrador_factura %}{% if b %}
                 <div class="alert alert-secondary fp-borrador-factura" role="status">
                     <p class="mb-1"><b>Factura en borrador sin emitir</b>{% if b.actualizado_por %} · guardada por {{ b.actualizado_por }}{% endif %}. Todavía no se envió nada al SRI ni se usó número, cupo o stock.</p>
-                    <p class="mb-0"><a href="{{ b.url }}">Continuar la factura en borrador</a> · para editar, rechazar o anular la proforma, primero descarta el borrador.</p>
+                    <p class="mb-0"><a href="{{ b.url }}">Continuar la factura en borrador</a> · para editar, rechazar o anular la cotización, primero descarta el borrador.</p>
                 </div>
             {% endif %}{% endwith %}
             <div class="row">
@@ -42,7 +42,7 @@
                     </dl>
                 </div>
                 <div class="col-lg-6">
-                    <h4 class="h6 text-uppercase text-muted">Proforma</h4>
+                    <h4 class="h6 text-uppercase text-muted">Cotización</h4>
                     <dl class="row mb-3">
                         <dt class="col-sm-5">Fecha</dt><dd class="col-sm-7">{{ p.fecha|date:"d/m/Y" }}</dd>
                         <dt class="col-sm-5">Válida hasta</dt><dd class="col-sm-7">{{ p.valida_hasta|date:"d/m/Y" }}{% if proforma.dias_para_vencer is not None %} ({{ proforma.dias_para_vencer }} días){% endif %}</dd>
@@ -58,7 +58,7 @@
             </div>
             <div class="table-responsive">
                 <table class="table table-bordered table-sm" id="fp-lineas">
-                    <caption class="sr-only">Líneas de la proforma</caption>
+                    <caption class="sr-only">Líneas de la cotización</caption>
                     <thead><tr><th scope="col">Código</th><th scope="col">Descripción</th><th scope="col">IVA</th><th scope="col" class="text-right">Cant.</th>{% if precios_con_iva %}<th scope="col" class="text-right">P. unit. con IVA</th><th scope="col" class="text-right">Descuento</th><th scope="col" class="text-right">Total con IVA</th>{% else %}<th scope="col" class="text-right">P. unitario</th><th scope="col" class="text-right">Descuento</th><th scope="col" class="text-right">Total</th>{% endif %}</tr></thead>
                     <tbody>
                     {% for l in lineas %}

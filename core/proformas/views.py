@@ -39,6 +39,8 @@ def responder(atender):
         datos = {'error': e.mensaje}
         if e.campos:
             datos['campos'] = e.campos
+        if e.codigo and e.url:   # p. ej. «ya_facturada»: la pantalla lleva a la cotización, que enlaza su factura
+            datos.update(codigo=e.codigo, url=e.url)
         return JsonResponse(datos, status=e.estado_http)
     except Exception:  # noqa: BLE001 - se registra; el usuario recibe un texto genérico
         logger.exception('Falló una acción de proformas')
@@ -69,7 +71,7 @@ class ProformaListView(GroupPermissionMixin, TemplateView):
         ctx = sv.contexto_de_peticion(self.request)
         puede_crear = 'add_proforma' in ctx['permisos'] and not ctx['plan_vencido']
         context.update({
-            'title': 'Proformas', 'list_url': URL_LISTA, 'puede_crear': puede_crear,
+            'title': 'Cotizaciones', 'list_url': URL_LISTA, 'puede_crear': puede_crear,
             'create_url': f'{URL_LISTA}add/' if puede_crear else None,
             'estados': Proforma.ESTADOS_VISIBLES, 'solo_consulta': ctx['plan_vencido'],
             'mensaje_plan': mensaje_de_bloqueo(estado_de_peticion(self.request)) if ctx['plan_vencido'] else None,
@@ -167,7 +169,7 @@ class ProformaCreateView(BusquedasMixin, GroupPermissionMixin, TemplateView):
     permission_required = 'add_proforma'
 
     def get_context_data(self, **kwargs):
-        return self.contexto_editor(super().get_context_data(**kwargs), 'Nueva proforma', 'add')
+        return self.contexto_editor(super().get_context_data(**kwargs), 'Nueva cotización', 'add')
 
     def post(self, request, *args, **kwargs):
         return responder(lambda: self.atender(request, request.POST.get('action', '')))
@@ -199,7 +201,7 @@ class ProformaUpdateView(BusquedasMixin, GroupPermissionMixin, TemplateView):
 
     def get_context_data(self, **kwargs):
         p = sv.obtener(self.proforma.pk)
-        context = self.contexto_editor(super().get_context_data(**kwargs), f'Editar proforma {p.numero_completo}', 'edit',
+        context = self.contexto_editor(super().get_context_data(**kwargs), f'Editar cotización {p.numero_completo}', 'edit',
                                        sv.detalle(p, **sv.contexto_de_peticion(self.request)))
         context['aviso_estado'] = sv.AVISO_EDITAR_ENVIADA if p.estado == 'enviada' else None
         return context
@@ -228,7 +230,7 @@ class ProformaDetailView(GroupPermissionMixin, TemplateView):
         except sv.ErrorProforma:
             raise Http404(sv.MENSAJES['no_existe'])
         lineas = list(p.detalles.all())
-        context.update({'title': f'Proforma {p.numero_completo}', 'list_url': URL_LISTA, 'p': p, 'lineas': lineas,
+        context.update({'title': f'Cotización {p.numero_completo}', 'list_url': URL_LISTA, 'p': p, 'lineas': lineas,
                         'impuestos': impuestos_por_tarifa(lineas),
                         # Precios con IVA: líneas con precio y total con IVA (como el PDF); las anteriores, como siempre.
                         'precios_con_iva': bool(lineas) and all(l.precio_con_iva is not None for l in lineas),
@@ -250,7 +252,7 @@ class ProformaDeleteView(GroupPermissionMixin, TemplateView):
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-        context.update({'title': f'Eliminar la proforma {self.proforma.numero_completo}', 'list_url': URL_LISTA,
+        context.update({'title': f'Eliminar la cotización {self.proforma.numero_completo}', 'list_url': URL_LISTA,
                         'object': self.proforma})
         return context
 

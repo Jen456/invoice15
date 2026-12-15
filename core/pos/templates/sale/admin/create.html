@@ -22,12 +22,12 @@
 {% block form_fields %}
     {% if proforma_facturar %}
         <div class="alert alert-info fp-proforma-aviso" role="status">
-            <p class="mb-1"><b>Facturando la proforma {{ proforma_facturar.numero }} (total USD {{ proforma_facturar.total }})</b></p>
+            <p class="mb-1"><b>Facturando la cotización {{ proforma_facturar.numero }} (total USD {{ proforma_facturar.total }})</b></p>
             {% if proforma_borrador %}<p class="mb-1 fp-borrador-estado">Factura en borrador · total USD {{ proforma_borrador.totales.total }}. «Emitir factura» es lo único que la envía al SRI.</p>{% endif %}
             <ul class="mb-1 pl-3">
                 {% for aviso in proforma_avisos %}<li>{{ aviso }}</li>{% endfor %}
             </ul>
-            <a href="{{ proforma_facturar.url_ver }}" class="alert-link">Volver a la proforma</a>
+            <a href="{{ proforma_facturar.url_ver }}" class="alert-link">Volver a la cotización</a>
         </div>
         <input type="hidden" name="proforma_id" value="{{ proforma_facturar.id }}">
         {% if proforma_borrador %}<input type="hidden" name="borrador_id" value="{{ proforma_borrador.id }}">{% endif %}

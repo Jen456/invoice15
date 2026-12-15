@@ -92,7 +92,7 @@ var fpAcciones = {
         }
         if (accion === 'rechazar' || accion === 'anular') {
             $('#fp-modal-motivo').data('accion', accion);
-            $('#fp-modal-motivo .fp-titulo-motivo').text(accion === 'anular' ? 'Anular la proforma' : 'Marcar rechazada la proforma');
+            $('#fp-modal-motivo .fp-titulo-motivo').text(accion === 'anular' ? 'Anular la cotización' : 'Marcar rechazada la cotización');
             $('#fp-modal-motivo .fp-numero').text(p.numero);
             $('#fp-motivo').val('');
             $('#fp-modal-motivo').modal('show');
@@ -119,6 +119,14 @@ var fpAcciones = {
                 },
                 error: function (jqXHR) {
                     fpAcciones.convirtiendo = false;
+                    var datos = jqXHR.responseJSON || {};
+                    if (datos.codigo === 'ya_facturada' && datos.url) {
+                        // Ya facturada desde otra pestaña u otro usuario: no se crea nada; se avisa y se abre la
+                        // cotización, que muestra la factura vinculada.
+                        Swal.fire({icon: 'info', title: 'No se creó otra factura', text: datos.error, confirmButtonText: 'Ver la cotización'})
+                            .then(function () { location.href = datos.url; });
+                        return;
+                    }
                     fpAcciones.error(jqXHR);
                 },
                 complete: function () { $.LoadingOverlay('hide'); }
@@ -127,9 +135,9 @@ var fpAcciones = {
         }
         var texto = {
             duplicar: 'Se creará un borrador nuevo con la fecha de hoy. ¿Continuar?',
-            marcar_enviada: '¿Marcar la proforma como enviada al cliente?',
-            aceptar: '¿Marcar la proforma como aceptada por el cliente?',
-            descartar_borrador: 'Se borrará la factura en borrador (no se envió nada al SRI). La proforma queda como está. ¿Continuar?'
+            marcar_enviada: '¿Marcar la cotización como enviada al cliente?',
+            aceptar: '¿Marcar la cotización como aceptada por el cliente?',
+            descartar_borrador: 'Se borrará la factura en borrador (no se envió nada al SRI). La cotización queda como está. ¿Continuar?'
         }[accion];
         if (!texto) {
             return;

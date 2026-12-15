@@ -191,3 +191,14 @@
 - **Prueba de concurrencia PG:** `tests/test_zz_proformas_concurrencia_pg.py` conserva el nombre del §7.4. En la suite PG completa corre antes que `test_zz_secuencias…`, `test_zz_ventas_borrado…` y `test_zzz_importacion…`, y todas pasan.
 - **Tras cada fusión:** un solo nodo hoja por app, `makemigrations --check --dry-run` sin cambios, `migrate` desde una base vacía y la suite completa en SQLite y PostgreSQL.
 - **Despliegue (cuando se autorice; ahora no):** respaldo antes de migrar, en la ventana habitual, con el servicio y el temporizador del SRI detenidos. Las tres migraciones van juntas en el mismo `migrate`.
+
+---
+
+## 6. `proformas/0006_cotizaciones_en_comprobantes` (14/12/2026, rama `fase/cotizaciones-en-comprobantes`, sin publicar)
+
+- **Qué hace:** solo menú. Llama a `organizar_menu` y `sync_roles`: renombra el grupo «Comprobantes Electrónicos» a «Comprobantes emitidos» (mismo id), mueve `/proformas/` a ese grupo como «Cotizaciones» (orden 1), reordena las demás opciones (2 a 8) y borra el grupo «Cotizaciones» si queda vacío. En una base sin instalar no hace nada.
+- **Qué no toca:** ningún documento ni dato de negocio; el módulo conserva id, URL, permisos y los roles que lo ven.
+- **Vuelta** (`migrate proformas 0005_precios_con_iva`): restaura «Comprobantes Electrónicos», el orden anterior (1 a 7) y el grupo «Cotizaciones» (icono `fas fa-file-alt`, orden 15) con el módulo «Proformas». El grupo recreado tiene otro id; nada lo referencia salvo su módulo.
+- **Pruebas:** `tests/test_cotizaciones_en_comprobantes.py::TestMenu` (ida, vuelta e ida conservando ids, permisos y roles; grupo con otros módulos no se borra) y `tests/test_migracion_proformas.py::test_0003_en_una_instalacion_existente` (`migrate`, `start_installation`, `migrate proformas zero`, `migrate`).
+- `core/comprobantes/migrations/0013_modulo_guias.py` busca ahora el grupo por cualquiera de sus nombres, para que una base nueva migre igual.
+

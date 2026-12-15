@@ -10,17 +10,15 @@ implementado.
 
 # (nombre del grupo, icono —único—, orden, [(url, nombre visible, orden)])
 ESTRUCTURA = (
-    ('Comprobantes Electrónicos', 'fas fa-file-invoice', 10, (
-        ('/pos/sale/admin/', 'Facturas emitidas', 1),
-        ('/pos/credit/note/admin/', 'Notas de crédito', 2),
-        ('/comprobantes/retenciones/', 'Retenciones emitidas', 3),
-        ('/comprobantes/notas-debito/', 'Notas de débito', 4),
-        ('/comprobantes/guias/', 'Guías de remisión', 5),
-        ('/comprobantes/liquidaciones/', 'Liquidaciones de compra', 6),
-        ('/pos/voucher/errors/', 'Errores de comprobantes', 7),
-    )),
-    ('Cotizaciones', 'fas fa-file-alt', 15, (
-        ('/proformas/', 'Proformas', 1),
+    ('Comprobantes emitidos', 'fas fa-file-invoice', 10, (
+        ('/proformas/', 'Cotizaciones', 1),   # sin validez tributaria; se convierten en factura (core/proformas)
+        ('/pos/sale/admin/', 'Facturas emitidas', 2),
+        ('/pos/credit/note/admin/', 'Notas de crédito', 3),
+        ('/comprobantes/retenciones/', 'Retenciones emitidas', 4),
+        ('/comprobantes/notas-debito/', 'Notas de débito', 5),
+        ('/comprobantes/guias/', 'Guías de remisión', 6),
+        ('/comprobantes/liquidaciones/', 'Liquidaciones de compra', 7),
+        ('/pos/voucher/errors/', 'Errores de comprobantes', 8),
     )),
     ('Clientes y promociones', 'fas fa-user-friends', 20, (
         ('/pos/client/', 'Clientes', 1),
@@ -75,7 +73,10 @@ ESTRUCTURA = (
     ('Seguridad', 'fas fa-lock', 90, ()),
 )
 # Grupos antiguos que se renombran (conservan su id y sus módulos que no se mueven)
-RENOMBRAR = {'Facturación': 'Comprobantes Electrónicos'}
+RENOMBRAR = {'Facturación': 'Comprobantes emitidos', 'Comprobantes Electrónicos': 'Comprobantes emitidos'}
+# Grupos que ya no están en ESTRUCTURA: se borran solo si quedaron sin módulos («Cotizaciones» era el grupo propio de
+# /proformas/ hasta proformas 0006; ahora es una opción de «Comprobantes emitidos»).
+RETIRADOS = ('Cotizaciones',)
 
 # Módulos que organizar_menu crea si faltan: (app, url, icono, descripción, codenames de la app). El nombre visible, el
 # grupo y el orden salen de ESTRUCTURA.
@@ -158,7 +159,8 @@ def _sin_migrar(apps, app, permisos):
 def organizar_menu(ModuleType, Module, Permission, apps=None):
     nombres = {url: (nombre, orden) for _, _, _, modulos in ESTRUCTURA for url, nombre, orden in modulos}
     for antiguo, nuevo in RENOMBRAR.items():
-        ModuleType.objects.filter(name=antiguo).exclude(name=nuevo).update(name=nuevo)
+        if not ModuleType.objects.filter(name=nuevo).exists():   # el nombre es único: nunca dos grupos con el nuevo
+            ModuleType.objects.filter(name=antiguo).update(name=nuevo)
     tipos = {}
     for nombre, icono, orden, _ in ESTRUCTURA:
         tipo = ModuleType.objects.filter(name=nombre).first()
@@ -179,3 +181,4 @@ def organizar_menu(ModuleType, Module, Permission, apps=None):
     for nombre, _, _, modulos in ESTRUCTURA:
         for url, visible, orden in modulos:
             Module.objects.filter(url=url).update(name=visible, orden=orden, module_type=tipos[nombre])
+    ModuleType.objects.filter(name__in=RETIRADOS, module__isnull=True).delete()

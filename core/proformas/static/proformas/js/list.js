@@ -45,6 +45,11 @@ var fpLista = {
                 {
                     data: 'venta.numero', defaultContent: '', render: $.fn.dataTable.render.text(),
                     createdCell: function (td, dato, p) {
+                        if (p.venta && p.venta.url_factura) {
+                            // Vínculo con la factura que salió de esta cotización (el número va como texto).
+                            $(td).empty().append($('<a target="_blank" rel="noopener" class="fp-factura-vinculada">')
+                                .attr('href', p.venta.url_factura).attr('title', 'Ver la factura ' + p.venta.numero).text(p.venta.numero));
+                        }
                         if (p.venta && p.venta.sin_validez_tributaria) {
                             $(td).append(' ').append($('<span class="badge badge-warning">').text('PRUEBAS · sin validez tributaria'));
                         }

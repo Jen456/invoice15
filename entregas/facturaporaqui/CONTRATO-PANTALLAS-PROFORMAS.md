@@ -9,6 +9,13 @@
 > pendiente en `HANDOFF.md`, salvo su publicación: está en «Pendiente para Codex — diseño de la fase contable» y en
 > «Notas entre agentes — fase contable integrada (Claude → Codex)», no en una sección propia.
 
+> **Cambios del 14/12/2026 (rama `fase/cotizaciones-en-comprobantes`, sin publicar).** El documento visible se llama
+> «cotización»: donde este contrato cita un texto de pantalla o un mensaje con «proforma», el código dice ahora
+> «cotización» (mismo código de mensaje y mismo HTTP). Siguen diciendo «Proforma» el PDF, el correo y el campo adicional
+> de la factura (pendiente de decisión). Rutas, acciones, campos, identificadores, permisos y auditoría no cambian.
+> El menú es el del apartado 9. `ya_facturada` en `action=convertir` responde 409 con `{error, codigo: "ya_facturada", url}`.
+> La columna «Factura» de la lista es un enlace `a.fp-factura-vinculada`.
+
 Este documento describe **lo que hace el código de la rama**, pantalla por pantalla, para que Codex haga el diseño sin romper nada y para que la propietaria vea cómo funciona. Parte de la sección 6 de su especificación interna de trabajo (no publicada) y de las decisiones del 28/10/2026, pero manda el código: cuando no coinciden, se describe el código y la diferencia queda anotada en la pantalla y en el apartado F. El integrador lo publicará en `HANDOFF.md` como «Notas entre agentes — contrato de Proformas (Claude → Codex)».
 
 Cada ruta, nombre de campo, identificador y mensaje se tomó del código de la rama y se comprobó con `grep`.
@@ -170,7 +177,7 @@ Las acciones con POST se envían siempre a `/proformas/` (`fpAcciones.config.url
 | 6 | PDF A4 | `/proformas/pdf/<pk>/` | `proforma_pdf` | `ProformaPdfView` | `templates/proformas/pdf.html` | Nueva |
 | 7 | Enviar por correo (modal de la lista y de la ficha) | POST `/proformas/`, `action=enviar_correo` | `proforma_list` | `ProformaListView` | `templates/proformas/_modales.html` y `templates/proformas/correo.txt` | Nueva |
 | 8 | Facturar en la pantalla de venta | `/pos/sale/admin/add/?proforma=<pk>` | `sale_admin_create` | `SaleCreateView` | `core/pos/templates/sale/admin/create.html` | Modificada |
-| 9 | Menú | grupo «Cotizaciones» | — | — | — | Modificado |
+| 9 | Menú | «Cotizaciones» en «Comprobantes emitidos» | — | — | — | Modificado |
 
 **Estáticos:** `core/proformas/static/proformas/js/acciones.js` (común a la lista y la ficha), `list.js`, `detalle.js` y `form.js`. En la venta, `core/pos/static/sale/admin/js/form.js` (`sale.cargarProforma`).
 
@@ -638,7 +645,7 @@ El número va en `.fp-numero` del título.
 
 ## 9. Menú
 
-- Grupo «Cotizaciones» (icono `fas fa-file-alt`, orden 15, después de «Comprobantes Electrónicos») con el módulo «Proformas» (`/proformas/`, icono `fas fa-file-contract`, orden 1, descripción «Cotizaciones sin validez tributaria que se convierten en factura»). Decisión 1.
+- Desde el 14/12/2026 (proformas 0006): módulo **«Cotizaciones»** (`/proformas/`, icono `fas fa-file-contract`, orden 1) dentro del grupo **«Comprobantes emitidos»** (antes «Comprobantes Electrónicos»; mismo icono `fas fa-calculator` y orden 10). Antes: grupo propio «Cotizaciones» (icono `fas fa-file-alt`, orden 15) con el módulo «Proformas».
 - Lo ven Propietario, Administrador, Vendedor, Contador y Consulta. El Cliente no.
 - Con el plan gratuito lleva el candado del menú.
 - La landing sigue igual: esta rama no la toca.
