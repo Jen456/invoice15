@@ -76,7 +76,9 @@ DEL_RECORRIDO = [('contabilidad', '0017_funciones_libro_search_path'), ('contabi
                  ('tenancy', '0016_acciones_asientos')]
 # Cierre comercial: «Cotizaciones» dentro de «Comprobantes emitidos» (solo datos del menú; no agrega columnas).
 DE_COTIZACIONES = [('proformas', '0006_cotizaciones_en_comprobantes')]
-DE_ESTA_ENTREGA = DEL_BLOQUE_1 + DEL_CORTE_1 + DEL_RECORRIDO + DE_COTIZACIONES   # 19: todas las que faltan publicar
+# Cierre comercial: cartera (clave del pago a proveedores, anulable, e índices de vencimientos con saldo).
+DE_CARTERA = [('pos', '0039_cc_cartera')]
+DE_ESTA_ENTREGA = DEL_BLOQUE_1 + DEL_CORTE_1 + DEL_RECORRIDO + DE_COTIZACIONES + DE_CARTERA   # 20: todas las que faltan publicar
 # Las de tablas que ya existían en e0f2902. clase y auxiliar de contabilidad_cuenta van en una tabla que nace en el bloque 1
 # (sin publicar): las vigila, con el bloque 1 como base, la prueba de los bloques 2 a 6 de más abajo.
 NO_NULAS_AGREGADAS = {('importacion_documentoimportado', 'ultima_consulta_mensaje'),
