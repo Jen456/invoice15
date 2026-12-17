@@ -422,6 +422,19 @@ def _no_se_reenvia_guia(guia):
     return ''
 
 
+def _destinatario(comprobante):
+    """Quien recibe el comprobante por correo, con la forma de un cliente de ventas (send_email_invoice, user.names,
+    user.email): el cliente de la factura o de la nota de crédito, o el de get_destinatario() en los adicionales."""
+    if comprobante._meta.model_name == 'creditnote':
+        return comprobante.sale.client
+    if hasattr(comprobante, 'get_destinatario'):
+        # Comprobantes adicionales (retención…): el destinatario no es un cliente de ventas.
+        from types import SimpleNamespace
+        nombre, correo, enviar = comprobante.get_destinatario()
+        return SimpleNamespace(send_email_invoice=enviar, user=SimpleNamespace(names=nombre, email=correo))
+    return comprobante.client
+
+
 def _despues_de_autorizar(comprobante):
     """RIDE, nota de crédito sobre la factura, señal comprobante_autorizado y correo.
 
@@ -439,14 +452,7 @@ def _despues_de_autorizar(comprobante):
     if comprobante._meta.model_name == 'creditnote':
         from core.pos.notas_credito import actualizar_factura
         actualizar_factura(comprobante.sale_id)
-        cliente = comprobante.sale.client
-    elif hasattr(comprobante, 'get_destinatario'):
-        # Comprobantes adicionales (retención…): el destinatario no es un cliente de ventas.
-        from types import SimpleNamespace
-        nombre, correo, enviar = comprobante.get_destinatario()
-        cliente = SimpleNamespace(send_email_invoice=enviar, user=SimpleNamespace(names=nombre, email=correo))
-    else:
-        cliente = comprobante.client
+    cliente = _destinatario(comprobante)
     # Ajustes de otros módulos (cuentas por cobrar y por pagar…), ya con el RIDE y la factura de la nota actualizados.
     # Un receptor que falla queda en «Errores de comprobantes»: el comprobante sigue autorizado y el correo sale igual.
     for receptor, resultado in comprobante_autorizado.send_robust(sender=type(comprobante), comprobante=comprobante):
@@ -469,6 +475,48 @@ def emitir(comprobante):
     if resultado.get('resp') and comprobante.status in AUTORIZADOS:
         resultado['print_url'] = comprobante.get_pdf_authorized()
     return resultado
+
+
+def reenviar_correo(comprobante):
+    """Reenvío explícito del XML autorizado y el RIDE a su destinatario (acción del listado). No consulta ni envía nada
+    al SRI y no cambia el comprobante: solo marca «enviada por correo» si el correo sale (SRI.notify_by_email, que
+    también rechaza los anulados en el SRI y los que aún no tienen XML autorizado y RIDE)."""
+    from core.pos.utilities.sri import SRI
+    if comprobante.status not in AUTORIZADOS:
+        return {'resp': False, 'error': f'Solo se reenvían por correo los comprobantes autorizados por el SRI; '
+                                        f'{_la(comprobante)} está «{comprobante.get_status_display()}».'}
+    return SRI().notify_by_email(instance=comprobante, company=comprobante.company, client=_destinatario(comprobante))
+
+
+CON_ERROR = (DEVUELTA, NO_AUTORIZADA, SECUENCIAL_REGISTRADO)
+
+
+def _causa(registro):
+    """Texto de un registro de «Errores de comprobantes»: los mensajes del SRI o el detalle guardado."""
+    detalle = registro.get('error') if isinstance(registro, dict) else registro
+    if isinstance(detalle, dict):
+        try:
+            return _texto_mensajes(detalle.get('errors') or [])
+        except (KeyError, TypeError):
+            pass
+    return str(detalle or 'sin detalle')[:500]
+
+
+def ultimos_errores(comprobantes):
+    """{pk: causa} del último error registrado de cada comprobante devuelto, no autorizado o con el secuencial ya
+    registrado, en UNA consulta para todo el listado. Los errores se guardan por número, secuencia y ambiente
+    (_registrar_error); la consulta va por el gestor de la empresa activa."""
+    from core.pos.models import VoucherErrors
+    claves = {(c.receipt_id, c.voucher_number_full, c.environment_type): c.pk for c in comprobantes if c.status in CON_ERROR}
+    if not claves:
+        return {}
+    causas = {}
+    for e in (VoucherErrors.objects.filter(receipt_id__in={k[0] for k in claves}, reference__in={k[1] for k in claves})
+              .order_by('-id').values_list('receipt_id', 'reference', 'environment_type', 'errors')):
+        pk = claves.get(e[:3])
+        if pk is not None and pk not in causas:
+            causas[pk] = _causa(e[3])
+    return causas
 
 
 def consultar_pendientes(limite=200):

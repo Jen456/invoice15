@@ -84,6 +84,29 @@ def retenciones_autorizadas(compra):
 # Fuera de este módulo (Compras, Ventas) el catálogo se consulta solo con estas dos funciones: hay una fila por
 # vigencia de cada (impuesto, código), y la que vale es la que cubre `fecha`.
 
+def codigos_de_la_ultima(compra, sustento, fecha=None):
+    """([{'codigo': pk}], retención) con los códigos de la última retención autorizada y no anulada en el SRI al proveedor de
+    la compra, en su fila vigente en `fecha` (hoy). Solo son valores iniciales del formulario, para no volver a elegirlos:
+    el cálculo, la vigencia y la huella de lo revisado no cambian. Sin IVA en el sustento no se sugiere la retención de IVA.
+    ([], None) si no hay retención anterior o ninguno de sus códigos sigue vigente."""
+    fecha = fecha or timezone.localdate()
+    anterior = (Retencion.objects.filter(provider_id=compra.provider_id, status__in=AUTORIZADOS, anulado_sri_fecha__isnull=True)
+                .exclude(purchase_id=compra.pk).only('pk', 'voucher_number_full').order_by('-id').first())
+    if anterior is None:
+        return [], None
+    try:
+        con_iva = Decimal(str(sustento.get('valor_iva') or 0)) > 0
+    except InvalidOperation:
+        con_iva = False
+    sugeridas, vistas = [], set()
+    for impuesto, codigo in anterior.detalles.values_list('impuesto', 'codigo'):
+        fila = CodigoRetencion.vigente(impuesto, codigo, fecha)
+        if fila is not None and fila.pk not in vistas and (impuesto != '2' or con_iva):
+            vistas.add(fila.pk)
+            sugeridas.append({'codigo': fila.pk})
+    return sugeridas[:MAX_LINEAS], (anterior if sugeridas else None)
+
+
 def codigo_retencion_vigente(impuesto, codigo, fecha, incluir_inactivos=False):
     """Fila del catálogo de la pareja (impuesto, código) vigente en `fecha`, o None.
 
