@@ -63,8 +63,13 @@ class ProviderForm(forms.ModelForm):
                      'email': 'Ya existe un proveedor con este correo en tu empresa.'}
         for campo, mensaje in repetidos.items():
             valor = datos.get(campo)
-            if valor and campo not in self.errors and \
-                    Provider.objects.filter(**{campo: valor}).exclude(pk=self.instance.pk).exists():
+            if not valor or campo in self.errors:
+                continue
+            if campo == 'ruc':   # con o sin espacios, como la validación remota; sin cambio en la ficha, no se compara
+                repetido = valor != self.instance.ruc and proveedores.con_identificacion(valor, self.instance.pk) is not None
+            else:
+                repetido = Provider.objects.filter(**{campo: valor}).exclude(pk=self.instance.pk).exists()
+            if repetido:
                 self.add_error(campo, mensaje)
         datos['tipo_sujeto'] = sujeto
         self.advertencias = [{'codigo': codigo, 'texto': texto} for codigo, texto in advertencias]
@@ -83,7 +88,8 @@ class ProviderForm(forms.ModelForm):
                 data['advertencias'] = self.advertencias
             else:
                 data['error'] = self.errors
-                data.update(proveedores.aviso_repetido(proveedores.con_identificacion(self.numero, self.instance.pk)))
+                if 'ruc' in self.errors:   # «usar el existente» solo si el problema está en la identificación
+                    data.update(proveedores.aviso_repetido(proveedores.con_identificacion(self.numero, self.instance.pk)))
         except IntegrityError:   # otra pestaña lo guardó a la vez
             data['error'] = 'Ya existe un proveedor con esa razón social, identificación, celular o correo en tu empresa.'
             data.update(proveedores.aviso_repetido(proveedores.con_identificacion(self.numero, self.instance.pk)))
@@ -360,8 +366,10 @@ class ClientForm(forms.ModelForm):
         for campo, mensaje in errores:
             self.add_error(campo, mensaje)
         # Una identificación por empresa: mensaje claro en vez del error de la base. Sin empresa activa (el formulario
-        # usado solo para validar) no hay con quién compararla.
-        if not errores and 'dni' not in self.errors and current_company_id() is not None:
+        # usado solo para validar) no hay con quién compararla. Si la ficha guardada no cambia de identificación no se
+        # compara: dos fichas antiguas con el mismo número escrito con y sin espacios se siguen pudiendo editar.
+        sin_cambio = self.instance.pk is not None and dni == self.instance.dni
+        if not errores and 'dni' not in self.errors and current_company_id() is not None and not sin_cambio:
             self.repetido = clientes.con_identificacion(dni, excluir=self.instance.pk)
             if self.repetido is not None:
                 self.add_error('dni', clientes.REPETIDO)

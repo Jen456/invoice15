@@ -149,6 +149,18 @@ class TestProveedorRepetido:
         r = web.post(f'{PROVEEDORES}add/', {**PROVEEDOR, **OTRO_PROVEEDOR, 'name': PROVEEDOR['name'], 'ruc': RUC, 'action': 'add'}).json()
         assert 'name' in r['error'] and 'codigo' not in r and 'existente' not in r
 
+    def test_el_guardado_compara_como_la_validacion_remota(self, web, empresa):
+        """Pasaporte escrito con espacio: si la validación remota dice «repetido», el guardado tampoco crea otro."""
+        pasaporte = {**PROVEEDOR, 'tipo_identificacion': '06', 'tipo_sujeto': '01', 'ruc': 'AB123456'}
+        primero = web.post(f'{PROVEEDORES}add/', {**pasaporte, 'action': 'add'}).json()
+        assert primero['id'] and primero['ruc'] == 'AB123456'
+        validacion = web.post(f'{PROVEEDORES}add/', {'action': 'validate_data', 'pattern': 'ruc', 'parameter': 'ab 123456'}).json()
+        assert (validacion['valid'], validacion['codigo']) == (False, 'proveedor_repetido')
+        r = web.post(f'{PROVEEDORES}add/', {**pasaporte, **OTRO_PROVEEDOR, 'ruc': 'ab 123456', 'action': 'add'}).json()
+        assert r['error']['ruc'] == ['Ya existe un proveedor con esta identificación en tu empresa.']
+        assert r['codigo'] == 'proveedor_repetido' and r['existente']['id'] == primero['id']
+        assert cuenta(empresa, Provider) == 1
+
     def test_la_identificacion_de_otra_empresa_no_cuenta(self, web, empresa, empresa_b):
         with company_context(empresa_b):
             Provider.objects.create(name='PROVEEDOR DE B', ruc=OTRO_RUC, mobile='0991112255', email='de.b@example.com')
@@ -157,6 +169,37 @@ class TestProveedorRepetido:
         creado = web.post(f'{PROVEEDORES}add/', {**PROVEEDOR, 'action': 'add'}).json()
         assert creado['id'] and 'error' not in creado
         assert (cuenta(empresa, Provider), cuenta(empresa_b, Provider)) == (1, 1)
+
+
+class TestFichasAntiguas:
+    """Fichas guardadas antes del cierre con el mismo pasaporte escrito con y sin espacio (el índice único las admite):
+    editar otro dato sin tocar la identificación sigue funcionando."""
+
+    def test_el_cliente_se_sigue_editando(self, web, empresa):
+        helpers.crear_cliente('cc.pasaporte.a', empresa, 'AB123456', '0990000041')
+        antiguo = helpers.crear_cliente('cc.pasaporte.b', empresa, 'AB 123456', '0990000042')
+        r = web.post(f'{CLIENTES}update/{antiguo.pk}/', {
+            **CLIENTE, 'action': 'edit', 'identification_type': '06', 'dni': 'AB 123456', 'names': 'cc.pasaporte.b',
+            'email': 'cc.pasaporte.b@example.com', 'mobile': '0990000042', 'address': 'Otra direccion'})
+        assert r.json() == {}, r.content[:300]
+        with company_context(empresa):
+            assert Client.objects.get(pk=antiguo.pk).address == 'Otra direccion'
+        # Cambiar a la identificación del otro sí se rechaza.
+        r = web.post(f'{CLIENTES}update/{antiguo.pk}/', {
+            **CLIENTE, 'action': 'edit', 'identification_type': '06', 'dni': 'ab123456', 'names': 'cc.pasaporte.b',
+            'email': 'cc.pasaporte.b@example.com', 'mobile': '0990000042'}).json()
+        assert r['codigo'] == 'cliente_repetido' and 'dni' in r['error']
+
+    def test_el_proveedor_se_sigue_editando(self, web, empresa):
+        with company_context(empresa):
+            Provider.objects.create(name='PROVEEDOR PASAPORTE A', tipo_identificacion='06', tipo_sujeto='01', ruc='AB123456',
+                                    mobile='0991112266', email='pasaporte.a@example.com')
+            antiguo = Provider.objects.create(name='PROVEEDOR PASAPORTE B', tipo_identificacion='06', tipo_sujeto='01',
+                                              ruc='AB 123456', mobile='0991112277', email='pasaporte.b@example.com')
+        r = web.post(f'{PROVEEDORES}update/{antiguo.pk}/', {
+            **PROVEEDOR, 'action': 'edit', 'name': antiguo.name, 'tipo_identificacion': '06', 'tipo_sujeto': '01',
+            'ruc': 'AB 123456', 'mobile': antiguo.mobile, 'email': antiguo.email, 'address': 'Otra direccion'}).json()
+        assert r.get('address') == 'Otra direccion' and 'codigo' not in r, r
 
 
 class TestPerfilDelCliente:

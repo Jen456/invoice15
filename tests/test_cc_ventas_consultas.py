@@ -8,10 +8,11 @@ from datetime import date
 from decimal import Decimal
 
 import pytest
+from django.core.serializers.json import DjangoJSONEncoder
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 
-from core.pos.models import Client, Product, Promotions, PromotionsDetail, Provider
+from core.pos.models import Client, Product, Promotions, PromotionsDetail, Provider, Sale
 from core.tenancy.context import company_context
 from tests import helpers
 from tests.ayudas_ventas import factura_autorizada
@@ -27,6 +28,14 @@ def medir(web, url, datos):
         respuesta = web.post(url, datos)
     assert respuesta.status_code == 200, respuesta.content[:300]
     return len(consultas), respuesta.json()
+
+
+def como_siempre(Modelo, empresa, filas):
+    """Cada fila trae lo mismo que el `toJSON` del objeto leído solo, sin precargas (el camino de antes del cambio)."""
+    with company_context(empresa):
+        objetos = {o.pk: o for o in Modelo.objects.filter(pk__in=[f['id'] for f in filas])}
+        esperado = [json.loads(json.dumps(objetos[f['id']].toJSON(), cls=DjangoJSONEncoder)) for f in filas]
+    assert [{k: f[k] for k in e} for f, e in zip(filas, esperado)] == esperado
 
 
 def clientes(empresa, desde, hasta):
@@ -50,6 +59,7 @@ def test_listado_de_clientes_sin_consultas_por_fila(web, empresa):
     despues, filas = medir(web, CLIENTES, {'action': 'search'})
     assert len(filas) == 15
     assert despues == antes, (antes, despues)
+    como_siempre(Client, empresa, filas)
 
 
 @pytest.mark.parametrize('url', [f'{VENTAS}add/', PROFORMAS])
@@ -62,12 +72,18 @@ def test_buscador_de_clientes_sin_consultas_por_fila(web, empresa, url):
     despues, filas = medir(web, url, {'action': 'search_client', 'term': 'cc.cliente', 'empresa': empresa.pk})
     assert len(filas) == 10   # el límite de siempre
     assert despues == antes, (antes, despues)
+    como_siempre(Client, empresa, filas)
 
 
 @pytest.mark.parametrize('url, termino', [(f'{VENTAS}add/', 'CC-'), (f'{VENTAS}add/', ''), (PROFORMAS, 'CC-'), (PRODUCTOS, None)])
 def test_productos_sin_consultas_por_fila(web, empresa, url, termino):
     datos = {'action': 'search'} if termino is None else {'action': 'search_product', 'term': termino, 'ids': '[]'}
-    productos(empresa, 0, 3)
+    creados = productos(empresa, 0, 3)
+    with company_context(empresa):   # ni una promoción inactiva ni una segunda vigente cambian el precio (la primera)
+        inactiva = Promotions.objects.create(start_date=date(2026, 1, 1), end_date=date(2030, 1, 1), state=False)
+        PromotionsDetail.objects.create(promotion=inactiva, product=creados[1], price_final=Decimal('5.00'))
+        segunda = Promotions.objects.create(start_date=date(2026, 1, 1), end_date=date(2030, 1, 1), state=True)
+        PromotionsDetail.objects.create(promotion=segunda, product=creados[0], price_final=Decimal('8.00'))
     antes, filas = medir(web, url, datos)
     assert len(filas) == 3
     con_promocion = next(f for f in filas if f['code'] == 'CC-000')
@@ -80,6 +96,7 @@ def test_productos_sin_consultas_por_fila(web, empresa, url, termino):
     despues, filas = medir(web, url, datos)
     assert len(filas) == 9
     assert despues == antes, (antes, despues)
+    como_siempre(Product, empresa, filas)
 
 
 def test_facturas_emitidas_sin_consultas_por_fila(web, empresa, dueno):
@@ -99,6 +116,7 @@ def test_facturas_emitidas_sin_consultas_por_fila(web, empresa, dueno):
     despues, filas = medir(web, VENTAS, datos)
     assert len(filas) == 6
     assert despues == antes, (antes, despues)
+    como_siempre(Sale, empresa, filas)
 
 
 def test_listado_de_proveedores_sin_consultas_por_fila(web, empresa):
