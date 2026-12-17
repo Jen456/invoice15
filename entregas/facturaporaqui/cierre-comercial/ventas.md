@@ -59,10 +59,14 @@ Claves: **a** ya existe y funciona (no se toca) · **b** brecha de backend acota
 Todas las brechas **b** de la tabla quedaron cerradas; lo marcado **a** no se tocó.
 
 **Clientes y proveedores**
-- Identificación comparada normalizada (con o sin espacios, en cualquier caja) dentro de la empresa activa, por igualdad
-  sobre el índice único (`core/pos/clientes.py` `con_identificacion`, `core/pos/proveedores.py` `con_identificacion`):
-  validación remota y alta de la factura, pantalla de clientes (alta y edición), pantalla de proveedores y alta desde la
-  compra. Editar no choca consigo mismo; la identificación de otra empresa no cuenta. (`d9b8572`)
+- Identificación comparada normalizada dentro de la empresa activa, por igualdad sobre el índice único
+  (`core/pos/clientes.py` `con_identificacion`, `core/pos/proveedores.py` `con_identificacion`): validación remota y alta
+  de la factura, pantalla de clientes (alta y edición), pantalla de proveedores y alta desde la compra. Lo escrito se
+  pasa a mayúsculas y se busca sin espacios y con un solo espacio entre palabras, las dos formas en que se guarda: un RUC
+  o cédula escrito con espacios encuentra al guardado; un pasaporte escrito «AB 123» encuentra «AB123», pero «AB123» no
+  encuentra un «AB 123» guardado (haría falta una columna normalizada; no se añadió). Editar no choca consigo mismo; una
+  ficha que no cambia de identificación no se compara (fichas antiguas con el mismo pasaporte con y sin espacio se siguen
+  editando); la identificación de otra empresa no cuenta. (`d9b8572`, revisión `074f55e`)
 - Repetido: la respuesta lleva `codigo` (`cliente_repetido` / `proveedor_repetido`) y `existente`, para que la pantalla
   ofrezca «usar el existente». La pantalla de clientes ya no muestra el texto de la base de datos; la carrera de dos
   pestañas (IntegrityError) responde igual. Sin permiso sobre la pantalla no se informa del existente. (`d9b8572`)
@@ -91,7 +95,8 @@ pantallas que no lean las claves nuevas.
    - `action=validate_client`, `pattern=dni`, `parameter=<identificación>` → `{"valid": true}` o
      `{"valid": false, "message": "...", "codigo": "cliente_repetido", "existente": {<cliente como search_client>}}`.
    - `action=create_client` (campos del diálogo actual) → el cliente como `search_client`, o
-     `{"error": {"dni": ["..."]}, "codigo": "cliente_repetido", "existente": {...}}`; otros errores `{"error": {campo: [..]}}`.
+     `{"error": {"dni": ["..."]}, "codigo": "cliente_repetido", "existente": {...}}`; otros errores `{"error": {campo: [..]}}`;
+     sin `add_client`, `{"error": "Tu perfil no puede crear clientes."}` (HTTP 200, como el resto de esta pantalla).
    - Pantalla: con `codigo == "cliente_repetido"`, botón «Usar el existente» que selecciona `existente` como cliente.
 2. **Nuevo cliente desde la cotización** — `/proformas/add/` y `/proformas/update/<pk>/` (permiso de la pantalla:
    `add_proforma` / `change_proforma`; alta: además `add_client`). Hoy no hay botón: lo añade Codex con el diálogo de la
@@ -100,20 +105,27 @@ pantallas que no lean las claves nuevas.
    - `action=validate_client` → igual que en la factura.
    - `action=create_client` → 200 cliente como `search_client`; 400 `{"error": "Revisa los datos del cliente.",
      "campos": {campo: [..]}}`; 409 `{"error": "...", "campos": {...}, "codigo": "cliente_repetido", "existente": {...}}`;
-     409 `{"codigo": "sin_empresa"}` (falta `empresa`); 409 `{"codigo": "empresa_cambiada"}` (otra pestaña cambió de
-     empresa); 403 sin `add_client`.
+     409 `{"error": "...", "codigo": "sin_empresa"}` (falta `empresa`); 409 `{"error": "...", "codigo": "empresa_cambiada"}`
+     (otra pestaña cambió de empresa; en `validate_client` además `valid: false` y `message`); 403 `{"error": "Tu perfil
+     no puede crear clientes."}` sin `add_client`.
 3. **Cliente repetido en la pantalla de clientes** — `/pos/client/add/`, `/pos/client/update/<pk>/`.
    - `action=validate_data`, `pattern=dni` → además `{"codigo": "cliente_repetido", "existente": {"id", "text", "url"}}`.
    - `action=add` / `edit` con identificación repetida → `{"error": {"dni": ["..."]}, "codigo": ..., "existente": ...}`.
+     Si además fallan los datos del usuario (nombre, correo), la pantalla responde primero esos errores, sin `codigo`
+     (comportamiento de siempre): el aviso llega por `validate_data` al salir del campo.
    - Pantalla: enlace «Abrir el existente» a `existente.url`.
 4. **Proveedor repetido** — `/pos/provider/add/`, `/pos/provider/update/<pk>/` (`validate_data`, `pattern=ruc`, y `add` /
    `edit`) y el alta desde la compra (`create_provider`): además `{"codigo": "proveedor_repetido", "existente":
-   {<proveedor como su buscador>}}`. En la compra, «Usar el existente» lo selecciona como proveedor.
+   {<proveedor como su buscador>}}` cuando el error está en la identificación (en la carrera de dos pestañas, `error` es
+   un texto y no un diccionario). En la compra, «Usar el existente» lo selecciona como proveedor.
 
 ## 4. Mediciones
 
 Consultas SQL por petición, con N filas y con 3N (o 5N) filas; SQLite en memoria, datos ficticios
-(`tests/test_cc_ventas_consultas.py`). «Antes» = el mismo caso sobre `fase/cierre-comercial`.
+(`tests/test_cc_ventas_consultas.py`). «Antes» = el mismo caso sobre `fase/cierre-comercial` (la revisión volvió a
+medirlo y coincide). Se midieron consultas, no tiempos: en SQLite en memoria el tiempo no es representativo; el coste
+que crecía con las filas era el número de consultas. La prueba comprueba además que cada fila es exactamente el `toJSON`
+del objeto leído sin precargas (también con una promoción inactiva y una segunda promoción vigente).
 
 | Petición | Filas | Antes | Después |
 |---|---|---|---|
@@ -148,5 +160,14 @@ Consultas SQL por petición, con N filas y con 3N (o 5N) filas; SQLite en memori
 - SQLite: las 3 nuevas y las vecinas de la zona (clientes, clientes compartidos, cotizaciones/proformas, factura base y
   líneas, alta de producto, auditoría de ventas, compras, proveedores ATS, multiempresa, vistas sin sesión, recorridos,
   precios con IVA, suscripciones): 466, sin fallos (4 omitidas, propias de PostgreSQL).
-- PostgreSQL 16: las 3 nuevas, 31 pruebas, sin fallos. `manage.py check` sin problemas y `makemigrations --check` sin
+- PostgreSQL 16: las 3 nuevas, 31 pruebas, sin fallos (tras la revisión, 34, sin fallos en SQLite y PostgreSQL; vecinas
+  de clientes, proveedores, compras, cotizaciones, factura y multiempresa en SQLite sin fallos). `manage.py check` sin problemas y `makemigrations --check` sin
   cambios (el paquete no añade migraciones).
+
+## 7. Revisión
+
+- `074f55e`: el proveedor se guardaba con la comparación exacta mientras su validación remota ya comparaba con o sin
+  espacios (un pasaporte «AB 123456» pasaba el guardado aunque la pantalla lo diera por repetido): ahora el guardado
+  compara igual. Las fichas que no cambian de identificación no se comparan (clientes y proveedores), para no bloquear la
+  edición de fichas antiguas. Pruebas: `TestProveedorRepetido::test_el_guardado_compara_como_la_validacion_remota`,
+  `TestFichasAntiguas` y la comparación con `toJSON` en `tests/test_cc_ventas_consultas.py`.
