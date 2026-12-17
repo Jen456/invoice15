@@ -723,17 +723,22 @@ class TestAcceso:
             assert lista.json()['codigo'] == 'sin_permiso'
 
     def test_ver_pide_tambien_view_documentoimportado(self, client, empresa, escena, factura):
-        """REV-P0-4: la función de capacidades declara solo `view_apertura` (basta uno); la API pide los dos. Un rol con
-        `view_apertura` sin `view_documentoimportado` ve la función y recibe 403 en la lista, con lo que le falta."""
+        """REV-P0-4, cerrado en el cierre contable: la función de capacidades y la página piden, como la API, los dos
+        permisos a la vez (capacidades.TODOS). Un rol con `view_apertura` sin `view_documentoimportado` recibe 403 en la
+        lista con lo que le falta, la función `sin_permiso` y la página cerrada."""
         grupo = helpers.crear_grupo('Solo apertura (ficticio)', ('view_apertura', 'add_apertura'))
         usuario = helpers.crear_usuario('solo.apertura', empresa, grupo)
         helpers.iniciar_sesion(client, usuario, empresa=empresa)
         datos = rechazo(client.get(con_empresa(API, empresa)), 403, 'sin_permiso')
         assert datos['permisos'] == ['view_documentoimportado']
         assert rechazo(destinar(client, empresa, factura), 403, 'sin_permiso')['permisos'] == ['view_documentoimportado']
-        assert client.get(CAPACIDADES).json()['funciones']['historico']['acciones'] == {'ver': True, 'destinar': True}
+        funcion = client.get(CAPACIDADES).json()['funciones']['historico']
+        assert (funcion['estado'], funcion['acciones']) == ('sin_permiso', {'ver': False, 'destinar': False})
+        assert client.get('/contabilidad/apertura/historico/').status_code != 200
         grupo.permissions.add(Permission.objects.get(codename='view_documentoimportado'))
         assert client.get(con_empresa(API, empresa)).status_code == 200
+        assert client.get(CAPACIDADES).json()['funciones']['historico']['acciones'] == {'ver': True, 'destinar': True}
+        assert client.get('/contabilidad/apertura/historico/').status_code == 200
         assert vinculos(empresa) == []
 
     def test_plan_sin_documentos_importados_responde_403_de_la_vista(self, client, dueno, escena, factura):

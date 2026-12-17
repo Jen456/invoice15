@@ -76,11 +76,16 @@ def _licencia(estado, texto, gestiona, del_plan=False, solo_consulta=False):
 
 # ---------------------------------------------------------------- registro de funciones
 
+def TODOS(*codenames):
+    """Permiso que pide todos los codenames a la vez (una tupla pide uno cualquiera). Lo leen `tiene` y paginas.Pagina."""
+    return frozenset(codenames)
+
+
 @dataclass(frozen=True)
 class Funcion:
     """Una función del complemento, tal como la ve el contrato.
 
-    `permisos`: acción → codename, o tupla de codenames si basta uno. Toda función tiene la acción `ver`: sin su permiso
+    `permisos`: acción → codename, tupla de codenames si basta uno o `TODOS(...)` si hacen falta todos. Toda función tiene la acción `ver`: sin su permiso
     la función entera es `sin_permiso`. Cualquier otra acción guarda algo, así que con el plan vencido queda en falso.
     `requisitos`: funciones `(request) → [dato(...)]` con lo que falta por completar (lista vacía: nada).
     `avisos`: funciones `(request) → [aviso(...)]` con lo pendiente que no impide usarla (decisión común 10 del bloque 2;
@@ -174,11 +179,15 @@ def _apertura_de_trabajo():
 
 def _cuentas_sin_auxiliar(request):
     """Ámbitos de detalle sin ninguna cuenta que lo declare ni declaración de que no aplica: su cobertura queda pendiente
-    (`sin_cuenta_declarada`), porque no marcar una cuenta no prueba que no haya cartera."""
+    (`sin_cuenta_declarada`), porque no marcar una cuenta no prueba que no haya cartera. Cuenta también el detalle que la
+    apertura confirmada fijó en sus líneas (`LineaApertura.detalle`): si la cuenta deja de declararlo después, lo explica
+    el aviso `detalle_distinto_de_la_cuenta`, no este."""
     from core.contabilidad.cobertura import DETALLE_DE, NOMBRE
-    from core.contabilidad.models import Cuenta
+    from core.contabilidad.models import Cuenta, LineaApertura
     declarados = set(Cuenta.objects.filter(tipo='movimiento', activa=True).exclude(auxiliar='')
                      .values_list('auxiliar', flat=True).distinct())
+    declarados |= set(LineaApertura.objects.filter(apertura__estado='confirmada', retirada=False).exclude(detalle='')
+                      .order_by().values_list('detalle', flat=True).distinct())
     trabajo = _apertura_de_trabajo()
     no_aplican = {d.get('ambito') for d in (trabajo[1] if trabajo else None) or [] if isinstance(d, dict)}
     faltan = [a for a, detalle in DETALLE_DE.items() if detalle not in declarados and a not in no_aplican]
@@ -249,7 +258,8 @@ def _guarda_importacion_apagada(request):
     from core.contabilidad.models import InicioContable
     apagada = InicioContable.objects.filter(guarda_importacion=False).exists()
     return [aviso('guarda_importacion_apagada', 'La guarda de la importación está apagada: un comprobante recibido con fecha '
-                  'anterior al corte todavía se puede incorporar como compra. Enciéndela para impedirlo.',
+                  'anterior al corte se puede incorporar como compra sin aviso. Enciéndela para que lo marque como '
+                  'incluido en la apertura, pida confirmación y bloquee los que respaldan la apertura.',
                   recurso={'tipo': 'guarda_importacion', 'id': None,
                            'api': '/contabilidad/api/apertura/guarda-importacion/'})] if apagada else []
 
@@ -258,8 +268,8 @@ def _motor_pendiente(request):
     """Los asientos manuales no esperan al motor de reglas, pero conviene decir lo que el libro todavía no trae (la misma
     causa `motor_pendiente` de reportes.py). Sin `decision`: no impide nada."""
     return [aviso('motor_pendiente', 'Las ventas, compras y cobros de la operación todavía no generan asientos: el libro '
-                  'trae la apertura, los cobros y pagos de la cartera inicial y los asientos manuales. No registres a mano '
-                  'un documento que la aplicación contabilizará después.')]
+                  'trae la apertura y sus ajustes, los cobros y pagos de la cartera inicial y los asientos manuales. No '
+                  'registres a mano un documento que la aplicación contabilizará después.')]
 
 
 def _del_modulo(codigo, nombre):
@@ -318,8 +328,10 @@ FUNCIONES = (
                 que_falta='El destino de los documentos importados anteriores al corte (consulta, completar un auxiliar o '
                           'reconstrucción) está en construcción.'),
         # Licencia adicional: planes Ilimitado y Multiempresa, como la importación de la que salen esos documentos.
+        # Como sus rutas (historico.VER_HISTORICO y DESTINAR, especificación Parte F): hacen falta todos.
         Funcion('historico', 'Documentos anteriores al corte', CONTABILIDAD,
-                {'ver': 'view_apertura', 'destinar': 'add_apertura'},
+                {'ver': TODOS('view_apertura', 'view_documentoimportado'),
+                 'destinar': TODOS('add_apertura', 'view_documentoimportado')},
                 requisitos=(_del_modulo('historico', 'requisitos'),),
                 avisos=(_guarda_importacion_apagada, _del_modulo('historico', 'avisos')),
                 ruta='/contabilidad/api/apertura/historico/', licencia=ILIMITADO)),
@@ -395,11 +407,14 @@ def codigos(request):
 
 
 def tiene(request, permiso):
-    """El rol tiene el permiso: un codename o, si es una tupla, cualquiera de ellos. Sin codename (por definir), no."""
+    """El rol tiene el permiso: un codename; si es una tupla, cualquiera de ellos; si es un `frozenset`, todos (TODOS).
+    Sin codename (por definir), no."""
     if not permiso:
         return False
     if isinstance(permiso, str):
         return permiso in codigos(request)
+    if isinstance(permiso, frozenset):
+        return all(p in codigos(request) for p in permiso)
     return any(p in codigos(request) for p in permiso)
 
 

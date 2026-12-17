@@ -42,7 +42,8 @@ TABLA = [
     ('apertura', '/contabilidad/apertura/', APERTURA, 'view_apertura',
      ('apertura', 'cartera_inicial', 'historico', 'plan_cuentas'), 'U2', 'fpApertura'),
     ('cartera', '/contabilidad/apertura/cartera/', APERTURA, 'view_apertura', ('cartera_inicial', 'apertura'), 'U4', 'fpCartera'),
-    ('historico', '/contabilidad/apertura/historico/', APERTURA, 'view_apertura', ('historico', 'apertura'), 'U6', 'fpHistorico'),
+    ('historico', '/contabilidad/apertura/historico/', APERTURA, frozenset({'view_apertura', 'view_documentoimportado'}),
+     ('historico', 'apertura'), 'U6', 'fpHistorico'),
     ('diario', '/contabilidad/diario/', DIARIO, 'view_asiento', ('diario_mayor', 'asientos_manuales'), 'U3', 'fpDiario'),
     ('asiento', '/contabilidad/diario/{id}/', DIARIO, 'view_asiento', ('diario_mayor', 'asientos_manuales'), 'U3', 'fpAsiento'),
     ('mayor', '/contabilidad/mayor/', MAYOR, 'view_asiento', ('diario_mayor',), 'U5', 'fpMayor'),
@@ -100,7 +101,11 @@ class TestTabla:
             modulo = Module.objects.get(url=pagina.modulo)
             codigos = set(modulo.permissions.values_list('codename', flat=True))
             permisos = {pagina.permiso} if isinstance(pagina.permiso, str) else set(pagina.permiso)
-            assert permisos & codigos, pagina.codigo   # quien tiene el módulo puede abrir la página
+            assert permisos & codigos, pagina.codigo   # quien tiene el módulo puede abrir la página…
+            if isinstance(pagina.permiso, frozenset):   # …o, con TODOS, el módulo y el que da lo demás (historico: importación)
+                otros = set(Module.objects.filter(permissions__codename__in=permisos - codigos)
+                            .values_list('permissions__codename', flat=True))
+                assert permisos - codigos <= otros, pagina.codigo
             assert pagina.url.startswith(pagina.modulo) or pagina.modulo == DIARIO, pagina.codigo
         # Las que son un módulo del menú se llaman como él.
         for pagina in paginas.PAGINAS:

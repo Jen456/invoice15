@@ -235,7 +235,8 @@ con el plan vencido, porque está para explicar el bloqueo. No devuelve ningún 
 
 **`funciones`**: un objeto con todas las funciones, siempre en este orden: `libros`, `revision`, `ats`, `formularios`,
 `kardex`, `inventario`, `plan_cuentas`, `importar_cuentas`, `inicio`, `evidencias`, `apertura`, `cartera_inicial`,
-`historico`, `asientos`, `diario_mayor`, `bancos`, `cierre`, `estados_financieros`, `formulario_101`. Cada una trae
+`historico`, `asientos`, `diario_mayor`, `asientos_manuales`, `bancos`, `cierre`, `estados_financieros`,
+`formulario_101`. Cada una trae
 `nombre`, `ambito` (`tributario` o `contabilidad`), `estado`, `causa`, `texto`, `acciones`, `faltan` y `avisos` (este
 último desde el bloque 2; en el ejemplo de arriba, del bloque 1, todavía no aparece).
 
@@ -262,11 +263,12 @@ licencia» ni «te falta el permiso». `acciones` trae siempre todas sus claves.
 | `inicio` | `ver`: `view_kardex`, `view_revision` o `view_cuenta` | disponible (C1) |
 | `apertura` | `ver`: `view_apertura`; `preparar`: `add_apertura` (configurar, crear, editar, importar, mapear, respaldos, validar, enviar y descartar); `confirmar`: `change_confirmacion_apertura` (también devolver a borrador) | disponible (C6-A, bloque 2) |
 | `diario_mayor` | `ver`: `view_asiento` (el diario y su integridad; el bloque 3 añade `exportar`) | disponible (bloque 2) |
-| `evidencias`, `cartera_inicial`, `historico`, `asientos`, `bancos`, `cierre`, `estados_financieros`, `formulario_101` | `ver`, siempre `false` | pendiente |
+| `cartera_inicial` | `ver`: `view_apertura`; `cobrar`: `add_aplicacionauxiliar`; `anular`: `change_aplicacionauxiliar` | disponible (recorrido, Parte D) |
+| `historico` | `ver`: `view_apertura` **y** `view_documentoimportado`; `destinar`: `add_apertura` **y** `view_documentoimportado` (hacen falta los dos; licencia adicional Ilimitado o Multiempresa) | disponible (recorrido, Parte F) |
+| `asientos_manuales` | `ver`: `view_asiento`; `registrar`: `add_asiento`; `confirmar`: `change_asiento`; `reversar`: `change_reverso_asiento` | disponible (recorrido, lo mínimo del bloque 3) |
+| `evidencias`, `asientos`, `bancos`, `cierre`, `estados_financieros`, `formulario_101` | `ver`, siempre `false` | pendiente |
 
-Textos de las pendientes: `evidencias`, `cartera_inicial` (cobros, pagos y descargos sobre los saldos iniciales) e
-`historico` (destino de los documentos importados anteriores al corte) dicen solo que están en construcción; las dos
-últimas son del corte 2 del bloque 2. Las demás añaden la decisión que espera su regla o su activación: `asientos`, la
+Textos de las pendientes: `evidencias` dice solo que está en construcción. Las demás añaden la decisión que espera su regla o su activación: `asientos`, la
 matriz por validar con un contador; `bancos`, las muestras de extractos; `cierre`, qué impide un mes cerrado y quién lo
 cierra o lo reabre; `estados_financieros`, la correspondencia con el catálogo de la Superintendencia de Compañías;
 `formulario_101`, la numeración de casilleros y la fórmula de la conciliación tributaria.
@@ -303,6 +305,34 @@ clase) es un aviso sin `decision`. Avisos de `apertura`, todos sin `decision`:
                          "cantidad": 1, "url": null,
                          "recurso": {"tipo": "plan_cuentas", "id": null, "api": "/contabilidad/api/cuentas/"}, "decision": null}]}
 ```
+
+### Recorrido contable: lo que añade el cierre (aditivo)
+
+- **Funciones encendidas** (tabla de arriba): `cartera_inicial`, `historico` y `asientos_manuales`. `asientos` (asientos
+  por comprobante) sigue pendiente con D7: la matriz de reglas espera la validación del contador y el motor sigue apagado.
+- **Permisos «todos»:** una acción puede pedir varios permisos a la vez (`capacidades.TODOS`, un `frozenset`; una tupla
+  sigue siendo «basta uno»). Hoy solo `historico`, como su API: con `view_apertura` sin `view_documentoimportado` la
+  función responde `sin_permiso` y la página no abre (antes respondía `ver: true` y la API, 403).
+- **Licencia adicional** (`Funcion.licencia`): `historico` pide plan Ilimitado o Multiempresa; sin él, la función responde
+  `sin_licencia` con el texto de siempre y sus rutas el 403 `plan: ilimitado`.
+- **`url` en `faltan` y `avisos`:** cada `dato` y cada `aviso` puede traer `url` (dónde se resuelve; `null` si no hay
+  pantalla) y un aviso, `recurso {tipo, id, api}` y `cantidad`.
+- **Avisos de la función `apertura`:** `cuentas_sin_clase`, `cuentas_sin_auxiliar` (cuenta también el detalle que la
+  apertura confirmada fijó en sus líneas: si la cuenta deja de declararlo, lo explica `detalle_distinto_de_la_cuenta`),
+  `auxiliares_incompletos`, `vinculos_rotos` y los de los paquetes (ganchos). De `historico`: `guarda_importacion_apagada`
+  («…se puede incorporar como compra sin aviso. Enciéndela para que lo marque como incluido en la apertura, pida
+  confirmación y bloquee los que respaldan la apertura.»). De `asientos_manuales`: `motor_pendiente` (el libro trae la
+  apertura y sus ajustes, los cobros y pagos de la cartera inicial y los asientos manuales).
+- **Causas de los reportes (C6):** `pendientes_de_confirmar` (asientos en borrador con fecha en el rango) va justo antes
+  de `motor_pendiente`.
+- **Capacidades de la apertura** (`GET /contabilidad/api/apertura/` y `…/<id>/`): `sustituir`, `ajustar` y `reversar`
+  quedan en `false` mientras haya una sustituta de la vigente en preparación (la ruta respondería 409
+  `apertura_existente` o `sustitucion_en_curso`); `cobrar` no cambia.
+- **Bloqueos de la apertura (regla 5):** `producto_no_inventariado` va detrás de `saldo_inicial_posterior`.
+- **Evento `confirmada`** de la apertura: además de lo de C6-A, `respaldos` (respaldos vigentes al confirmar),
+  `lotes_de_saldos` (archivos de saldos aplicados; informativo, no respaldan) y `excepcion_respaldo` (`{motivo, por, en}`
+  o `null`); con saldos y sin respaldo, la confirmación exige esa excepción y `sin_respaldo` queda en `advertencias`
+  (la regla del respaldo: C6-A §6.10).
 
 ### Los 403 de licencia
 
