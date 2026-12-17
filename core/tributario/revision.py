@@ -6,6 +6,9 @@ requerirla, y un salto de numeración puede deberse a comprobantes de otro siste
 omisión). Categorías:
 - comprobantes emitidos en producción que el SRI devolvió, no autorizó o siguen en proceso o sin enviar;
 - datos del ATS incompletos en compras y proveedores (compras.faltantes, Provider.faltantes_ats);
+- conciliación documental: comprobantes electrónicos importados (producción, del mes) que no están en los libros —recibidos
+  sin compra o retención registrada, facturas emitidas en otro sistema sin venta— y compras vinculadas cuyo total no
+  coincide con el del comprobante;
 - respaldos pendientes (consulta mensual de core/adjuntos: pagos sin comprobante ni nota, recibos por completar, respaldos de
   cobro por revisar o rechazados);
 - saltos de numeración por punto y tipo de comprobante (producción);
@@ -24,6 +27,7 @@ from core.tributario import libros as lb
 CATEGORIAS = OrderedDict([
     ('devueltos', 'Comprobantes devueltos o sin autorizar'),
     ('datos_ats', 'Datos del ATS incompletos'),
+    ('conciliacion', 'Comprobantes importados fuera de los libros'),
     ('respaldos', 'Respaldos pendientes'),
     ('numeracion', 'Numeración'),
     ('vencidas', 'Cuentas vencidas'),
@@ -92,6 +96,96 @@ def datos_ats(inicio):
             resultado.append(_obs('datos_ats', 'proveedor_incompleto', f'Proveedor {proveedor.name} ({proveedor.ruc})',
                                   'Faltan para el ATS: ' + '; '.join(texto for _, texto in faltan) + '.',
                                   documento=_doc('proveedor', proveedor.pk, proveedor.ruc, f'/pos/provider/update/{proveedor.pk}/')))
+    return resultado
+
+
+def ve_importados(company, request=None):
+    """Lo que abre /importacion/: el plan de la empresa la incluye (Ilimitado o Multiempresa, vigente o vencido, como
+    PlanMiddleware) y, con `request`, el rol tiene su permiso de consulta. Sin petición (resumen del contador), lo de la
+    empresa, como los respaldos."""
+    from core.contabilidad import capacidades as cap
+    from core.importacion.views import VER
+    from core.suscripciones import reglas
+    from core.suscripciones.servicios import estado_de_peticion, estado_empresa
+    if request is not None and not cap.tiene(request, VER):
+        return False
+    estado = estado_de_peticion(request) if request is not None else estado_empresa(company)
+    return not reglas.requiere_ilimitado('/importacion/') or (estado is not None and estado.ilimitado)
+
+
+def conciliacion(inicio, company=None, request=None):
+    """Cruce de los comprobantes electrónicos importados del mes (producción, por fecha de emisión; sin los descartados ni
+    los que el SRI rechazó o no tiene) con los libros, solo si quien consulta ve los importados (ve_importados). Sin
+    registro es «revisar» (el libro, el ATS y el 104 salen sin él), salvo si sigue pendiente de revisión en Importación:
+    entonces es «informativo», porque ya cuenta en esa bandeja. Un registro con los mismos datos que no se vinculó (compra
+    por número, venta o retención recibida por clave de acceso) es «informativo» (está en el libro, falta la trazabilidad)."""
+    from core.comprobantes.models import RetencionRecibida
+    from core.importacion.models import DocumentoImportado
+    from core.pos.models import Purchase, Sale
+    if company is not None and not ve_importados(company, request):
+        return []
+    documentos = list(DocumentoImportado.objects.select_related('compra').filter(
+        ambiente=lb.PRODUCCION, estado_procesamiento='procesado', fecha_emision__gte=inicio,
+        fecha_emision__lt=lb.siguiente_mes(inicio), clasificacion__in=('recibido', 'emitido'))
+        .exclude(estado_revision='descartado').exclude(estado_verificacion__in=DocumentoImportado.VERIFICACION_BLOQUEA)
+        .order_by('fecha_emision', 'id'))
+    sin_compra = [d for d in documentos if d.clasificacion == 'recibido' and d.cod_doc in ('01', '04', '05') and d.compra_id is None
+                  and d.estado_revision != 'vinculado']
+    registradas = set(Purchase.objects.filter(provider__ruc__in={d.emisor_ruc for d in sin_compra},
+                                              secuencial__in={d.secuencial for d in sin_compra}).exclude(secuencial='')
+                      .values_list('provider__ruc', 'tipo_comprobante', 'estab', 'pto_emi', 'secuencial')) if sin_compra else set()
+    sin_venta = [d for d in documentos if d.clasificacion == 'emitido' and d.cod_doc == '01' and d.venta_id is None
+                 and d.estado_revision != 'vinculado']
+    vendidas = set(Sale.objects.filter(access_code__in={d.clave_acceso for d in sin_venta})
+                   .values_list('access_code', flat=True)) if sin_venta else set()
+    # Una retención recibida también se registra a mano con su clave (sin vínculo con el importado): ya está en el libro.
+    sin_retencion = [d for d in documentos if d.clasificacion == 'recibido' and d.cod_doc == '07' and d.estado_revision != 'vinculado']
+    claves_07 = {d.clave_acceso for d in sin_retencion}
+    retenidas = {c for par in RetencionRecibida.objects.filter(Q(clave_acceso__in=claves_07) | Q(autorizacion__in=claves_07))
+                 .exclude(estado='anulada').values_list('clave_acceso', 'autorizacion') for c in par} if claves_07 else set()
+    ids_sin_compra, ids_sin_venta = {d.pk for d in sin_compra}, {d.pk for d in sin_venta}
+    ids_sin_retencion = {d.pk for d in sin_retencion}
+    resultado = []
+    for d in documentos:
+        titulo = f'{d.get_cod_doc_display()} {d.numero} de {d.emisor_razon_social or d.emisor_ruc}'
+        obs = dict(documento=_doc('importado', d.pk, d.numero, f'/importacion/documentos/{d.pk}/'), fecha=d.fecha_emision,
+                   importe=d.importe_total)
+        por_revisar = d.estado_revision == 'pendiente'
+        sin_registro = dict(obs, nivel='informativo' if por_revisar else 'revisar')
+        en_bandeja = ' Sigue pendiente de revisión en Importación.' if por_revisar else ''
+        if d.pk in ids_sin_compra:
+            if (d.emisor_ruc, d.cod_doc, d.estab, d.pto_emi, d.secuencial) in registradas:
+                resultado.append(_obs('conciliacion', 'recibido_sin_vincular', titulo,
+                                      'Hay una compra registrada con este mismo comprobante, pero no está vinculada al documento '
+                                      'importado: vincúlala desde Importación para conservar su respaldo.', nivel='informativo', **obs))
+            else:
+                resultado.append(_obs('conciliacion', 'recibido_sin_compra', titulo,
+                                      'Se importó como recibido y no está registrado como compra: no cuenta en el libro de compras, '
+                                      'el ATS ni el 104. Regístralo desde Importación o descártalo con su motivo si no corresponde.'
+                                      + en_bandeja, **sin_registro))
+        elif d.pk in ids_sin_venta:
+            if d.clave_acceso in vendidas:
+                resultado.append(_obs('conciliacion', 'emitido_sin_vincular', titulo,
+                                      'La venta con esta clave de acceso ya está registrada, pero no está vinculada al documento '
+                                      'importado: vincúlala desde Importación.', nivel='informativo', **obs))
+            else:
+                resultado.append(_obs('conciliacion', 'emitido_sin_venta', titulo,
+                                      'Factura emitida en otro sistema e importada sin una venta registrada: no cuenta en el libro '
+                                      'de ventas ni en el 104. Regístrala o descártala con su motivo si no corresponde.' + en_bandeja,
+                                      **sin_registro))
+        elif d.pk in ids_sin_retencion:
+            if d.clave_acceso in retenidas:
+                resultado.append(_obs('conciliacion', 'retencion_sin_vincular', titulo,
+                                      'La retención con esta clave de acceso ya está registrada en «Retenciones recibidas», pero sin '
+                                      'vínculo con el documento importado: cuenta en el libro y en el 104.', nivel='informativo', **obs))
+            else:
+                resultado.append(_obs('conciliacion', 'retencion_sin_registrar', titulo,
+                                      'La retención que te hicieron se importó y no está registrada en «Retenciones recibidas»: no '
+                                      'cuenta en ese libro ni en el 104. Regístrala desde Importación.' + en_bandeja, **sin_registro))
+        elif d.compra_id and d.compra.total is not None and abs(Decimal(str(d.compra.total)) - d.importe_total) > Decimal('0.01'):
+            resultado.append(_obs('conciliacion', 'importe_distinto', titulo,
+                                  f'El comprobante suma {d.importe_total:.2f} y la compra {d.compra.numero_comprobante} vinculada '
+                                  f'{Decimal(str(d.compra.total)):.2f}: revisa sus líneas antes de declarar.', **obs))
     return resultado
 
 
@@ -206,7 +300,8 @@ def _retenciones_validas():
 
 def revisar(inicio, company, request=None):
     """Observaciones del mes por categoría y su resumen. Lee solo la empresa activa (gestor por empresa y RLS)."""
-    observaciones = (devueltos(inicio) + datos_ats(inicio) + respaldos(inicio, request) + numeracion(inicio) + vencidas(inicio)
+    observaciones = (devueltos(inicio) + datos_ats(inicio) + conciliacion(inicio, company, request) + respaldos(inicio, request)
+                     + numeracion(inicio) + vencidas(inicio)
                      + retenciones(inicio, company))
     por_categoria = OrderedDict((c, {'nombre': n, 'revisar': 0, 'informativo': 0}) for c, n in CATEGORIAS.items())
     for o in observaciones:

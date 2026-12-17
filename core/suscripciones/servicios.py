@@ -516,8 +516,20 @@ def activar_periodo(pago, ahora=None):
 
 
 def activar_manual(company, plan, usuario, modo, nota):
-    """Activación desde la plataforma (pago recibido por otro medio). Queda auditada."""
+    """Activación desde la plataforma (pago recibido por otro medio). Queda auditada.
+
+    Un mismo pago recibido se registra una vez: repetir la activación de la empresa con el mismo plan y la misma nota
+    (doble clic o reenvío del formulario) dentro de MINUTOS_PAGO_PENDIENTE no crea otro pago ni otro período.
+    """
+    from core.pos.models import Company
     with transaction.atomic():
+        Company.objects.select_for_update().filter(pk=company.pk).first()   # serializa por empresa
+        repetida = Payment.objects.filter(
+            company=company, plan=plan, method='manual', status='aprobado', note=nota[:300],
+            created_at__gte=timezone.now() - timedelta(minutes=MINUTOS_PAGO_PENDIENTE)).exists()
+        if repetida:
+            raise ReglaPlan('Ese pago ya se registró hace un momento para esta empresa y este plan: no se activa dos veces. '
+                            'Si es otro pago, escribe su propio comprobante en la nota.')
         pago = nuevo_pago(company, plan, usuario, modo, metodo='manual')
         pago.status = 'aprobado'
         pago.confirmed_at = timezone.now()
@@ -637,13 +649,32 @@ def vencer_pendientes(ahora=None):
     return Payment.objects.filter(status__in=('creado', 'redirigido'), created_at__lt=limite).update(status='expirado')
 
 
+FACTURA_SOLICITADA, FACTURA_CORREGIDA, FACTURA_SIN_CAMBIOS, FACTURA_YA_EMITIDA = 'solicitada', 'corregida', 'sin_cambios', 'emitida'
+
+
 def solicitar_factura(pago, datos):
-    """D8: la factura de la suscripción la emite la plataforma a mano cuando se pide."""
-    pago.invoice_requested = True
-    pago.invoice_data = datos
-    pago.save(update_fields=['invoice_requested', 'invoice_data'])
-    _evento(pago, 'factura_solicitada')
-    transaction.on_commit(lambda: notificar_factura_solicitada(pago.pk))
+    """D8: la factura de la suscripción la emite la plataforma a mano cuando se pide.
+
+    Se registra una sola vez por pago (con el pago bloqueado): repetir los mismos datos (doble clic) no deja otro evento
+    ni manda otro aviso; antes de emitirla se pueden corregir y el evento guarda los datos anteriores; con la factura ya
+    emitida (invoice_number) no se cambian los datos con los que se emitió. Devuelve FACTURA_*.
+    """
+    with transaction.atomic():
+        pago = Payment.objects.select_for_update().get(pk=pago.pk)
+        if pago.invoice_number:
+            return FACTURA_YA_EMITIDA
+        if pago.invoice_requested and pago.invoice_data == datos:
+            return FACTURA_SIN_CAMBIOS
+        anteriores = pago.invoice_data if pago.invoice_requested else None
+        pago.invoice_requested = True
+        pago.invoice_data = datos
+        pago.save(update_fields=['invoice_requested', 'invoice_data'])
+        if anteriores is None:
+            _evento(pago, 'factura_solicitada')
+        else:
+            _evento(pago, 'factura_corregida', anteriores=anteriores)
+        transaction.on_commit(lambda: notificar_factura_solicitada(pago.pk, corregida=anteriores is not None))
+    return FACTURA_SOLICITADA if anteriores is None else FACTURA_CORREGIDA
 
 
 # ---------------------------------------------------------------- avisos por correo
@@ -690,8 +721,8 @@ def notificar_revision(pago_id):
             '(PayPhone solo permite reversar el mismo día).', [settings.FPA_CORREO_FACTURACION])
 
 
-def notificar_factura_solicitada(pago_id):
+def notificar_factura_solicitada(pago_id, corregida=False):
     pago = Payment.objects.select_related('company', 'plan').get(pk=pago_id)
     datos = '\n'.join(f'{k}: {v}' for k, v in pago.invoice_data.items())
-    _enviar(f'[FacturaPorAquí] Factura solicitada {pago.client_tx_id}',
+    _enviar(f'[FacturaPorAquí] Factura solicitada {pago.client_tx_id}' + (' (datos corregidos)' if corregida else ''),
             _resumen(pago) + '\nDatos para la factura:\n' + datos, [settings.FPA_CORREO_FACTURACION])

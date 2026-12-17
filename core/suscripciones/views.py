@@ -16,9 +16,10 @@ from core.security.mixins import SessionGroupMixin
 from core.suscripciones import payphone
 from core.suscripciones.models import Payment, Plan
 from core.suscripciones.reglas import URL_SUSCRIPCION
-from core.suscripciones.servicios import (ReglaPlan, agregar_empresa, cancelar_por_usuario, confirmar_pago,
-                                          cotizar_mejora, empresas_del_plan, empresas_vinculables, estado_empresa,
-                                          fechas_del_nuevo_periodo, iniciar_pago_payphone, limites_gratuito,
+from core.suscripciones.servicios import (FACTURA_CORREGIDA, FACTURA_SIN_CAMBIOS, FACTURA_YA_EMITIDA, ReglaPlan,
+                                          agregar_empresa, cancelar_por_usuario, confirmar_pago, cotizar_mejora,
+                                          empresas_del_plan, empresas_vinculables, estado_empresa, fechas_del_nuevo_periodo,
+                                          iniciar_pago_payphone, limites_gratuito,
                                           modos_de_pago, planes_de_pago, solicitar_factura, vencer_pendientes,
                                           vincular_empresa)
 from core.tenancy.models import ROLE_OWNER, Membership, audit
@@ -252,7 +253,14 @@ class PagoDetalleView(PlanAccessMixin, TemplateView):
         form = FacturaForm(request.POST)
         if not form.is_valid():
             return self.render_to_response(self.get_context_data(form=form))
-        solicitar_factura(pago, form.cleaned_data)
-        audit(request, 'plan_invoice_request', company=request.company, referencia=pago.client_tx_id)
-        messages.success(request, 'Solicitud recibida. Te enviaremos la factura al correo indicado.')
+        resultado = solicitar_factura(pago, form.cleaned_data)
+        if resultado == FACTURA_YA_EMITIDA:
+            messages.error(request, 'La factura de este pago ya fue emitida con los datos registrados: no se pueden cambiar '
+                                    'desde aquí. Si hay un error, escríbenos a soporte.')
+        elif resultado == FACTURA_SIN_CAMBIOS:
+            messages.info(request, 'Ya registramos tu solicitud con estos datos. Te enviaremos la factura al correo indicado.')
+        else:
+            audit(request, 'plan_invoice_request', company=request.company, referencia=pago.client_tx_id,
+                  corregida=resultado == FACTURA_CORREGIDA)
+            messages.success(request, 'Solicitud recibida. Te enviaremos la factura al correo indicado.')
         return HttpResponseRedirect(request.path)
