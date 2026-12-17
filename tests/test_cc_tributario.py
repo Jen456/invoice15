@@ -108,3 +108,28 @@ class TestProvisional:
         assert client.get(f'/tributario/api/ats/?mes={MES:%Y-%m}').json()['provisional'] is True
         siguiente = (MES + timedelta(days=40)).replace(day=1)       # mes sin compras excluidas
         assert leer(produccion, lambda: ats.generar(siguiente, produccion))['provisional'] is False
+
+    def test_104_provisional_tambien_con_importados_pendientes_de_revision(self, produccion, admin):  # noqa: F811
+        importado(produccion, admin, fecha_emision=DIA, estado_revision='pendiente')     # informativo en la revisión
+        hoja = leer(produccion, lambda: formularios.hoja('104', MES, produccion).como_dict())
+        assert hoja['provisional'] is True and [m['codigo'] for m in hoja['motivos_provisional']] == ['importados_fuera']
+
+
+class TestConciliacionDeRetenciones:
+
+    def test_retencion_registrada_a_mano_con_su_clave_no_esta_fuera_del_libro(self, produccion, agente, admin, con_iva):  # noqa: F811
+        from core.comprobantes.models import RetencionRecibida
+        from core.tributario import revision as rv
+        from tests.ayudas_ventas import clave_acceso_ficticia, documento_07
+        sec = f'{next(_numero):09d}'
+        factura = factura_autorizada(produccion, agente, admin, con_iva, fecha=DIA)
+        with company_context(produccion):
+            rr.registrar(produccion, admin, factura, retencion_datos(
+                fecha_emision=DIA, numero=f'001-001-{sec}', autorizacion=clave_acceso_ficticia(DIA, sec=sec)))
+        documento_07(produccion, admin, fecha=DIA, sec=sec)       # el mismo 07 importado, sin vincular
+        [obs] = leer(produccion, lambda: rv.conciliacion(MES))
+        assert obs['codigo'] == 'retencion_sin_vincular' and obs['nivel'] == 'informativo'
+        assert leer(produccion, lambda: formularios.hoja('104', MES, produccion).como_dict())['motivos_provisional'] == []
+        with company_context(produccion):
+            RetencionRecibida.objects.update(estado='anulada')                   # anulada: ya no está en el libro
+        assert [o['codigo'] for o in leer(produccion, lambda: rv.conciliacion(MES))] == ['retencion_sin_registrar']

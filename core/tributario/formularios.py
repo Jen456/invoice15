@@ -240,7 +240,8 @@ def hoja(formulario, inicio, company=None, request=None):
     h = (hoja_104 if formulario == '104' else hoja_103)(inicio)
     if formulario == '104' and company is not None:
         from core.tributario import revision
-        fuera = [o for o in revision.conciliacion(inicio, company, request) if o['codigo'] in IMPORTADOS_FUERA and o['nivel'] == 'revisar']
+        # También los que siguen pendientes en la bandeja de Importación (informativos en la revisión): tampoco están en el libro.
+        fuera = [o for o in revision.conciliacion(inicio, company, request) if o['codigo'] in IMPORTADOS_FUERA]
         if fuera:
             h.provisional.append({'codigo': 'importados_fuera', 'texto': f'{len(fuera)} comprobantes importados del mes no están en los '
                                   'libros (compras, ventas o retenciones recibidas): revísalos en «Revisión del mes».'})
