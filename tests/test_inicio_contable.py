@@ -329,6 +329,9 @@ class TestPendientes:
              'url': f'{revision}#fp-rev-devueltos'},
             {'origen': 'revision', 'codigo': 'datos_ats', 'titulo': 'Datos del ATS incompletos', 'cantidad': 2,
              'url': f'{revision}#fp-rev-datos_ats'},
+            # la retención importada y aprobada que no se registró en Retenciones recibidas (conciliación documental)
+            {'origen': 'revision', 'codigo': 'conciliacion', 'titulo': 'Comprobantes importados fuera de los libros',
+             'cantidad': 1, 'url': f'{revision}#fp-rev-conciliacion'},
             {'origen': 'revision', 'codigo': 'respaldos', 'titulo': 'Respaldos pendientes', 'cantidad': 1,
              'url': f'{revision}#fp-rev-respaldos'},
             {'origen': 'capturas', 'codigo': 'recibo_por_completar', 'titulo': 'Recibos por completar', 'cantidad': 1,
@@ -349,7 +352,7 @@ class TestPendientes:
         esperado = [(clave, c['nombre'], c['revisar']) for clave, c in revision['por_categoria'].items() if c['revisar']]
         del_inicio = por_origen(leer(con_pendientes), 'revision')
         assert [(p['codigo'], p['titulo'], p['cantidad']) for p in del_inicio] == esperado
-        assert sum(p['cantidad'] for p in del_inicio) == revision['pendientes'] == 4
+        assert sum(p['cantidad'] for p in del_inicio) == revision['pendientes'] == 5   # 4 + la retención importada sin registrar
         assert 'vencidas' not in {p['codigo'] for p in del_inicio}
 
     def test_solo_el_mes_en_curso(self, entrar, empresa, admin):
