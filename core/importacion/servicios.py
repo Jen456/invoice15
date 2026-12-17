@@ -395,6 +395,17 @@ def reintentables(lote):
                                       documento__estado_verificacion__in=REINTENTABLES).count()
 
 
+def reintentables_por_lote(lote_ids):
+    """{lote_id: reintentables} de varios lotes en una consulta (listado de lotes); mismo criterio que reintentables."""
+    if not lote_ids:
+        return {}
+    from django.db.models import Count
+    return dict(EntradaLote.objects.filter(lote_id__in=lote_ids, estado='pendiente_xml', tipo='clave',
+                                           documento__estado_procesamiento='pendiente_xml',
+                                           documento__estado_verificacion__in=REINTENTABLES)
+                .values_list('lote_id').annotate(n=Count('id')).order_by())
+
+
 def reencolar_pendientes(lote):
     """Vuelve a poner en cola las entradas de clave sin XML cuyo documento sigue esperándolo por un motivo reintentable (el SRI
     no respondió o aún no tenía la clave). Devuelve cuántas; procesar_lote las consulta otra vez."""
@@ -1085,7 +1096,7 @@ def plan_incorporacion(lote, request=None):
     anuncia la suya."""
     from core.contabilidad import historico
     permisos = _permisos(request)
-    entradas = list(lote.entradas.select_related('documento__proveedor').order_by('orden', 'id'))
+    entradas = list(lote.entradas.select_related('documento__proveedor', 'documento__company').order_by('orden', 'id'))
     with historico.lectura_de_lote(lote.company_id, [e.documento for e in entradas]) as corte:
         items = [_plan_documento(e, e.documento, permisos) for e in entradas]
     proveedores = {}

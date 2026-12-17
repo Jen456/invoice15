@@ -222,12 +222,16 @@ def entrada_dict(e):
                           'procesado_en': e.procesado_en, 'sha256': e.archivo.sha256 if e.archivo_id else None})
 
 
-def lote_dict(lote, entradas=False):
-    conteo = dict(lote.entradas.values_list('estado').annotate(n=Count('id')))
+def lote_dict(lote, entradas=False, conteo=None, reintentables=None):
+    """`conteo` (entradas por estado) y `reintentables` los pasa lotes_dicts ya leídos para toda la página."""
+    if conteo is None:
+        conteo = dict(lote.entradas.values_list('estado').annotate(n=Count('id')))
+    if reintentables is None:
+        reintentables = sv.reintentables(lote) if conteo.get('pendiente_xml') else 0
     item = {'id': lote.pk, 'estado': {'id': lote.estado, 'nombre': lote.get_estado_display()}, 'total_archivos': lote.total_archivos,
             'origen': {'id': lote.origen, 'nombre': lote.get_origen_display()}, 'reporte': archivo_dict(lote.reporte),
             'pendientes': conteo.get('en_cola', 0) + conteo.get('procesando', 0), 'por_estado': conteo,
-            'sin_xml': conteo.get('pendiente_xml', 0), 'reintentables': sv.reintentables(lote) if conteo.get('pendiente_xml') else 0,
+            'sin_xml': conteo.get('pendiente_xml', 0), 'reintentables': reintentables,
             'creado': lote.creado, 'terminado': lote.terminado, 'usuario': lote.usuario.username,
             'progreso': round(100 * (lote.total_archivos - conteo.get('en_cola', 0) - conteo.get('procesando', 0)) / max(lote.total_archivos, 1)),
             'urls': {'detalle': reverse('importacion_lote', args=[lote.pk]), 'incorporar': reverse('importacion_incorporar', args=[lote.pk]),
@@ -235,6 +239,18 @@ def lote_dict(lote, entradas=False):
     if entradas:
         item['entradas'] = [entrada_dict(e) for e in lote.entradas.select_related('archivo')]
     return _serializable(item)
+
+
+def lotes_dicts(lotes):
+    """lote_dict de una página de lotes con dos consultas para todos (conteo por estado y reintentables), no dos por lote."""
+    lotes = list(lotes)
+    ids = [l.pk for l in lotes]
+    conteos = {}
+    for lote_id, estado, n in (EntradaLote.objects.filter(lote_id__in=ids).values_list('lote_id', 'estado')
+                               .annotate(n=Count('id')).order_by()):
+        conteos.setdefault(lote_id, {})[estado] = n
+    reintentables = sv.reintentables_por_lote([i for i in ids if conteos.get(i, {}).get('pendiente_xml')])
+    return [lote_dict(l, conteo=conteos.get(l.pk, {}), reintentables=reintentables.get(l.pk, 0)) for l in lotes]
 
 
 # ------------------------------------------------------------------ API JSON
@@ -252,8 +268,8 @@ class LotesApi(ApiMixin, View):
     permission_required = VER
 
     def get(self, request):
-        pagina = Paginator(LoteImportacion.objects.select_related('usuario').order_by('-id'), 25).get_page(request.GET.get('pagina'))
-        return JsonResponse({'lotes': [lote_dict(l) for l in pagina], 'pagina': pagina.number, 'paginas': pagina.paginator.num_pages})
+        pagina = Paginator(LoteImportacion.objects.select_related('usuario', 'reporte').order_by('-id'), 25).get_page(request.GET.get('pagina'))
+        return JsonResponse({'lotes': lotes_dicts(pagina), 'pagina': pagina.number, 'paginas': pagina.paginator.num_pages})
 
     def post(self, request):
         if empresa_cambiada(request):   # pantalla abierta con otra empresa: el lote no se crea en la activa
@@ -606,7 +622,7 @@ class Lotes(Pagina):
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-        context['lotes'] = [lote_dict(l) for l in LoteImportacion.objects.select_related('usuario').order_by('-id')[:100]]
+        context['lotes'] = lotes_dicts(LoteImportacion.objects.select_related('usuario', 'reporte').order_by('-id')[:100])
         return context
 
 

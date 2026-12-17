@@ -174,3 +174,38 @@ class TestLoteDeClaves:
         assert respuesta.status_code == 201, respuesta.content[:300]
         lote = respuesta.json()['lote']
         assert lote['estado']['id'] == 'terminado' and leer(receptora, lambda: EntradaLote.objects.filter(lote_id=lote['id']).get().estado) == 'duplicado'
+
+
+# ---------------------------------------------------------------- listado de lotes
+
+CAMPOS_RESUMEN = ('por_estado', 'pendientes', 'sin_xml', 'reintentables', 'progreso', 'estado', 'total_archivos')
+
+
+class TestListadoDeLotes:
+
+    def test_consultas_constantes_y_mismo_resumen_que_el_detalle(self, client, receptora, dueno, sri):
+        helpers.iniciar_sesion(client, dueno, empresa=receptora)
+        procesar(receptora, lote_de_texto(receptora, dueno, f'{A}\n{C}'), dueno)   # C queda sin XML y se puede reintentar
+        _, pocas = consultas(lambda: client.get('/importacion/api/lotes/'))
+        for i in range(8):
+            lote_de_texto(receptora, dueno, f.clave(secuencial=f'{500 + i:09d}'))
+        respuesta, muchas = consultas(lambda: client.get('/importacion/api/lotes/'))
+        assert muchas <= pocas, f'{pocas} consultas con 1 lote y {muchas} con 9'
+        lotes = respuesta.json()['lotes']
+        assert len(lotes) == 9 and (lotes[-1]['sin_xml'], lotes[-1]['reintentables']) == (1, 1)
+        for lote in lotes:
+            detalle = client.get(f'/importacion/api/lotes/{lote["id"]}/').json()['lote']
+            assert {c: lote[c] for c in CAMPOS_RESUMEN} == {c: detalle[c] for c in CAMPOS_RESUMEN}
+        _, pagina_pocas = consultas(lambda: client.get('/importacion/lotes/'))
+        lote_de_texto(receptora, dueno, f.clave(secuencial='000000900'))
+        pagina, pagina_muchas = consultas(lambda: client.get('/importacion/lotes/'))
+        assert pagina.status_code == 200 and pagina_muchas <= pagina_pocas
+
+    def test_cada_empresa_ve_sus_lotes(self, client, receptora, dueno, sri):
+        otra = helpers.crear_empresa('OTRA LOTES CC', ruc='0990000008001')
+        dueno_otra = helpers.crear_usuario('dueno.lotes.cc', otra, ROLE_OWNER)
+        ajeno = lote_de_texto(otra, dueno_otra, A)
+        propio = lote_de_texto(receptora, dueno, B)
+        helpers.iniciar_sesion(client, dueno, empresa=receptora)
+        assert [l['id'] for l in client.get('/importacion/api/lotes/').json()['lotes']] == [propio.pk]
+        assert client.get(f'/importacion/api/lotes/{ajeno.pk}/').status_code == 404
