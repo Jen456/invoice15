@@ -99,3 +99,12 @@ class TestProvisional:
         respuesta = client.get(f'/tributario/formularios/exportar/?formulario=104&mes={MES:%Y-%m}')
         libro = openpyxl.load_workbook(io.BytesIO(respuesta.content))
         assert libro.active.cell(2, 1).value.startswith('PROVISIONAL: 1 comprobantes importados del mes')
+
+    def test_ats_provisional_si_faltan_compras(self, client, produccion, admin, compras_del_mes):  # noqa: F811
+        from core.tributario import ats
+        resultado = leer(produccion, lambda: ats.generar(MES, produccion))
+        assert resultado['excluidas'] and resultado['provisional'] is True
+        helpers.iniciar_sesion(client, admin, empresa=produccion)
+        assert client.get(f'/tributario/api/ats/?mes={MES:%Y-%m}').json()['provisional'] is True
+        siguiente = (MES + timedelta(days=40)).replace(day=1)       # mes sin compras excluidas
+        assert leer(produccion, lambda: ats.generar(siguiente, produccion))['provisional'] is False

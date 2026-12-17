@@ -207,7 +207,8 @@ def generar(inicio, company):
         advertencias.append({'codigo': 'compras_excluidas', 'texto': f'{len(excluidas)} compras del mes quedaron fuera porque les faltan '
                              'datos del ATS: complétalas y vuelve a generar el archivo.'})
     return {'mes': f'{inicio:%Y-%m}', 'nombre': f'AT{inicio:%m%Y}', 'xml': xml, 'valido': valido, 'errores_xsd': errores_xsd,
-            'incluidas': incluidas, 'excluidas': excluidas, 'advertencias': advertencias, 'esquema': FUENTE_ESQUEMA}
+            'incluidas': incluidas, 'excluidas': excluidas, 'advertencias': advertencias, 'esquema': FUENTE_ESQUEMA,
+            'provisional': bool(excluidas)}   # faltan compras del mes en el archivo (datos por completar): no es el definitivo
 
 
 def comprimido(resultado):
