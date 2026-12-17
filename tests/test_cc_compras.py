@@ -111,6 +111,31 @@ class TestRecibosPorCompletar:
         assert client.get(f'/adjuntos/api/capturas/{una["id"]}/').json()['captura']['documento'] == una['documento']
 
 
+# ---------------------------------------------------------------- listado de compras (sin cambios: se fija lo medido)
+
+class TestListadoDeCompras:
+
+    def test_el_listado_no_consulta_por_fila_ni_mezcla_empresas(self, client, empresa, empresa_b, admin):
+        helpers.iniciar_sesion(client, admin, empresa=empresa)
+        proveedor = ayuda_compras.crear_proveedor(empresa)
+        ajena = ayuda_compras.compra_antigua(empresa_b, ayuda_compras.crear_proveedor(empresa_b), '9.00')
+
+        def compras(cantidad):
+            for i in range(cantidad):
+                ayuda_compras.compra_antigua(empresa, proveedor, '10.00', credito=bool(i % 2))
+
+        def listado():
+            return client.post('/pos/purchase/', {'action': 'search'})
+
+        compras(2)
+        _, pocas = consultas(listado)
+        compras(20)
+        respuesta, muchas = consultas(listado)
+        filas = respuesta.json()
+        assert respuesta.status_code == 200 and len(filas) == 22 and ajena.pk not in {f['id'] for f in filas}
+        assert muchas <= pocas, f'{pocas} consultas con 2 compras y {muchas} con 22'
+
+
 # ---------------------------------------------------------------- lote de claves de acceso
 
 @pytest.fixture

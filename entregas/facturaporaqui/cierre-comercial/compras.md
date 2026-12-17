@@ -59,7 +59,8 @@ a = ya existe y funciona (no se toca) · b = brecha de backend, se hace ahora ·
 - Importación (lote de claves): `crear_lote_de_claves` inserta entradas y eventos por lotes dentro de una transacción
   (regla de `core/contabilidad/lotes.py`: empresa fijada en cada fila, referencias leídas con `objects`) y marca como
   `duplicado` al crear el lote, sin consultar al SRI, la clave que la empresa ya tenía importada con su XML: documento,
-  aviso `ya_importada`, comparación con el reporte y evento `duplicado`, igual que al procesarla. Una clave que espera su
+  aviso `ya_importada`, comparación con el reporte y evento `duplicado`, igual que al procesarla (solo cambia el texto del
+  evento: «no se consulta otra vez» en lugar de «se adjunta el RIDE»; si todas las claves ya estaban, el lote termina al crearse). Una clave que espera su
   XML (`pendiente_xml`) sigue en cola para reintentar. Lo importado por otra empresa no cuenta.
 - Importación (lotes e historial): la página y la API de lotes resumen todos los lotes con dos consultas
   (`core/importacion/views.py` `lotes_dicts`, `servicios.reintentables_por_lote`) en lugar de dos por lote; el detalle de un
@@ -82,7 +83,7 @@ Arnés temporal (no se sube) con datos ficticios en SQLite, `CaptureQueriesConte
 | Plan de incorporación de 50 | 407 consultas, 483 ms | 357 consultas, 437 ms |
 | Lote de 50 XML | 1.567 consultas, 980 ms | sin cambio (ver nota) |
 | Repetir los 50 XML (duplicados) | 817 consultas, 575 ms | sin cambio (ver nota) |
-| Listado de compras (60) | 5 consultas, 29 ms | sin cambio |
+| Listado de compras (60) | 5 consultas, 29 ms | sin cambio (fijado en la revisión con una prueba) |
 | Listado de cuentas por pagar (60) | 5 consultas, 35 ms | sin cambio |
 
 Los tiempos varían con la carga de la VM (aloja producción); las consultas son exactas. Nota: el lote de XML cuesta ~31
@@ -110,3 +111,11 @@ aquí porque la regla general la comparten ventas y comprobantes.
   test_respaldo_exigido, test_importacion_recibidos, test_importacion_verificacion_sri, test_importacion_compras,
   test_compras_revision. `manage.py check` y `makemigrations --check` sin cambios (no hay migraciones).
 - PostgreSQL: test_cc_compras, test_zzz_importacion_masiva_concurrencia_pg, test_zz_capturas_concurrencia_pg.
+
+## Revisión
+- Revisado el cambio completo (adjuntos e importación): sin huecos de permisos ni de aislamiento, sin doble registro (la
+  clave ya importada no crea documento ni consulta al SRI; la verificación posterior del lote solo mira sus propios
+  documentos, como antes), sin cambios fiscales ni migraciones. `bulk_create` es seguro aquí: el lote se crea con
+  `TenantModel.save` (rechaza otra empresa), las filas llevan la misma empresa y el documento se lee con `objects`.
+- El listado de compras «medido en 5 consultas» no tenía prueba que lo fijara: se añade
+  `tests/test_cc_compras.py::TestListadoDeCompras` (las consultas no crecen de 2 a 22 compras y no aparece la de otra empresa).
