@@ -5,6 +5,7 @@ from django.core.exceptions import ObjectDoesNotExist
 from django.db.models import Q
 from django.http import HttpResponse
 from django.urls import reverse_lazy
+from django.utils import timezone
 from django.views.generic import DeleteView, CreateView, FormView
 
 from core.pos import cxc
@@ -30,7 +31,11 @@ class CtasCollectListView(GroupPermissionMixin, FormView):
         try:
             if action == 'search':
                 start_date, end_date = request.POST.get('start_date', ''), request.POST.get('end_date', '')
-                data = [i.toJSON() for i in cxc.listado(start_date or None, end_date or None)]
+                hoy = timezone.localdate()
+                data = [{**i.toJSON(), 'dias_vencido': cxc.dias_vencido(i, hoy)}
+                        for i in cxc.listado(start_date or None, end_date or None)]
+            elif action == 'vencimientos':   # resumen por antigüedad, agregado en la base (cierre comercial)
+                data = cxc.vencimientos()
             elif action == 'search_pays':
                 data = []
                 for count, i in enumerate(cxc.abonos(int(request.POST['id']))):

@@ -135,12 +135,17 @@ class CreditNoteDeleteView(GroupPermissionMixin, DeleteView):
     def post(self, request, *args, **kwargs):
         data = {}
         try:
-            credit_note = self.get_object()
-            if credit_note.status in emision.BLOQUEAN_BORRADO:
-                data['error'] = ('Esta nota de crédito ya fue enviada al SRI y no se puede eliminar. Para dejarla sin efecto, '
-                                 'anúlala en «SRI en línea» (requiere la aceptación del comprador).')
-            else:
-                credit_note.delete()
+            with transaction.atomic():
+                # Con la nota bloqueada, un borrado doble o una emisión a la vez no restan el stock dos veces ni borran
+                # una nota que acaba de enviarse (como SaleDeleteView).
+                credit_note = CreditNote.objects.select_for_update(of=('self',)).filter(pk=self.get_object().pk).first()
+                if credit_note is None:
+                    data['error'] = 'La nota de crédito ya no existe: actualiza la página.'
+                elif credit_note.status in emision.BLOQUEAN_BORRADO:
+                    data['error'] = ('Esta nota de crédito ya fue enviada al SRI y no se puede eliminar. Para dejarla sin efecto, '
+                                     'anúlala en «SRI en línea» (requiere la aceptación del comprador).')
+                else:
+                    credit_note.delete()
         except Exception as e:
             data['error'] = str(e)
         return HttpResponse(json.dumps(data), content_type='application/json')

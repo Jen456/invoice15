@@ -52,14 +52,68 @@ Bitácora breve. Decisiones: (a) ya existe y funciona, no se toca; (b) brecha de
 
 ## Hecho
 
-(se completa al cerrar cada punto)
+### Inventario y almacén
+- Borrado de una nota de crédito no emitida: `CreditNoteDeleteView` bloquea la nota (`select_for_update`) y vuelve a mirar
+  su estado dentro de la transacción; `CreditNote.delete` es atómico, bloquea la nota y no hace nada si otra petición ya la
+  borró (antes `except: pass` sin transacción). Resultado: un borrado doble resta el stock una sola vez y un fallo a mitad
+  no deja la nota borrada con la devolución a medias.
+- «Ajuste de stock»: un nuevo stock negativo se rechaza («El nuevo stock no puede ser negativo.») antes de tocar nada.
+
+### Cuentas por pagar
+- Pago idempotente: `cuentas_por_pagar.registrar_pago(..., clave=None)`. Con una clave ya usada en esa cuenta devuelve el
+  mismo pago (`pago.repetido = True`) sin crear otro ni volver a adjuntar el comprobante; con la clave de otra cuenta,
+  error. Campo `PaymentsDebtsPay.clave` (nulo en los pagos existentes) con única parcial por empresa. El formulario
+  «Nuevo pago» lleva `<input type="hidden" name="clave">` generado por petición (mismo patrón que el cobro de CxC). Sin
+  clave, todo sigue como antes.
+- Vencimientos: ver CxC.
+
+### Cuentas por cobrar y por pagar · vencimientos
+- `cxc.resumen_vencimientos(queryset)`: una sola consulta agregada sobre el saldo guardado (por vencer, 1-30, 31-60,
+  61-90, más de 90 días). `cxc.vencimientos()` y `cuentas_por_pagar.vencimientos()` lo aplican a la empresa activa.
+- Índices parciales `cxc_vence_con_saldo` y `cxp_vence_con_saldo` (company, end_date) WHERE saldo > 0: los usan este
+  resumen y la revisión del mes (`core/tributario/revision.py:166,174`, cuentas vencidas).
+- Los listados (`action=search`) añaden `dias_vencido` por fila sin consultas extra.
+
+### Caja y bancos
+- Sin cambios (no existe el módulo; ver Pendiente real).
 
 ## Contratos nuevos para Codex
 
-(se completa al cerrar cada punto)
+- `POST /pos/ctas/collect/` `action=vencimientos` (permiso `view_ctas_collect`) y `POST /pos/debts/pay/`
+  `action=vencimientos` (permiso `view_debts_pay`). Sin parámetros. Respuesta 200:
+  `{"fecha_corte": "AAAA-MM-DD", "tramos": [{"id": "por_vencer"|"1_30"|"31_60"|"61_90"|"mas_90", "nombre": "…",
+  "cuentas": 3, "saldo": "123.45"}], "total": {"cuentas": 5, "saldo": "200.00"}}`. Solo cuentas con saldo > 0 de la
+  empresa activa; «por vencer» incluye las que vencen hoy; un saldo a favor (CxP negativo) no cuenta. Errores: sin
+  permiso 403 (JSON `error`) o redirección; otros, `{"error": "…"}`.
+- `action=search` de esos dos listados: cada fila trae además `dias_vencido` (entero, 0 si no vence aún o no tiene saldo).
+- `POST /pos/debts/pay/add/` `action=add`: acepta `clave` (8-40 letras, números, «-» o «_»). La plantilla ya la envía
+  (`clave_envio` en el contexto). Respuesta igual que antes (`{}`); con clave repetida también `{}` sin duplicar.
+  Clave inválida o de otra cuenta: `{"error": "…"}`.
+- `POST /pos/product/stock/adjustment/` `action=search_product`: cada fila trae solo `id, name, code, stock, full_name,
+  value` (lo que usa `stock_adjustment.js`).
 
 ## Mediciones
 
+- «Ajuste de stock», `search_product` con término vacío (botón «Buscar productos»), SQLite de pruebas, datos ficticios:
+  antes 25 consultas / 21,8 ms con 5 productos y 205 consultas / 173,8 ms con 50 (5 + 4 por producto: categoría y
+  promociones de `toJSON()`); después 5 consultas / 6,0 ms con 5 y 5 consultas / 7,2 ms con 50. Reproducible con
+  `TestAjusteDeStock::test_buscar_todo_sin_consultas_por_fila` (mismo número de consultas con 1 y 21 productos).
+- Resumen de vencimientos: 1 consulta agregada, sin importar el número de cuentas (`test_cxc_por_antiguedad_en_una_consulta`).
+
 ## Pendiente real
 
+- Bodega con varios almacenes, traslados con tránsito, existencias por almacén y motivo obligatorio del ajuste (manual
+  v12 §11) → módulo inexistente; sujeto a decisión de alcance. Hoy el stock es uno por producto.
+- Anticipos de clientes (y de proveedores) → no existe; requiere decidir su tratamiento contable (cuenta de pasivo o
+  activo, aplicación a facturas, efecto en el ATS).
+- Caja y bancos (cuentas bancarias, caja, conciliación) → módulo inexistente («Etapa 3»: `cuenta` reservada en
+  `cxc.registrar_cobro` y `cuentas_por_pagar.registrar_pago`); sujeto a decisión.
+- Kardex valorado y costo promedio: existen en el Complemento Contable (piloto por lista); su validación es contable.
+- Listados de CxC y CxP sin paginación en servidor: cargan todo el rango de fechas (con consultas constantes). Paginar
+  exige cambiar las tablas (DataTables serverSide) → para Codex si el volumen lo pide.
+
 ## Pruebas
+
+- Nuevas: `tests/test_cc_inventario_cartera.py` (SQLite y PostgreSQL) y `tests/test_zz_cc_inventario_cartera_pg.py`
+  (concurrencia real en PostgreSQL: dos borrados de la misma nota, el mismo pago enviado dos veces a la vez, índices y
+  única de la clave).

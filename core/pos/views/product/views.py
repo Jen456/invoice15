@@ -286,18 +286,24 @@ class ProductStockAdjustmentView(GroupPermissionMixin, TemplateView):
                 data = []
                 ids = json.loads(request.POST['ids'])
                 term = request.POST['term']
-                queryset = Product.objects.filter(inventoried=True).exclude(id__in=ids).order_by('name')
+                # Solo lo que usa la pantalla (stock_adjustment.js), en una consulta: el botón «Buscar» sin término trae
+                # todo el catálogo inventariado y toJSON() consultaba categoría y promociones por fila.
+                queryset = (Product.objects.filter(inventoried=True).exclude(id__in=ids).select_related('category')
+                            .only('id', 'name', 'code', 'stock', 'category__name').order_by('name'))
                 if len(term):
                     queryset = queryset.filter(Q(name__icontains=term) | Q(code__icontains=term))
                     queryset = queryset[0:10]
                 for i in queryset:
-                    item = i.toJSON()
-                    item['value'] = i.get_full_name()
-                    data.append(item)
+                    nombre = i.get_full_name()
+                    data.append({'id': i.pk, 'name': i.name, 'code': i.code, 'stock': i.stock, 'full_name': nombre,
+                                 'value': nombre})
             elif action == 'create':
                 from core.contabilidad.servicios import ajustar_stock
+                productos = json.loads(request.POST['products'])
+                if any(int(i['newstock']) < 0 for i in productos):
+                    raise ValueError('El nuevo stock no puede ser negativo.')
                 with transaction.atomic():
-                    for i in json.loads(request.POST['products']):
+                    for i in productos:
                         ajustar_stock(i['id'], int(i['newstock']), request.user)   # kardex: el ajuste queda registrado
             else:
                 data['error'] = 'No ha seleccionado ninguna opción'
