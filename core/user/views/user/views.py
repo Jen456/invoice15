@@ -4,6 +4,7 @@ from django.contrib.auth import update_session_auth_hash
 from django.contrib.auth.forms import PasswordChangeForm
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.contrib.auth.models import Group
+from django.db import transaction
 from django.http import HttpResponseRedirect, HttpResponse, JsonResponse
 from django.urls import reverse_lazy
 from django.views.generic import CreateView, UpdateView, DeleteView, FormView, View
@@ -178,10 +179,11 @@ class UserDeleteView(GroupPermissionMixin, DeleteView):
             user = self.get_object()
             if user == request.user:
                 raise ValueError('No puedes quitarte a ti mismo de la empresa')
-            if deja_sin_propietario(request.company, user, None, False):
-                raise ValueError(MENSAJE_SIN_PROPIETARIO)
-            Membership.objects.filter(user=user, company=request.company).delete()
-            audit(request, 'membership_remove', company=request.company, usuario=user.username)
+            with transaction.atomic():   # con las membresías de Propietario bloqueadas (dos bajas a la vez)
+                if deja_sin_propietario(request.company, user, None, False, bloquear=True):
+                    raise ValueError(MENSAJE_SIN_PROPIETARIO)
+                Membership.objects.filter(user=user, company=request.company).delete()
+                audit(request, 'membership_remove', company=request.company, usuario=user.username)
             if not user.is_superuser and not Membership.objects.filter(user=user).exists():
                 user.delete()
         except Exception as e:

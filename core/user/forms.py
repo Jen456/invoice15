@@ -81,6 +81,10 @@ class UserForm(forms.ModelForm):
             if self.is_valid():
                 with transaction.atomic():
                     user = self.instance
+                    # Se repite con las membresías bloqueadas: otro Propietario pudo bajarse después de validar.
+                    if user.pk is not None and deja_sin_propietario(self.company, user, self.cleaned_data['groups'],
+                                                                    self.cleaned_data['is_active'], bloquear=True):
+                        raise ValueError(MENSAJE_SIN_PROPIETARIO)
                     if self.manage_identity:
                         user = super().save(commit=False)
                         password = self.cleaned_data['password']

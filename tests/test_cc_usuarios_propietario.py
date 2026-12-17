@@ -2,10 +2,13 @@
 sin Propietario activo (core/tenancy/users.py). Antes, un Administrador con permiso de usuarios podía cambiarle la clave
 al Propietario y entrar con su cuenta, bajarle el rol, desactivarlo o quitarlo de la empresa."""
 import pytest
+from crum import set_current_request
 from django.contrib.auth.models import Group
 
+from core.tenancy.context import company_context
 from core.tenancy.models import ROLE_ADMIN, ROLE_OWNER, ROLE_SELLER, Membership
 from core.tenancy.users import MENSAJE_PROPIETARIO, MENSAJE_SIN_PROPIETARIO
+from core.user.forms import UserForm
 from tests import helpers
 
 pytestmark = pytest.mark.django_db
@@ -96,6 +99,24 @@ class TestPropietarios:
         helpers.iniciar_sesion(client, admin)
         assert 'error' not in editar(client, admin, ROLE_ADMIN).json()
         assert membresia(admin, empresa).group.name == ROLE_ADMIN
+
+    def test_al_guardar_se_repite_la_comprobacion(self, rf, admin, empresa):
+        """Dos Propietarios que se bajan a la vez: el segundo validó su formulario cuando el otro aún era Propietario."""
+        socio = helpers.crear_usuario('socio.a', empresa, ROLE_OWNER)
+        peticion = rf.post(f'/user/update/{admin.pk}/')
+        peticion.user, peticion.company, peticion.membership = admin, empresa, membresia(admin, empresa)
+        set_current_request(peticion)
+        try:
+            with company_context(empresa):
+                form = UserForm(data={'names': admin.names, 'username': admin.username, 'email': admin.email,
+                                      'groups': Group.objects.get(name=ROLE_ADMIN).pk, 'password': '', 'is_active': 'on'},
+                                instance=admin)
+                assert form.is_valid()   # con el socio activo, bajarse de rol se permite
+                Membership.objects.filter(user=socio, company=empresa).update(group=Group.objects.get(name=ROLE_ADMIN))
+                assert form.save()['error'] == MENSAJE_SIN_PROPIETARIO
+        finally:
+            set_current_request(None)
+        assert membresia(admin, empresa).group.name == ROLE_OWNER
 
     def test_la_plataforma_no_quita_al_unico_propietario(self, client, admin, superusuario, empresa):
         helpers.iniciar_sesion(client, superusuario, empresa=empresa)

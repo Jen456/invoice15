@@ -53,12 +53,15 @@ def es_propietario_protegido(request, user):
         company=request.company, user=user, group__name=ROLE_OWNER).exists()
 
 
-def deja_sin_propietario(company, user, group, is_active):
+def deja_sin_propietario(company, user, group, is_active, bloquear=False):
     """Dejar la membresía de `user` con (`group`, `is_active`) —group None: quitarla— deja la empresa sin ningún
-    Propietario activo."""
+    Propietario activo. Con `bloquear` (dentro de la transacción que guarda) bloquea antes las membresías de Propietario
+    de la empresa: dos Propietarios que se bajan o se quitan a la vez no dejan la empresa sin ninguno."""
     if group is not None and group.name == ROLE_OWNER and is_active:
         return False
     propietarios = Membership.objects.filter(company=company, group__name=ROLE_OWNER, is_active=True)
+    if bloquear:
+        list(propietarios.select_for_update(of=('self',)).order_by('pk').values_list('pk', flat=True))
     return propietarios.filter(user=user).exists() and not propietarios.exclude(user=user).exists()
 
 
