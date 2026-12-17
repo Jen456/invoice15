@@ -97,6 +97,8 @@ class SaleListView(GroupPermissionMixin, FormView):
             else:
                 data['error'] = 'No ha seleccionado ninguna opción'
         except Exception as e:
+            if isinstance(data, list):   # el listado ya había empezado (p. ej. una página pedida no válida)
+                data = {}
             data['error'] = str(e)
         return HttpResponse(json.dumps(data), content_type='application/json')
 
