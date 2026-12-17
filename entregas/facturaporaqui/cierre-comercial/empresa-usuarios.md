@@ -83,8 +83,8 @@ d = pendiente real (decisión externa, validación fiscal o módulo inexistente)
 - Errores nuevos (texto exacto en `core/tenancy/users.py`):
   - `POST /user/` `action=reset_password|update_password` sobre un Propietario sin serlo: HTTP 403
     `{"error": "Solo un Propietario puede cambiar la clave, el rol o el estado de otro Propietario."}`.
-  - `/user/update/<id>/` (GET y POST) y `/user/delete/<id>/` sobre un Propietario sin serlo: 404 (el borrado responde,
-    como siempre, `{"error": ...}` en JSON).
+  - `/user/update/<id>/` (GET y POST) y `GET /user/delete/<id>/` sobre un Propietario sin serlo: 404. El
+    `POST /user/delete/<id>/` responde, como siempre, HTTP 200 con `{"error": ...}` en JSON y la membresía queda.
   - `POST /user/update/<id>/` `action=edit` o `POST /user/delete/<id>/` que dejaría la empresa sin Propietario activo:
     `{"error": ...}` con `MENSAJE_SIN_PROPIETARIO` («La empresa debe conservar al menos un Propietario activo…»);
     en la edición llega dentro de los errores del formulario (`__all__`).
@@ -133,3 +133,22 @@ grupos) y que el contenido y el orden son los de antes.
   test_diseno_factura completas. Todas aprobadas.
 - PostgreSQL: test_cc_usuarios_propietario, test_cc_menu_consultas y test_multiempresa, aprobadas.
 - `manage.py check` sin avisos y `makemigrations --check` sin cambios (este paquete no añade migraciones).
+
+## Revisión
+
+- Corregido · Condición de carrera en «la empresa conserva un Propietario activo»: la comprobación se hacía al validar,
+  fuera de la transacción, y dos Propietarios que se bajaban o se quitaban a la vez podían dejar la empresa sin ninguno.
+  `deja_sin_propietario(..., bloquear=True)` bloquea las membresías de Propietario de la empresa (`select_for_update`,
+  solo esa tabla) y el guardado de `UserForm` y el borrado de `UserDeleteView` repiten la comprobación dentro de su
+  transacción. El borrado de la membresía y su auditoría quedan en una transacción; el borrado del usuario sin más
+  membresías sigue fuera, como antes. En la carrera, el error llega como texto (`{"error": MENSAJE_SIN_PROPIETARIO}`),
+  no dentro de `__all__`. Prueba: `test_al_guardar_se_repite_la_comprobacion` (falla sin la corrección).
+- Contrato del borrado precisado: `POST /user/delete/<id>/` sobre un Propietario responde HTTP 200 con `{"error": ...}`;
+  el 404 es del `GET`.
+- Revisado sin cambios: menú (`menu_del_rol`: mismo contenido, orden y módulos ocultos; memo por petición con clave rol
+  y empresa), `requisitos_de_emision` (mismas ramas y mensajes, solo una lectura) y `puntos.estado` (mismo resultado).
+  Nada fiscal ni de pilotos tocado. Las mediciones de la tabla son del implementador; el revisor no las repitió (el
+  techo del menú lo fija la prueba).
+- Pruebas del revisor: SQLite, test_cc_usuarios_propietario, test_cc_menu_consultas, test_usuarios_json,
+  test_multiempresa, test_seguridad, test_puntos_por_usuario y test_configuracion_facturacion, aprobadas; PostgreSQL,
+  test_cc_usuarios_propietario y test_cc_menu_consultas, aprobadas; `check` y `makemigrations --check` sin cambios.
