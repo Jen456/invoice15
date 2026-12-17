@@ -12,8 +12,10 @@ from config import settings
 from core.login.forms import UpdatePasswordForm
 from core.security.mixins import GroupPermissionMixin, GroupModuleMixin
 from core.security.session import get_group, set_group
-from core.tenancy.models import Membership, audit
-from core.tenancy.users import can_manage_identity, company_members
+from core.tenancy.models import ROLE_OWNER, Membership, audit
+from core.tenancy.users import (MENSAJE_PROPIETARIO, MENSAJE_SIN_PROPIETARIO, can_manage_identity, company_members,
+                                 deja_sin_propietario, es_propietario_protegido, gestiona_propietarios,
+                                 manageable_members)
 from core.user.forms import UserForm, ProfileForm, User
 
 
@@ -39,15 +41,20 @@ class UserListView(GroupPermissionMixin, FormView):
             target = User.objects.filter(pk=request.POST.get('id'), memberships__company=request.company).first()
             if target is None:
                 return JsonResponse({'error': 'El usuario no pertenece a esta empresa'}, status=404)
+            if action != 'login_with_user' and es_propietario_protegido(request, target):
+                return JsonResponse({'error': MENSAJE_PROPIETARIO}, status=403)
             if action != 'login_with_user' and not can_manage_identity(target, request.company):
                 return JsonResponse({'error': 'Usuario compartido con otras empresas: su contraseña no se cambia desde aquí'}, status=403)
         try:
             if action == 'search':
                 data = []
+                gestiona = gestiona_propietarios(request)
                 for membership in company_members(request.company).order_by('user__names'):
                     item = membership.user.toJSON()
                     item['groups'] = [{'id': membership.group_id, 'name': membership.group.name}]
                     item['is_active'] = membership.is_active
+                    # Editar, quitar o cambiar la clave: a un Propietario solo lo gestiona otro Propietario.
+                    item['gestionable'] = gestiona or membership.group.name != ROLE_OWNER
                     data.append(item)
             elif action == 'reset_password':
                 user = User.objects.get(pk=request.POST['id'])
@@ -124,7 +131,7 @@ class UserUpdateView(GroupPermissionMixin, UpdateView):
     permission_required = 'change_user'
 
     def get_queryset(self):
-        return User.objects.filter(id__in=company_members(self.request.company).values('user_id'))
+        return User.objects.filter(id__in=manageable_members(self.request).values('user_id'))
 
     def post(self, request, *args, **kwargs):
         self.object = self.get_object()
@@ -163,7 +170,7 @@ class UserDeleteView(GroupPermissionMixin, DeleteView):
     permission_required = 'delete_user'
 
     def get_queryset(self):
-        return User.objects.filter(id__in=company_members(self.request.company).values('user_id'))
+        return User.objects.filter(id__in=manageable_members(self.request).values('user_id'))
 
     def post(self, request, *args, **kwargs):
         data = {}
@@ -171,6 +178,8 @@ class UserDeleteView(GroupPermissionMixin, DeleteView):
             user = self.get_object()
             if user == request.user:
                 raise ValueError('No puedes quitarte a ti mismo de la empresa')
+            if deja_sin_propietario(request.company, user, None, False):
+                raise ValueError(MENSAJE_SIN_PROPIETARIO)
             Membership.objects.filter(user=user, company=request.company).delete()
             audit(request, 'membership_remove', company=request.company, usuario=user.username)
             if not user.is_superuser and not Membership.objects.filter(user=user).exists():

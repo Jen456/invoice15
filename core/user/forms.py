@@ -5,7 +5,7 @@ from django.contrib.auth.models import Group
 from django.db import transaction
 
 from core.tenancy.models import Membership, audit
-from core.tenancy.users import assignable_roles, can_manage_identity
+from core.tenancy.users import MENSAJE_SIN_PROPIETARIO, assignable_roles, can_manage_identity, deja_sin_propietario
 from .models import User
 
 
@@ -61,6 +61,14 @@ class UserForm(forms.ModelForm):
         if password:
             password_validation.validate_password(password, self.instance)
         return password
+
+    def clean(self):
+        datos = super().clean()
+        grupo = datos.get('groups')
+        if grupo is not None and self.instance.pk is not None and deja_sin_propietario(
+                self.company, self.instance, grupo, datos.get('is_active')):
+            raise forms.ValidationError(MENSAJE_SIN_PROPIETARIO)
+        return datos
 
     def update_session(self, user):
         request = get_current_request()
