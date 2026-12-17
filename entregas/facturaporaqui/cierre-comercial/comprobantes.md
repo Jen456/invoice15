@@ -109,10 +109,27 @@ Clave: (a) ya existe y funciona, no se toca; (b) brecha de backend, se hace ahor
 
 ## Pendiente real
 
-- Facturas: «Corregir y reenviar» con reapertura de la venta devuelta (ver arriba). Tipo: fuera de alcance / protegido.
-- NC: ajuste económico sin reingreso a inventario. Tipo: validación fiscal-contable.
-- NC: devolución de dinero del saldo a favor. Tipo: decisión externa (Cartera/Bancos).
+- Facturas devueltas: «Corregir y reenviar» con reapertura de la venta (cliente, líneas, cobros, respaldos) y corrección
+  del secuencial. No existe edición de una venta devuelta; exige tocar creación de ventas, cobros, asientos y
+  secuenciales (protegido). Tipo: validación fiscal-contable. El reintento de envío sin duplicar y la causa del error ya
+  existen; `emision.ultimos_errores(lista)` sirve también para el listado de Ventas (fuera de esta zona).
+- Comprobantes adicionales devueltos (retención, liquidación, nota de débito, guía): «corregir» = eliminarlo y emitir
+  otro; editar el devuelto conservando número y clave no está implementado y depende de la norma de secuenciales
+  (protegido). Tipo: validación fiscal-contable.
+- NC como ajuste económico sin reingreso a inventario (rebaja o descuento posterior): hoy toda NC por cantidad reingresa
+  lo inventariado. Separarlo exige decidir el costo de ventas en el kárdex (motor contable) y, si es por valor, cambiar el
+  cálculo de la NC. Tipo: validación fiscal-contable.
+- Devolución de dinero del saldo a favor que deja una NC (`excedente_cxc`): no hay pieza que registre el egreso de caja
+  o banco ni su asiento. Tipo: decisión externa (Cartera/Bancos).
+- Formulario visible de filtros en los cuatro listados adicionales: contrato 1. Tipo: interfaz (Codex).
 
 ## Pruebas
 
-(se completa)
+- Nuevas: `tests/test_cc_comprobantes.py` (reenvío por correo sin tocar el SRI; la devuelta no se reenvía y muestra la
+  causa; permiso del contador y aislamiento con otra empresa; transportista precargado y aislado; filtros e inválidos;
+  consultas constantes en el listado de guías y en el de notas de crédito) y `tests/test_cc_precarga.py` (códigos
+  sugeridos de la última retención al proveedor, con y sin IVA, aislados por empresa). SQLite y PostgreSQL: 9 pasan.
+- Vecinas en SQLite, todas pasan: test_guias, test_notas_debito, test_liquidaciones, test_retenciones,
+  test_retencion_sobre_compra, test_retencion_liquidacion_compras, test_emision_sri, test_cxc_notas, test_anulados_sri,
+  test_precios_con_iva, test_precios_con_iva_union, test_factura_base, test_puntos_por_usuario, test_regenerar_ride.
+- `manage.py check` sin problemas; `makemigrations --check`: sin cambios (este paquete no añade migraciones).
