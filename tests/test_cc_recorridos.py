@@ -112,7 +112,8 @@ def test_cotizacion_factura_cobro_contabilidad(web, empresa, dueno, comprador, s
     assert 'error' not in respuesta, respuesta
     venta = en(empresa, lambda: Sale.objects.get())
     assert venta.status == 'authorized' and secuencia(empresa) == 271
-    # (a) la factura lleva las líneas de la cotización sin volver a escribirlas
+    # (a) la factura lleva el cliente y las líneas de la cotización sin volver a escribirlos
+    assert venta.client_id == cotizacion.cliente_id == comprador.pk
     assert en(empresa, lambda: list(SaleDetail.objects.filter(sale=venta).order_by('id')
                                      .values_list('product_id', 'cant', 'dscto'))) == cotizado
     # (b) «Emitir» otra vez sobre la misma cotización: ni otra factura, ni número, ni stock, ni cuenta por cobrar
@@ -187,7 +188,7 @@ def test_compra_retencion_cuenta_por_pagar_pago(web, empresa, dueno, sri, codigo
             'clave': 'recorrido-pago-0001'}
     assert web.post('/pos/debts/pay/add/', pago).json() == {}
     assert web.post('/pos/debts/pay/add/', pago).json() == {}
-    [pagado] = en(empresa, lambda: list(PaymentsDebtsPay.objects.filter(debts_pay=deuda)))
+    [pagado] = en(empresa, lambda: list(PaymentsDebtsPay.objects.select_related('debts_pay').filter(debts_pay=deuda)))
     # (d) saldo = total − retención − pago, igual en la cuenta y en el saldo operativo
     detalle = en(empresa, lambda: DebtsPay.objects.get(pk=deuda.pk).toJSON(detalle=True))
     assert [(a['tipo'], a['valor']) for a in detalle['abonos']] == [('retencion', '6.50')]
@@ -317,7 +318,7 @@ def test_nota_de_credito_ajuste_economico_y_devolucion(web, empresa, dueno, comp
     assert [en(empresa_b, m.objects.count) for m in (CreditNote, PaymentsCtaCollect)] == [0, 0]
 
 
-@pytest.mark.xfail(strict=True, reason='Pendiente real: la emisión de factura y de nota de crédito no tiene clave de envío en el '
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason='Pendiente real: la emisión de factura y de nota de crédito no tiene clave de envío en el '
                                        'servidor; un doble envío de la misma pantalla crea dos comprobantes con número y envío al '
                                        'SRI. El remedio toca la emisión (protegida) y el formulario (Codex): ver recorridos.md.')
 @pytest.mark.parametrize('documento', ['factura', 'nota_de_credito'])
