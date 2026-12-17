@@ -68,7 +68,9 @@ No hay rutas nuevas. Cambian dos respuestas existentes y se documenta una pantal
   `estado: "sin_permiso"`, `acciones: {ver: false, destinar: false}`; la página `/contabilidad/apertura/historico/` no
   abre. Con los roles de hoy (Propietario, Administrador, Contador, Consulta) no cambia nada visible.
 - `GET /contabilidad/api/apertura/` y `GET /contabilidad/api/apertura/<id>/` → `capacidades.sustituir|ajustar|reversar`
-  en `false` mientras exista una sustituta en preparación; la pantalla puede fiarse de ellas sin mirar `impacto`.
+  en `false` mientras exista una sustituta en preparación. Siguen diciendo solo rol, estado, licencia y sustituta en
+  curso: lo que impiden los datos (aplicaciones de la cartera, ajustes, periodos o ejercicio cerrados, sin asiento) está
+  en `impacto.puede_*` y `impacto.motivos[]`, así que cada botón mira las dos (entrada 20).
 - Pantalla pendiente «Corregir la apertura confirmada» (Parte E): rutas, permisos, envíos y errores en la entrada 20 de
   `entregas/facturaporaqui/INTERFAZ-PENDIENTE-CONTABLE.md`.
 
@@ -124,3 +126,19 @@ diario pagina en servidor y trae las líneas de la página en una consulta; mayo
   `test_pagina_historico`, `test_complemento_contable`, `test_cartera_inicial`, `test_asientos_manuales`, `test_diario`,
   `test_reportes_contables`.
 - `manage.py check` sin problemas; `makemigrations --check` sin cambios.
+
+## Revisión
+
+Revisión adversarial del cambio completo (`6db6c88..08dc96c`). Sin huecos de permisos ni de aislamiento, sin doble
+registro, nada fiscal ni de los pilotos tocado, sin migraciones; el motor sigue apagado. Corregido:
+
+- Contrato para Codex: decía que la pantalla podía fiarse de `capacidades.sustituir|ajustar|reversar` «sin mirar
+  `impacto`»; falso (aplicaciones, ajustes, periodos cerrados o sin asiento solo los dice `impacto.puede_*`). Corregido
+  arriba; la entrada 20 ya pedía las dos.
+- Entrada 20 de la lista única: las respuestas de sustituir (`copiado`, `repetido`, 200 al reintentar), reversar la
+  apertura (`repetido`), reversar un ajuste (`apertura`, `conciliacion`, `divergentes`) y el 200 del ajuste repetido.
+- Comentario de `apertura.CON_SUSTITUTA_EN_CURSO`: sustituir responde 409 `apertura_existente`, no `sustitucion_en_curso`.
+- Pruebas: `_cuentas_sin_auxiliar` no cuenta las líneas de una apertura reversada (nueva; falla si se quita el filtro de
+  estado); con la sustituta en curso, reversar la vigente responde 409 `sustitucion_en_curso`; el guardián de páginas
+  comprueba que, con `TODOS`, lo que el módulo no da lo da otro módulo del menú (antes bastaba uno).
+- Pruebas nuevas del paquete: 8 (no 7).

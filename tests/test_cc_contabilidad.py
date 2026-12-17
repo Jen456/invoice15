@@ -2,9 +2,9 @@
 
 - `apertura.ORDEN_BLOQUEOS`: `producto_no_inventariado` (P2) va detrás de `saldo_inicial_posterior`, no al final;
 - `capacidades._cuentas_sin_auxiliar` cuenta también el detalle que la apertura confirmada fijó en sus líneas (P8), sin
-  mirar las de otra empresa;
-- `capacidades` de la apertura: con una sustituta en preparación, `sustituir`, `ajustar` y `reversar` en falso (P12; la
-  ruta responde 409 `sustitucion_en_curso`);
+  mirar las de otra empresa ni las de una apertura reversada;
+- `capacidades` de la apertura: con una sustituta en preparación, `sustituir`, `ajustar` y `reversar` en falso (P12; las
+  rutas responden 409 `apertura_existente` o `sustitucion_en_curso`);
 - prueba cruzada P4 × P6 con un cobro real de la cartera inicial (servicio de P4): la bandeja lo muestra sin acciones, las
   rutas del asiento manual responden `no_es_manual` con el recurso hacia su auxiliar, el diario `no_reversable`, y el
   hecho económico queda registrado una sola vez; otra empresa no lo ve.
@@ -71,6 +71,17 @@ class TestCuentasSinAuxiliar:
         aviso = avisos_de_la_apertura(client)['cuentas_sin_auxiliar']
         assert (aviso['cantidad'], aviso['texto'].startswith('Ninguna cuenta está declarada como de activos fijos:')) == (1, True)
 
+    def test_no_cuenta_el_detalle_de_una_apertura_reversada(self, client, empresa, cuentas, escena):
+        aj.entrar(client, empresa)
+        respuesta = aj.reversar(client, empresa, escena['apertura'])
+        assert (respuesta.status_code, respuesta.json()['apertura']['estado']) == (200, 'reversada')
+        assert 'cuentas_sin_auxiliar' not in avisos_de_la_apertura(client)
+        with company_context(empresa):
+            Cuenta.objects.filter(pk=cuentas['clientes'].pk).update(auxiliar='')
+        # Las líneas de la reversada conservan `cliente`, pero ya no fijan nada: el ámbito queda sin cuenta declarada.
+        aviso = avisos_de_la_apertura(client)['cuentas_sin_auxiliar']
+        assert aviso['cantidad'] == 1 and 'de clientes' in aviso['texto']
+
     def test_no_cuenta_el_detalle_de_otra_empresa(self, client, empresa, empresa_b, cuentas, escena):
         de_b = ac.plan_minimo(empresa_b)
         with company_context(empresa_b):
@@ -93,9 +104,11 @@ class TestSustitutaEnCurso:
         for capacidades in (empresa_['capacidades'], de_la_vigente):
             assert (capacidades['sustituir'], capacidades['ajustar'], capacidades['reversar']) == (False, False, False)
             assert capacidades['cobrar'] is True
-        # lo que anuncia es lo que la ruta hace: no abre otra
+        # lo que anuncia es lo que las rutas hacen: no abre otra, no reversa la vigente
         respuesta = aj.sustituir(client, empresa, vigente)
         assert (respuesta.status_code, respuesta.json()['codigo']) == (409, 'apertura_existente')
+        respuesta = aj.reversar(client, empresa, vigente)
+        assert (respuesta.status_code, respuesta.json()['codigo']) == (409, 'sustitucion_en_curso')
 
 
 class TestCobroDeCarteraEnLaBandeja:

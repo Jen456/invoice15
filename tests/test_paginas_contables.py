@@ -101,7 +101,11 @@ class TestTabla:
             modulo = Module.objects.get(url=pagina.modulo)
             codigos = set(modulo.permissions.values_list('codename', flat=True))
             permisos = {pagina.permiso} if isinstance(pagina.permiso, str) else set(pagina.permiso)
-            assert permisos & codigos, pagina.codigo   # quien tiene el módulo puede abrir la página
+            assert permisos & codigos, pagina.codigo   # quien tiene el módulo puede abrir la página…
+            if isinstance(pagina.permiso, frozenset):   # …o, con TODOS, el módulo y el que da lo demás (historico: importación)
+                otros = set(Module.objects.filter(permissions__codename__in=permisos - codigos)
+                            .values_list('permissions__codename', flat=True))
+                assert permisos - codigos <= otros, pagina.codigo
             assert pagina.url.startswith(pagina.modulo) or pagina.modulo == DIARIO, pagina.codigo
         # Las que son un módulo del menú se llaman como él.
         for pagina in paginas.PAGINAS:

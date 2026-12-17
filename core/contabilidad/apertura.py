@@ -521,8 +521,8 @@ def sin_construir():
     return construccion.acciones_sin_construir()
 
 
-# Lo que una sustituta en preparación impide sobre la vigente (dependientes.sustitucion_en_curso; la ruta responde 409
-# `sustitucion_en_curso`): no se anuncia.
+# Lo que una sustituta en preparación impide sobre la vigente (dependientes.sustitucion_en_curso; sus rutas responden 409:
+# ajustar y reversar `sustitucion_en_curso`, sustituir `apertura_existente`): no se anuncia.
 CON_SUSTITUTA_EN_CURSO = ('sustituir', 'ajustar', 'reversar')
 
 
