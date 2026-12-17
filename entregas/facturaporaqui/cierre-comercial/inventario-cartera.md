@@ -117,3 +117,12 @@ Bitácora breve. Decisiones: (a) ya existe y funciona, no se toca; (b) brecha de
 - Nuevas: `tests/test_cc_inventario_cartera.py` (SQLite y PostgreSQL) y `tests/test_zz_cc_inventario_cartera_pg.py`
   (concurrencia real en PostgreSQL: dos borrados de la misma nota, el mismo pago enviado dos veces a la vez, índices y
   única de la clave).
+- SQLite, sin fallos: nuevas + test_cuentas_por_pagar, test_cxc_abonos, test_cxc_notas, test_adjuntos,
+  test_pagina_cartera (159); test_kardex, test_compras_completas, test_compras_antiguas, test_frontend_cobros_puntos,
+  test_respaldo_cobros, test_capturas, test_cartera_inicial, test_apertura_auxiliares, test_pagina_auxiliares,
+  test_reportes_declarables (324).
+- PostgreSQL: las dos nuevas (21 pruebas) sin fallos.
+- `manage.py check` y `makemigrations --check`: sin cambios pendientes. Migración nueva: `pos/0039_cc_cartera`
+  (depende de `pos/0038_identidad_establecimiento`).
+- Archivo compartido tocado: `core/pos/models.py` (CreditNote.delete, campo y única de PaymentsDebtsPay, índices de
+  CtasCollect y DebtsPay).

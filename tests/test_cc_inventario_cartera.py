@@ -176,8 +176,8 @@ def cartera(empresa, comprador, dueno, producto):  # noqa: F811
 class TestVencimientos:
 
     def test_cxc_por_antiguedad_en_una_consulta(self, empresa, cartera):  # noqa: F811
-        with CaptureQueriesContext(connection) as consultas:
-            resumen = en(empresa, cxc.vencimientos)
+        with company_context(empresa), CaptureQueriesContext(connection) as consultas:   # sin el set_config de PG
+            resumen = cxc.vencimientos()
         assert len(consultas.captured_queries) == 1
         assert tramos(resumen) == {'por_vencer': (2, '46.00'), '1_30': (1, '23.00'), '31_60': (1, '23.00'),
                                    '61_90': (0, '0.00'), 'mas_90': (1, '23.00')}
