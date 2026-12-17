@@ -17,7 +17,7 @@ omisión). Categorías:
 """
 from collections import OrderedDict
 from datetime import timedelta
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 
 from django.db.models import Q
 from django.utils import timezone
@@ -254,11 +254,15 @@ def corte_de(inicio):
 
 
 def vencidas(inicio):
-    from core.pos.models import CtasCollect, DebtsPay
+    from core.pos import cxc
+    from core.pos.models import CENTAVO, CtasCollect, DebtsPay
     corte = corte_de(inicio)
     resultado = []
-    for cuenta in CtasCollect.objects.select_related('sale__client__user').filter(end_date__lt=corte, saldo__gt=0).order_by('end_date', 'id'):
-        saldo = cuenta.saldo_actual()
+    # Abonos vigentes sumados en la misma consulta: el mismo saldo que saldo_actual(), sin una consulta por cuenta.
+    cuentas = (CtasCollect.objects.select_related('sale__client__user').filter(end_date__lt=corte, saldo__gt=0)
+               .annotate(abonado=cxc.abonado_vigente()).order_by('end_date', 'id'))
+    for cuenta in cuentas:
+        saldo = (Decimal(cuenta.debt) - Decimal(cuenta.abonado)).quantize(CENTAVO, rounding=ROUND_HALF_UP)
         if saldo <= 0:
             continue
         resultado.append(_obs('vencidas', 'cxc_vencida', f'Cuenta por cobrar de {cuenta.sale.voucher_number_full} ({cuenta.sale.client.user.names})',

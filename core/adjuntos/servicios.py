@@ -340,7 +340,8 @@ def _ventas_y_cobros_del_mes(inicio):
     ventas = list(Sale.objects.select_related('client__user').filter(status__in=VENTAS_CON_COMPROBANTE, anulado_sri_fecha__isnull=True,
                                                                     payment_type='efectivo', date_joined__gte=inicio, date_joined__lt=fin)
                   .order_by('date_joined', 'id'))
-    cobros = list(PaymentsCtaCollect.objects.select_related('ctas_collect__sale__client__user')
+    # La nota de débito de la CxC (reverso uno a uno) en el mismo JOIN: documento() la leía con una consulta por cobro.
+    cobros = list(PaymentsCtaCollect.objects.select_related('ctas_collect__sale__client__user', 'ctas_collect__nota_debito')
                   .filter(tipo='cobro', anulado_en__isnull=True, date_joined__gte=inicio, date_joined__lt=fin).order_by('date_joined', 'id'))
     respaldos = (RespaldoCobro.objects.filter(Q(sale_id__in=[v.pk for v in ventas], origen='contado') | Q(abono_id__in=[c.pk for c in cobros]))
                  .select_related('registrado_por', 'revisado_por').order_by('id'))

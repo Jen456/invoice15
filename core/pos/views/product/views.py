@@ -333,7 +333,7 @@ class ProductExportExcelView(LoginRequiredMixin, View):
                 worksheet.write(0, index, name, cell_format)
                 index += 1
             row = 1
-            for product in Product.objects.filter().order_by('id'):
+            for product in Product.objects.select_related('category').order_by('id'):   # categoría en el JOIN (antes una consulta por producto)
                 worksheet.write(row, 0, product.id, row_format)
                 worksheet.write(row, 1, product.name, row_format)
                 worksheet.write(row, 2, product.code, row_format)

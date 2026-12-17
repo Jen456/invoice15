@@ -17,7 +17,7 @@ class ReportForm(forms.Form):
 
     product = forms.ModelChoiceField(widget=forms.SelectMultiple(attrs={
         'class': 'form-control select2',
-    }), queryset=Product.objects.all(), label='Producto')
+    }), queryset=Product.objects.select_related('category'), label='Producto')   # la opción muestra la categoría
 
     receipt = forms.ModelChoiceField(widget=forms.Select(attrs={
         'class': 'form-control select2',
