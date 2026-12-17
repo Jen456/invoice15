@@ -4,10 +4,14 @@
 {# corte 1 (C6-A §6.6). Los `name` de los campos son los de la API; lo dinámico (lote, líneas, validación, respaldos, #}
 {# historial) lo pinta contabilidad/js/apertura.js con el cliente común. Codex puede rehacer el marcado sin cambiar los #}
 {# `name`, los `data-fp-*` ni los `data-panel` que usa el guion. El detalle de los saldos (auxiliares) lo pinta U4 en #}
-{# #fpAperturaAuxiliares con contabilidad/js/apertura_auxiliares.js (contrato por eventos: puntos-de-extension.md §8). #}
+{# #fpAperturaAuxiliares con contabilidad/js/apertura_auxiliares.js (contrato por eventos: puntos-de-extension.md §8); #}
+{# el marcado fijo del panel está aquí y sus filas las pone el guion. Lo nuevo del servidor unido que pinta el asistente #}
+{# (productos del inventario, cuentas de control, el auxiliar que la cuenta declara hoy, la guarda de la importación, la #}
+{# historia) usa contabilidad/js/auxiliares_comun.js (window.FpAuxiliares), U4. #}
 {% block fp_css %}<link rel="stylesheet" href="{% static 'contabilidad/css/apertura.css' %}">
 <link rel="stylesheet" href="{% static 'contabilidad/css/apertura_auxiliares.css' %}">{% endblock %}
 {% block fp_js %}<script src="{% static 'contabilidad/js/apertura_comun.js' %}" defer></script>
+<script src="{% static 'contabilidad/js/auxiliares_comun.js' %}" defer></script>
 <script src="{% static 'contabilidad/js/apertura.js' %}" defer></script>
 <script src="{% static 'contabilidad/js/apertura_auxiliares.js' %}" defer></script>
 {% endblock %}
@@ -195,7 +199,75 @@
       <h2 id="apTituloAuxiliares">Detalle de los saldos</h2>
       <p>Para operar después del corte, cada saldo que lo necesita se explica con su detalle: clientes y proveedores por documento, bancos por cuenta, inventario por producto y costo. Registrar el detalle no crea otra venta, compra, cobro ni movimiento de inventario: explica el saldo que ya está en la apertura.</p>
       <div data-fp-cobertura></div>
-      <section id="fpAperturaAuxiliares" class="fp-work-section" aria-label="Detalle de los saldos" hidden></section>
+      <section id="fpAperturaAuxiliares" class="fp-work-section" aria-label="Detalle de los saldos" hidden>
+        <div class="aux-encabezado"><h3 id="auxTitulo">Detalle de cada cuenta</h3><span class="fp-work-tag" data-fp-aux-estado></span></div>
+        <p class="ap-nota" data-fp-aux-nota></p>
+        <div class="table-responsive"><table class="table fp-work-cards aux-tabla" aria-labelledby="auxTitulo">
+          <thead><tr><th scope="col">Cuenta</th><th scope="col">Detalle</th><th scope="col">Saldo en la apertura</th><th scope="col">Explicado</th><th scope="col">Diferencia</th><th scope="col"><span class="sr-only">Abrir</span></th></tr></thead>
+          <tbody data-fp-aux-lineas></tbody>
+        </table></div>
+        <div data-fp-aux-archivos></div>
+        <section class="aux-linea" data-fp-aux-linea aria-labelledby="auxTituloLinea" hidden>
+          <div class="aux-encabezado"><h4 id="auxTituloLinea" data-fp-aux-titulo></h4>
+            <button type="button" class="btn btn-outline-secondary btn-sm" data-fp-aux-cerrar>Cerrar la cuenta</button></div>
+          <div class="fp-work-stats aux-cifras" data-fp-aux-cifras></div>
+          <form class="aux-filtro" data-fp-aux-filtro novalidate role="search">
+            <div class="form-group"><label for="auxFiltroEstado">Ver</label>
+              <select class="form-control form-control-sm" id="auxFiltroEstado" name="estado"></select></div>
+            <div class="form-group"><label for="auxFiltroQ">Buscar (identificación, nombre, número, producto, banco…)</label>
+              <input type="search" class="form-control form-control-sm" id="auxFiltroQ" name="q" maxlength="100"></div>
+            <div class="fp-work-actions"><button type="submit" class="btn btn-outline-secondary btn-sm">Buscar</button></div>
+          </form>
+          <div class="table-responsive"><table class="table fp-work-cards aux-tabla" aria-labelledby="auxTituloLinea">
+            <thead><tr><th scope="col">Detalle</th><th scope="col">Saldo inicial</th><th scope="col">Aplicado</th><th scope="col">Saldo</th><th scope="col">Estado</th><th scope="col">Qué hacer</th></tr></thead>
+            <tbody data-fp-aux-cuerpo></tbody>
+          </table></div>
+          <div class="ap-paginas" data-fp-aux-paginas></div>
+          <div class="fp-work-actions" data-fp-aux-botones>
+            <button type="button" class="btn btn-outline-secondary" data-fp-aux-abrir="captura" hidden>Escribir el detalle</button>
+            <button type="button" class="btn btn-outline-secondary" data-fp-aux-abrir="importar" hidden>Importar un archivo</button></div>
+          <form class="aux-formulario" data-fp-aux-captura novalidate hidden>
+            <h5>Escribir el detalle</h5>
+            <p class="ap-nota">Una fila por documento, producto, cuenta bancaria, activo o saldo tributario. Lo marcado con * es obligatorio; un dato que no conoces se deja vacío.</p>
+            <div class="form-group"><label for="auxModo">Cómo se escribe</label>
+              <select class="form-control form-control-sm" id="auxModo" name="modo"></select></div>
+            <div class="table-responsive"><table class="table fp-work-cards aux-tabla aux-captura" aria-label="Detalle escrito a mano" data-lista="auxiliares">
+              <thead data-fp-aux-cabeza></thead>
+            </table></div>
+            <datalist id="auxProductos"></datalist>
+            <div class="fp-work-actions"><button type="button" class="btn btn-outline-secondary" data-fp-aux-fila>Añadir una fila</button>
+              <button type="submit" class="btn btn-primary">Guardar el detalle</button>
+              <button type="button" class="btn btn-outline-secondary" data-fp-aux-cerrar-captura>Cancelar</button></div>
+          </form>
+          <form class="aux-formulario" data-fp-aux-importar novalidate hidden>
+            <h5>Importar el detalle de un archivo</h5>
+            <div class="form-group"><label for="auxArchivo">Archivo del detalle (cartera o inventario)</label>
+              <input type="file" class="form-control" id="auxArchivo" name="archivo" accept=".csv,.xlsx"></div>
+            <p class="ap-nota" data-fp-limite="auxiliares"></p>
+            <p class="ap-nota" data-fp-aux-columnas-esperadas></p>
+            <div class="fp-work-actions"><button type="submit" class="btn btn-primary">Subir y revisar</button>
+              <button type="button" class="btn btn-outline-secondary" data-fp-aux-cerrar-importar>Cancelar</button></div>
+          </form>
+        </section>
+        <section class="aux-lote" data-fp-aux-lote aria-labelledby="auxTituloLote" hidden>
+          <div class="aux-encabezado"><h4 id="auxTituloLote">Revisa el archivo antes de aplicarlo</h4><span class="fp-work-tag" data-fp-aux-lote-nombre></span></div>
+          <div class="alert alert-warning" role="alert" data-fp-aux-lote-generales hidden></div>
+          <p data-fp-aux-lote-resumen></p>
+          <form data-fp-aux-aplicar novalidate>
+            <fieldset class="aux-columnas" data-campo="columnas"><legend>Qué columna trae cada dato</legend>
+              <div class="ap-campos" data-fp-aux-columnas></div></fieldset>
+            <div class="table-responsive"><table class="table fp-work-cards aux-tabla" aria-label="Filas del archivo del detalle">
+              <thead><tr><th scope="col">Fila</th><th scope="col">Lo que dice</th><th scope="col">Saldo</th><th scope="col">Estado</th><th scope="col">Qué hacer</th></tr></thead>
+              <tbody data-lista="filas"></tbody>
+            </table></div>
+            <p class="ap-nota">Se muestran las filas con error, las omitidas y las primeras listas. Una fila del total o de un título se omite con su motivo; las demás se corrigen en el archivo y se vuelve a subir.</p>
+            <div class="form-group" data-fp-aux-modo-lote><label for="auxModoLote">Cómo se aplica</label>
+              <select class="form-control form-control-sm" id="auxModoLote" name="modo"></select></div>
+            <div class="fp-work-actions"><button type="submit" class="btn btn-primary">Aplicar el archivo</button>
+              <button type="button" class="btn btn-outline-secondary" data-fp-aux-cerrar-lote>Cerrar</button></div>
+          </form>
+        </section>
+      </section>
       <div class="fp-work-actions"><button type="button" class="btn btn-primary" data-ir="revisar">Continuar a revisar y confirmar</button></div>
     </section>
 
@@ -223,6 +295,7 @@
           <dl class="fp-work-totals ap-responsables" data-fp-responsables></dl>
         </section>
       </div>
+      <div data-fp-guarda="revisar"></div>
 
       <section class="fp-work-section" data-fp-bloque="enviar" hidden>
         <h3>Enviar a revisión</h3>
@@ -285,6 +358,7 @@
     <section data-panel="resultado" aria-labelledby="apTituloResultado" hidden>
       <div class="ap-encabezado"><h2 id="apTituloResultado">Apertura confirmada</h2><span class="fp-work-tag" data-state="completada">Confirmada</span></div>
       <div data-fp-resultado></div>
+      <div data-fp-guarda="resultado"></div>
       <section class="fp-work-section" aria-labelledby="apTituloHistorial">
         <h3 id="apTituloHistorial">Historia de la apertura</h3>
         <ol class="fp-work-list ap-historial" data-fp-historial></ol>

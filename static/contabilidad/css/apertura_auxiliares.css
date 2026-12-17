@@ -1,4 +1,61 @@
 /* Detalle de los saldos (auxiliares) dentro del asistente de «Apertura contable» (recorrido contable, paquete U4): lo que
    pinta static/contabilidad/js/apertura_auxiliares.js en #fpAperturaAuxiliares. Lo carga apertura.html (de U2) detrás de
    apertura.css. Todo selector va bajo `.fp-apertura #fpAperturaAuxiliares`: nunca un selector global ni lo que pinta U2
-   en #fpApertura (se carga antes que static/css/facturaporaqui.css y convive con Bootstrap y AdminLTE). */
+   en #fpApertura (se carga antes que static/css/facturaporaqui.css y convive con Bootstrap y AdminLTE). Usa las variables
+   de color de apertura.css (`--ap-*`, definidas en `.fp-apertura`) y las tablas pasan a tarjetas por debajo de 768 px con
+   la regla compartida `.fp-work-cards` (cada celda lleva su `data-label`). Pantalla funcional: el diseño final es de Codex. */
+.fp-apertura #fpAperturaAuxiliares { margin-top: 1.2rem; }
+.fp-apertura #fpAperturaAuxiliares .aux-encabezado { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem 1rem; margin-bottom: .6rem; }
+.fp-apertura #fpAperturaAuxiliares .aux-encabezado h3, .fp-apertura #fpAperturaAuxiliares .aux-encabezado h4 { margin: 0; }
+.fp-apertura #fpAperturaAuxiliares .aux-subtitulo { font-size: 1rem; font-weight: 700; margin: 1.2rem 0 .3rem; }
+.fp-apertura #fpAperturaAuxiliares h5 { font-size: 1rem; font-weight: 700; margin: 0 0 .5rem; }
+
+/* tablas: solo se corta una palabra que no cabe entera (.fp-workspace corta en cualquier letra) */
+.fp-apertura #fpAperturaAuxiliares .aux-tabla { overflow-wrap: break-word; }
+.fp-apertura #fpAperturaAuxiliares .aux-tabla .fp-work-tag { white-space: nowrap; }
+.fp-apertura #fpAperturaAuxiliares .aux-tabla td small { display: block; color: var(--ap-tenue); font-size: .8rem; margin-top: .2rem; }
+.fp-apertura #fpAperturaAuxiliares .aux-tabla td .form-control { min-width: 7rem; }
+.fp-apertura #fpAperturaAuxiliares .aux-tabla tr.aux-abierta { box-shadow: inset 4px 0 0 var(--ap-coral); background: #fff4f1; }
+.fp-apertura #fpAperturaAuxiliares .aux-tabla tr[data-estado="anulado"] { color: var(--ap-tenue); }
+.fp-apertura #fpAperturaAuxiliares .aux-tabla tr[data-estado="error"] { box-shadow: inset 3px 0 0 #be872a; }
+.fp-apertura #fpAperturaAuxiliares .aux-botones { display: flex; flex-wrap: wrap; gap: .3rem; }
+.fp-apertura #fpAperturaAuxiliares .aux-botones .btn { min-height: 36px; }
+
+/* la cuenta abierta: cifras, filtro y acciones de una fila */
+.fp-apertura #fpAperturaAuxiliares .aux-linea, .fp-apertura #fpAperturaAuxiliares .aux-lote { border-top: 2px solid var(--ap-linea); margin-top: 1.4rem; padding-top: 1rem; }
+.fp-apertura #fpAperturaAuxiliares .aux-cifras { grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); }
+.fp-apertura #fpAperturaAuxiliares .aux-cifras > div { border-top: 3px solid var(--ap-celeste); }
+.fp-apertura #fpAperturaAuxiliares .aux-cifras strong { font-size: 1.1rem; }
+.fp-apertura #fpAperturaAuxiliares .aux-cifras .aux-ancho { grid-column: 1 / -1; border-top: 0; }
+.fp-apertura #fpAperturaAuxiliares .aux-filtro { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0 1rem; margin: .8rem 0; }
+.fp-apertura #fpAperturaAuxiliares .aux-filtro .form-group { margin-bottom: .5rem; min-width: 0; }
+.fp-apertura #fpAperturaAuxiliares .aux-filtro .form-group:nth-child(2) { flex: 1 1 16rem; }
+.fp-apertura #fpAperturaAuxiliares .aux-accion-fila > td { background: #f7fafb; }
+.fp-apertura #fpAperturaAuxiliares .aux-accion { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: 0 1rem; align-items: end; }
+.fp-apertura #fpAperturaAuxiliares .aux-accion > p, .fp-apertura #fpAperturaAuxiliares .aux-accion > .table-responsive,
+.fp-apertura #fpAperturaAuxiliares .aux-accion > .fp-work-actions, .fp-apertura #fpAperturaAuxiliares .aux-accion > fieldset { grid-column: 1 / -1; }
+.fp-apertura #fpAperturaAuxiliares .aux-distinto { border: 1px solid #e2c48d; border-radius: 8px; padding: .6rem .9rem; margin: .4rem 0 .8rem; }
+.fp-apertura #fpAperturaAuxiliares .aux-distinto legend { width: auto; font-size: .95rem; font-weight: 700; padding: 0 .3rem; margin: 0; }
+.fp-apertura #fpAperturaAuxiliares .aux-banco { margin-top: .3rem; }
+.fp-apertura #fpAperturaAuxiliares .aux-partidas { margin: .3rem 0 0; padding-left: 1.1rem; font-size: .82rem; }
+
+/* captura a mano, importación y el lote */
+.fp-apertura #fpAperturaAuxiliares .aux-formulario { background: white; border: 1px solid var(--ap-linea); border-radius: 12px; padding: 1rem 1.2rem; margin: 1rem 0; }
+.fp-apertura #fpAperturaAuxiliares .aux-captura tbody[data-fila] + tbody[data-fila] { border-top: 1px solid var(--ap-linea); }
+.fp-apertura #fpAperturaAuxiliares .aux-duplicado > td { background: #fff8ea; }
+.fp-apertura #fpAperturaAuxiliares .aux-duplicado .form-check { padding-top: .25rem; padding-bottom: .25rem; }
+.fp-apertura #fpAperturaAuxiliares .aux-columnas { border: 1px solid var(--ap-linea); border-radius: 10px; padding: .8rem 1rem .3rem; margin: 0 0 1rem; }
+.fp-apertura #fpAperturaAuxiliares .aux-columnas legend { width: auto; padding: 0 .4rem; font-size: 1rem; font-weight: 700; margin: 0; }
+.fp-apertura #fpAperturaAuxiliares .aux-columnas .ap-campos { grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr)); }
+.fp-apertura #fpAperturaAuxiliares .aux-archivos li { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .7rem; }
+.fp-apertura #fpAperturaAuxiliares .aux-archivos small { color: var(--ap-tenue); }
+
+@media (min-width: 768px) {
+  .fp-apertura #fpAperturaAuxiliares .aux-captura { min-width: 900px; }
+}
+@media (max-width: 575.98px) {
+  .fp-apertura #fpAperturaAuxiliares .aux-accion { grid-template-columns: minmax(0, 1fr); }
+  .fp-apertura #fpAperturaAuxiliares .aux-tabla td .form-control { min-width: 0; width: 100%; }
+  .fp-apertura #fpAperturaAuxiliares .aux-formulario { padding: .8rem; }
+  .fp-apertura #fpAperturaAuxiliares .fp-work-actions .btn { flex: 1 1 100%; }
+}

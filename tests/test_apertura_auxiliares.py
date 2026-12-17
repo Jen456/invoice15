@@ -15,7 +15,9 @@ auxiliares_importar.py, saldos_operativos.py y sus rutas (vistas_auxiliares.py; 
   vincular con su saldo operativo al corte (`vinculo_no_concilia` con un abono anterior al corte; uno posterior no
   cuenta); borrar la cuenta vinculada (por el servicio de la vista y por SQL) deja `vinculo_roto`, que bloquea validar,
   deja su evento una sola vez, impide cobrar y solo se resuelve con `desvincular` y motivo; desvincular un vínculo que
-  no está roto con la cuenta todavía abierta es `auxiliar_duplica_operativo` salvo que se declare distinto con su nota;
+  no está roto, con la cuenta abierta **o ya saldada** (decisión del orquestador, ola 3, U4), es
+  `auxiliar_duplica_operativo` salvo que el mismo envío lo declare distinto con su nota (también si ya se había
+  declarado distinto antes de vincularlo);
 - proveedores: lo mismo con las cuentas por pagar (número estab-pto-secuencial; saldo al corte con pagos, retenciones
   emitidas autorizadas y notas de crédito, que solo cuentan con base «total»; borrar la compra vinculada);
 - linaje en una sustituta (clave natural y `sucede_a`) y en un ajuste (`crear(..., ajuste=…)`);
@@ -589,6 +591,57 @@ class TestCartera:
         auditoria = AuditLog.objects.get(company=demo, action='apertura_auxiliar_vinculado').detail
         assert (auditoria['accion'], auditoria['distinto']) == ('desvinculado', True)
 
+    def test_desvincular_con_la_cuenta_ya_saldada_tambien_duplicaria(self, web, demo, cuentas, propietario, monkeypatch):
+        """Decisión del orquestador (ola 3, U4): una cuenta por cobrar ya saldada en la aplicación también es el mismo
+        documento. Sin el vínculo, la factura volvería a ser propia con su saldo inicial y se cobraría otra vez por la
+        cartera inicial: 409 y nada cambia, salvo declararlo distinto en el mismo envío."""
+        cxc, numero, apertura, uno = self.vinculado_en_una_confirmada(web, demo, cuentas, propietario, monkeypatch)
+        en(demo, lambda: CtasCollect.objects.filter(pk=cxc.pk).update(saldo=Decimal('0')))   # cobrada en la aplicación
+        antes = en(demo, lambda: AuxiliarApertura.objects.filter(pk=uno).values()[0]), aa.version(demo, apertura)
+        cuerpo = rechazo(aa.sobre(web, demo, uno, 'desvincular', {'motivo': 'Ya se cobró en la aplicación.'}, apertura),
+                         409, 'auxiliar_duplica_operativo')
+        assert cuerpo['documentos'] == [{'auxiliar_id': uno, 'cxc_id': cxc.pk, 'numero': numero}]
+        assert cuerpo['error'] == T['desvincular_saldada'].format(numero=numero)
+        assert (en(demo, lambda: AuxiliarApertura.objects.filter(pk=uno).values()[0]), aa.version(demo, apertura)) == antes
+        assert not aa.eventos(demo, apertura, 'auxiliar_desvinculado')
+        assert not AuditLog.objects.filter(company=demo, action='apertura_auxiliar_vinculado').exists()
+        fila = aa.lista(web, demo, apertura)['auxiliares'][0]
+        assert (fila['vinculo']['id'], fila['vinculo']['estado'], fila['capacidades']['cobrar']) == (cxc.pk, 'vigente', False)
+        # declarado distinto en el mismo envío, con su nota: queda propio y se cobra por la cartera inicial
+        nota = 'La de la aplicación es otra factura con el mismo número (ficticio).'
+        respuesta = aa.sobre(web, demo, uno, 'desvincular', {'motivo': 'Vinculada por error.', 'distinto_de_operativo': True,
+                                                             'nota': nota}, apertura)
+        assert respuesta.status_code == 200, respuesta.content
+        auxiliar = respuesta.json()['auxiliar']
+        assert (auxiliar['vinculo'], auxiliar['distinto_de_operativo'], auxiliar['nota'], auxiliar['capacidades']['cobrar']) == (
+            None, True, nota, True)
+        evento = aa.eventos(demo, apertura, 'auxiliar_desvinculado')[0].detalle
+        assert (evento['roto'], evento['cambios'][0]) == (False, {'campo': 'distinto_de_operativo', 'anterior': False,
+                                                                 'nuevo': True})
+
+    def test_declarado_distinto_antes_de_vincularlo_se_declara_otra_vez(self, web, demo, cuentas, propietario, monkeypatch):
+        """Un documento declarado distinto en el alta y vinculado después (con eso se dijo que es el mismo): para
+        desvincularlo, el mismo envío lo vuelve a declarar distinto con su nota; si no, 409 y nada cambia."""
+        from core.contabilidad import vistas_cartera_inicial
+        monkeypatch.setattr(vistas_cartera_inicial, 'CONSTRUIDO', ('cartera_inicial', 'cobrar'))
+        cxc, numero = aa.cuenta_por_cobrar(demo, propietario, '0912345678', '2000.00')
+        apertura, lineas = aa.confirmada(demo, cuentas)
+        uno = aa.agregados(web, demo, apertura, lineas['clientes'], [
+            {**aa.documento('2000.00', numero=numero), 'distinto_de_operativo': True, 'nota': 'Se vincula después.'}])['ids'][0]
+        assert aa.sobre(web, demo, uno, 'vincular', {'cxc_id': cxc.pk}, apertura).status_code == 200
+        antes = en(demo, lambda: AuxiliarApertura.objects.filter(pk=uno).values()[0])
+        cuerpo = rechazo(aa.sobre(web, demo, uno, 'desvincular', {'motivo': 'Se cobra por la cartera inicial.'}, apertura),
+                         409, 'auxiliar_duplica_operativo')
+        assert cuerpo['documentos'] == [{'auxiliar_id': uno, 'cxc_id': cxc.pk, 'numero': numero}]
+        assert en(demo, lambda: AuxiliarApertura.objects.filter(pk=uno).values()[0]) == antes
+        nota = 'Revisado con el cliente: es otra factura (ficticio).'
+        respuesta = aa.sobre(web, demo, uno, 'desvincular', {'motivo': 'Vinculada por error.', 'distinto_de_operativo': True,
+                                                             'nota': nota}, apertura)
+        assert respuesta.status_code == 200, respuesta.content
+        assert (respuesta.json()['auxiliar']['vinculo'], respuesta.json()['auxiliar']['nota']) == (None, nota)
+        assert aa.eventos(demo, apertura, 'auxiliar_desvinculado')[0].detalle['cambios'] == [
+            {'campo': 'nota', 'anterior': 'Se vincula después.', 'nuevo': nota}]
+
     def test_cobrar_solo_un_documento_propio_con_saldo(self, web, demo, cuentas, propietario, monkeypatch):
         from core.contabilidad import vistas_cartera_inicial
         apertura, lineas = aa.confirmada(demo, cuentas)
@@ -710,6 +763,28 @@ class TestProveedores:
         evento = aa.eventos(demo, apertura, 'auxiliar_desvinculado')[0].detalle
         assert (evento['campo'], evento['anterior'], evento['roto'], evento['numero']) == ('cxp_id', cxp.pk, True, numero)
         assert 'vinculo_roto' not in codigos(validar(web, demo, apertura)['bloqueos'])
+
+
+    def test_desvincular_con_la_cuenta_por_pagar_ya_saldada(self, web, demo, cuentas):
+        """Lo mismo del lado de los proveedores: la cuenta por pagar ya pagada en la aplicación sigue siendo el mismo
+        documento (decisión del orquestador, ola 3): 409 hasta declararlo distinto en el mismo envío."""
+        cxp, numero = aa.cuenta_por_pagar(demo, '2500.00')
+        apertura, lineas = aa.confirmada(demo, cuentas)
+        uno = aa.agregados(web, demo, apertura, lineas['proveedores'], [de_proveedor('2500.00', numero, cxp_id=cxp.pk)])['ids'][0]
+        en(demo, lambda: DebtsPay.objects.filter(pk=cxp.pk).update(saldo=Decimal('0')))   # pagada en la aplicación
+        antes = en(demo, lambda: AuxiliarApertura.objects.filter(pk=uno).values()[0]), aa.version(demo, apertura)
+        cuerpo = rechazo(aa.sobre(web, demo, uno, 'desvincular', {'motivo': 'Ya se pagó en la aplicación.'}, apertura),
+                         409, 'auxiliar_duplica_operativo')
+        assert cuerpo['documentos'] == [{'auxiliar_id': uno, 'cxp_id': cxp.pk, 'numero': numero}]
+        assert cuerpo['error'] == T['desvincular_saldada'].format(numero=numero)
+        assert (en(demo, lambda: AuxiliarApertura.objects.filter(pk=uno).values()[0]), aa.version(demo, apertura)) == antes
+        assert errores(aa.sobre(web, demo, uno, 'desvincular', {'motivo': 'Vinculada por error.',
+                                                                'distinto_de_operativo': True}, apertura)) == {
+            'nota': [T['distinto_con_nota']]}
+        respuesta = aa.sobre(web, demo, uno, 'desvincular', {'motivo': 'Vinculada por error.', 'distinto_de_operativo': True,
+                                                             'nota': 'La de la aplicación es otra compra (ficticio).'}, apertura)
+        assert respuesta.status_code == 200, respuesta.content
+        assert respuesta.json()['auxiliar']['vinculo'] is None
 
 
 # ---------------------------------------------------------------- linaje

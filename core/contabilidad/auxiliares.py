@@ -26,9 +26,9 @@ Reglas (especificación, Parte C, reglas 1 a 4 y 6):
   (`saldos_operativos`); si ese saldo no es el saldo inicial, el aviso `vinculo_no_concilia`, que no bloquea. Un vínculo
   cuya fila ya no existe es `vinculo_roto` (lo decide apertura.evaluar); su primera detección al validar deja el evento
   `vinculo_roto` (con la apertura bloqueada: una sola vez aunque validen dos a la vez), y solo `desvincular`, con
-  motivo, lo deshace. Desvincular un vínculo que no está roto, con la cuenta todavía abierta, dejaría el documento
-  duplicado (y confirmada la apertura nadie lo vería): 409 `auxiliar_duplica_operativo` salvo que se declare distinto
-  con su nota en el mismo envío;
+  motivo, lo deshace. Desvincular un vínculo que no está roto (la cuenta todavía existe, abierta o ya saldada) dejaría el
+  documento duplicado (y confirmada la apertura nadie lo vería): 409 `auxiliar_duplica_operativo` salvo que se declare
+  distinto con su nota en el mismo envío (decisión del orquestador, ola 3);
 - linaje: en una apertura que sustituye a otra, cada auxiliar nuevo se une al de la vigente por `sucede_a` o, si no viene,
   por su clave natural exacta (naturaleza + identificación + tipo y número de documento; producto + almacén; banco y
   número; concepto + período + casillero): hereda `antecesor` y `raiz`. En un ajuste (Parte E, `crear(..., ajuste=…)`),
@@ -211,7 +211,10 @@ TEXTOS = {
     'desvincular_duplica': 'La cuenta {numero} sigue abierta en la aplicación: sin el vínculo, el documento se cobraría o '
                            'pagaría dos veces (por la aplicación y por la cartera inicial). Déjalo vinculado o, si de verdad '
                            'es otro documento, declara que es distinto, con su nota.',
-    'campos': 'Envía los campos como un objeto {vencimiento, documento_fecha, clave_acceso, documento_total}.',
+    'desvincular_saldada': 'La cuenta {numero} ya está saldada en la aplicación: sin el vínculo, el documento volvería a '
+                           'tener saldo en la cartera inicial y se cobraría o pagaría otra vez. Déjalo vinculado o, si de '
+                           'verdad es otro documento, declara que es distinto, con su nota.',
+    'campos':'Envía los campos como un objeto {vencimiento, documento_fecha, clave_acceso, documento_total}.',
     'campo_no_completable': 'Ese campo no se completa: solo la fecha, el vencimiento, la clave de acceso y el total del '
                             'documento.',
     'campo_de_cartera': 'Solo un documento de clientes o proveedores tiene ese dato.',
@@ -1547,10 +1550,16 @@ def agregar(request, pk, datos):
 
 # ---------------------------------------------------------------- operaciones sobre un auxiliar
 
-def _existe(vinculo):
-    """La cuenta por cobrar o por pagar del vínculo todavía existe en la empresa."""
+def _cuenta_del_vinculo(vinculo):
+    """La cuenta por cobrar o por pagar del vínculo si todavía existe en la empresa, abierta o ya saldada: `{numero,
+    saldo}` (el número como lo guarda la aplicación); None si ya no existe (vínculo roto). Dos consultas."""
     from core.pos.models import CtasCollect, DebtsPay
-    return (CtasCollect if vinculo[0] == 'cxc' else DebtsPay).objects.filter(pk=vinculo[1]).exists()
+    tipo, pk = vinculo
+    saldos = list((CtasCollect if tipo == 'cxc' else DebtsPay).objects.filter(pk=pk).values_list('saldo', flat=True)[:1])
+    if not saldos:
+        return None
+    cuenta = _cuentas_operativas({pk} if tipo == 'cxc' else set(), {pk} if tipo == 'cxp' else set()).get(vinculo) or {}
+    return {'numero': cuenta.get('numero') or None, 'saldo': saldos[0] or CERO}
 
 
 def _bloquear(pk):
@@ -1688,11 +1697,14 @@ def desvincular(request, pk, datos):
     que vuelva a ser propio y se pueda cobrar por la cartera inicial). El evento guarda el vínculo que tenía, su número y su
     saldo al vincular.
 
-    Cartera sin duplicar (Parte C, regla 4): si el vínculo no está roto y el documento, ya propio, coincidiría con una
-    cuenta abierta de la aplicación, es 409 `auxiliar_duplica_operativo` `{documentos: [{auxiliar_id, cxc_id | cxp_id,
-    numero}]}` y nada cambia (después de confirmar, validar ya no lo detectaría y el documento tendría dos saldos que
-    cobrar). La única salida es declararlo distinto en el mismo envío (`distinto_de_operativo: true` con su `nota`): los
-    dos campos se guardan y su cambio va en el evento (`cambios`)."""
+    Cartera sin duplicar (Parte C, regla 4, con la decisión del orquestador de la ola 3): si el vínculo no está roto, la
+    cuenta por cobrar o por pagar del documento existe en la aplicación, **abierta o ya saldada**: sin el vínculo, el
+    documento volvería a ser propio y se cobraría o pagaría otra vez (abierta, por los dos flujos; saldada, otra vez por
+    la cartera inicial). Es 409 `auxiliar_duplica_operativo` `{documentos: [{auxiliar_id, cxc_id | cxp_id, numero}]}`, con
+    el texto de la cuenta abierta o el de la saldada, y nada cambia (después de confirmar, validar ya no lo detectaría).
+    La única salida es declararlo distinto **en el mismo envío** (`distinto_de_operativo: true` con su `nota`; también si
+    ya estaba declarado distinto antes de vincularlo): los dos campos se guardan y su cambio va en el evento (`cambios`).
+    Solo un vínculo roto (la cuenta ya no existe) se desvincula con el motivo, sin más."""
     api.exigir_permiso(request, PREPARAR)
     errores = api.Errores()
     version = servicio._version(datos, errores)
@@ -1712,21 +1724,21 @@ def desvincular(request, pk, datos):
         if vinculo is None:
             raise _error('sin_vinculo', 409)
         errores.comprobar()
-        roto = not _existe(vinculo)
-        declarar = distinto and not auxiliar.distinto_de_operativo
-        if not roto and not declarar and not auxiliar.distinto_de_operativo and auxiliar.naturaleza in CARTERA:
-            encontrados = duplicados_operativos([(auxiliar.pk, auxiliar.naturaleza, auxiliar.tercero_identificacion,
-                                                  auxiliar.documento_numero)])
-            if encontrados:
-                raise _error('auxiliar_duplica_operativo', 409, texto=TEXTOS['desvincular_duplica'].format(
-                    numero=encontrados[0][1]['numero']), documentos=[{'auxiliar_id': auxiliar.pk, **cuenta}
-                                                                     for _, cuenta in encontrados])
+        cuenta = _cuenta_del_vinculo(vinculo)
+        roto = cuenta is None
+        if not roto and not distinto:
+            numero = cuenta['numero'] or auxiliar.vinculo_numero
+            texto = TEXTOS['desvincular_duplica' if cuenta['saldo'] > 0 else 'desvincular_saldada'].format(numero=numero)
+            raise _error('auxiliar_duplica_operativo', 409, texto=texto, documentos=[
+                {'auxiliar_id': auxiliar.pk, f'{vinculo[0]}_id': vinculo[1], 'numero': numero}])
         anterior = {'numero': auxiliar.vinculo_numero, 'saldo_al_vincular': texto_importe(auxiliar.vinculo_saldo_corte)}
         campos = [f'{vinculo[0]}_id', 'vinculo_numero', 'vinculo_saldo_corte']
         cambios = []
-        if declarar:
-            cambios = [{'campo': 'distinto_de_operativo', 'anterior': False, 'nuevo': True},
-                       {'campo': 'nota', 'anterior': auxiliar.nota, 'nuevo': nota}]
+        if distinto:
+            if not auxiliar.distinto_de_operativo:
+                cambios.append({'campo': 'distinto_de_operativo', 'anterior': False, 'nuevo': True})
+            if nota != auxiliar.nota:
+                cambios.append({'campo': 'nota', 'anterior': auxiliar.nota, 'nuevo': nota})
             auxiliar.distinto_de_operativo, auxiliar.nota = True, nota
             campos += ['distinto_de_operativo', 'nota']
         setattr(auxiliar, f'{vinculo[0]}_id', None)
@@ -1738,7 +1750,7 @@ def desvincular(request, pk, datos):
             'nuevo': None, 'motivo': motivo, 'roto': roto, **anterior, **({'cambios': cambios} if cambios else {})})
         audit(request, 'apertura_auxiliar_vinculado', company=request.company, apertura=apertura.pk, auxiliar=auxiliar.pk,
               version=apertura.version, accion='desvinculado', tipo=vinculo[0], cuenta=vinculo[1], motivo=motivo, roto=roto,
-              distinto=declarar)
+              distinto=distinto)
     return auxiliar, apertura
 
 

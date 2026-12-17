@@ -16,11 +16,19 @@
    archivos, respuestas que no son JSON (413, sesión caducada, CSRF), 409, errores por campo, claves de envío y formato de
    importes y fechas. Aquí no se llama a fetch ni se vuelve a escribir nada de eso. La lógica sin DOM está en
    apertura_comun.js (window.FpApertura). Las acciones se pintan solo si el rol (`fp.pagina.funciones.apertura.acciones`)
-   y la apertura (`capacidades`) las permiten: con Consulta o con el plan vencido, todo es lectura. */
+   y la apertura (`capacidades`) las permiten: con Consulta o con el plan vencido, todo es lectura.
+
+   Desde la ola 3 (paquete U4, dueño del asistente): lo que el servidor unido ya da y U2 no pintaba, con la lógica sin DOM
+   de auxiliares_comun.js (window.FpAuxiliares): las tablas de productos de las advertencias y bloqueos del inventario (P2;
+   «Anular en el kardex» solo para los movimientos que no son de otra apertura), las cuentas de control con lo que falta o
+   sobra de la cobertura y de los bloqueos (P3), «la cuenta declara hoy» en las líneas de una apertura confirmada y el
+   evento del cambio de auxiliar en la historia (P8), vincular desde el bloqueo `auxiliar_duplica_operativo` (P1), el
+   interruptor de la guarda de la importación (P7) y el detalle del kardex y de los auxiliares del evento `confirmada`. */
 (function () {
     'use strict';
     const fp = window.FpContable;
     const A = window.FpApertura;
+    const X = window.FpAuxiliares || null;   // auxiliares_comun.js (U4): sin él, el asistente pinta lo de siempre
     const raiz = document.getElementById('fpApertura');
     if (!fp || !raiz || !A) return;
     const panelAuxiliares = document.getElementById('fpAperturaAuxiliares');
@@ -916,7 +924,8 @@
                     tag(detalle.estado === 'conciliada' ? 'conciliada' : (detalle.estado === 'sin_declarar' ? 'no_aplica' : 'pendiente'),
                         A.ESTADOS_DE_DETALLE[detalle.estado] || detalle.estado || '—'),
                     detalle.estado && detalle.estado !== 'sin_declarar' ? nodo('small', {text: 'Explicado: ' + importe(detalle.detallado) + ' en '
-                        + A.plural(detalle.filas || 0, 'fila', 'filas')}) : null])
+                        + A.plural(detalle.filas || 0, 'fila', 'filas')}) : null,
+                    X && X.textoDetalleDifiere(l, A.DETALLES) ? nodo('small', {class: 'ap-difiere', 'data-fp-difiere': '', text: X.textoDetalleDifiere(l, A.DETALLES)}) : null])
             ]);
             cuerpo.appendChild(tr);
         });
@@ -1035,7 +1044,25 @@
                     .map(function (c) { return c.texto; })};
         }
         const c = cobertura[ambito] || {};
-        return {estado: c.estado, cuenta: c.cuenta, detallado: c.detallado, causas: c.causas || []};
+        return {estado: c.estado, cuenta: c.cuenta, detallado: c.detallado, causas: c.causas || [], bloque: c};
+    }
+
+    /* Las cuentas de control de un ámbito (P3: `cuentas[]` con lo que falta o sobra en cada una) y su total; en la cartera,
+       las del ámbito (clientes o proveedores). */
+    function cuentasDelAmbito(cobertura, ambito) {
+        if (!X || !cobertura) return null;
+        const de = ambito === 'clientes' || ambito === 'proveedores' ? cobertura.cartera : cobertura[ambito];
+        if (!de || !Array.isArray(de.cuentas)) return null;
+        const propias = ambito === 'clientes' || ambito === 'proveedores'
+            ? {cuentas: de.cuentas.filter(function (c) { return c.ambito === ambito; })} : de;
+        const filas = X.cuentasDeControl(propias, importe);
+        const total = ambito === 'clientes' || ambito === 'proveedores' ? '' : X.textoFaltaSobra(de, importe);
+        if (!filas.length && !total) return null;
+        return nodo('div', {class: 'ap-cuentas-control', 'data-fp-cuentas': ambito}, [total ? nodo('small', {text: total}) : null,
+            filas.length ? nodo('ul', {class: 'ap-lista-corta'}, filas.map(function (f) {
+                return nodo('li', {'data-linea': String(f.linea_id), 'data-efecto': f.efecto || ''}, [nodo('small', {text: f.codigo + ' · ' + f.nombre
+                    + ': ' + f.texto})]);
+            })) : null]);
     }
 
     function tablaDeCobertura(cobertura) {
@@ -1051,7 +1078,8 @@
                 tag(c.estado, A.ESTADOS_DE_COBERTURA[c.estado] || c.estado || '—'),
                 c.cuenta !== null && c.cuenta !== undefined ? nodo('small', {text: 'En la apertura ' + importe(c.cuenta) + '; explicado '
                     + importe(c.detallado)}) : null,
-                c.causas.length ? nodo('small', {text: c.causas.join(' ')}) : null]));
+                c.causas.length ? nodo('small', {text: c.causas.join(' ')}) : null,
+                cuentasDelAmbito(cobertura, par[0])]));
         });
         return lista;
     }
@@ -1090,6 +1118,86 @@
         contar('fpValidaciones');
     }
 
+    /* Vincular desde el bloqueo `auxiliar_duplica_operativo` (P1): el documento de la apertura y la cuenta de la aplicación
+       con su mismo tercero y número. */
+    async function vincularDesdeElBloqueo(documento, boton) {
+        const campo = documento.cxc_id !== undefined ? 'cxc_id' : 'cxp_id';
+        const cuerpo = {version: apertura().version};
+        cuerpo[campo] = documento[campo];
+        boton.disabled = true;
+        const r = await fp.enviar(X.ruta('vincular', documento.auxiliar_id), cuerpo);
+        boton.disabled = false;
+        if (r.ok) {
+            fp.avisar('Documento vinculado con la cuenta ' + documento.numero + ' de la aplicación: se cobra o paga por el flujo de siempre.', 'exito',
+                {detalle: (r.datos.avisos || []).map(function (a) { return a.texto; })});
+            estado.validacion = null;
+            await cargar('revisar');
+            return;
+        }
+        fallo(r);
+    }
+
+    function enlace(url, texto) {
+        return nodo('a', {href: url, text: texto});
+    }
+
+    /* El detalle de un bloqueo o una advertencia que traen los paquetes del servidor (lista única, entrada 5.4): los
+       productos del inventario (P2), las cuentas de control (P3), los documentos que ya están en la aplicación y los
+       vínculos (P1). Nada si no hay auxiliares_comun.js o el aviso no trae detalle. */
+    function detalleDelAviso(aviso, conocidos) {
+        if (!X) return null;
+        const partes = [];
+        if (Array.isArray(aviso.productos) && aviso.productos.length) {
+            const anulables = aviso.codigo === 'saldo_inicial_posterior' ? X.movimientosAnulables(aviso) : null;
+            const accion = X.accionDelInventario(aviso.codigo);
+            partes.push(nodo('ul', {class: 'ap-lista-corta', 'data-fp-productos': aviso.codigo}, X.filasDeProductos(aviso, conocidos).map(function (p) {
+                const nombre = p.texto || (p.codigo ? p.codigo + ' · ' + (p.nombre || '') : 'Producto N.º ' + p.id);
+                const hijos = [nodo('span', {text: nombre + ' '})];
+                if (p.kardex) hijos.push(enlace(p.kardex, anulables && anulables.length ? 'Anular en el kardex' : 'Ver el kardex'));
+                p.compras.forEach(function (c) { hijos.push(' · ', enlace(c.url, 'Compra ' + c.numero)); });
+                if (accion) hijos.push(' · ', enlace(accion.url, accion.texto));
+                return nodo('li', {'data-producto': String(p.id)}, hijos);
+            })));
+            if (anulables) {
+                const otros = aviso.de_otra_apertura || [];
+                if (anulables.length) partes.push(nodo('small', {text: 'Anula en el kardex ' + A.plural(anulables.length, 'el movimiento', 'los movimientos')
+                    + ' N.º ' + anulables.join(', ') + ' (saldo inicial registrado a mano).'}));
+                if (otros.length) partes.push(nodo('small', {text: A.plural(otros.length, 'movimiento', 'movimientos') + ' (N.º ' + otros.join(', ')
+                    + ') son de otra apertura: no se anulan desde el kardex, sino reversando o sustituyendo la apertura que los registró.'}));
+            }
+        }
+        if (Array.isArray(aviso.cuentas) && aviso.cuentas.length) {
+            partes.push(nodo('ul', {class: 'ap-lista-corta', 'data-fp-cuentas': aviso.codigo}, X.cuentasDeControl(aviso, importe).map(function (f) {
+                return nodo('li', {'data-linea': String(f.linea_id)}, [nodo('span', {text: f.codigo + (f.nombre ? ' · ' + f.nombre : '') + ': ' + f.texto})]);
+            })));
+        }
+        if (aviso.codigo === 'auxiliar_duplica_operativo' && Array.isArray(aviso.documentos)) {
+            const puedeVincular = puede().editar;
+            partes.push(nodo('ul', {class: 'ap-lista-corta', 'data-fp-documentos': ''}, aviso.documentos.map(function (d) {
+                const cuenta = (d.cxc_id !== undefined ? 'la cuenta por cobrar ' : 'la cuenta por pagar ') + d.numero;
+                const item = nodo('li', {'data-auxiliar': String(d.auxiliar_id)}, [nodo('span', {text: 'Auxiliar ' + d.auxiliar_id + ': ya está en la aplicación como ' + cuenta + '. '})]);
+                if (puedeVincular) {
+                    const boton = nodo('button', {type: 'button', class: 'btn btn-outline-secondary btn-sm', text: 'Vincular con ' + cuenta});
+                    boton.addEventListener('click', function () { vincularDesdeElBloqueo(d, boton); });
+                    item.appendChild(boton);
+                }
+                return item;
+            })));
+            partes.push(nodo('small', {text: 'Si de verdad es otro documento, anúlalo en el detalle de los saldos y escríbelo otra vez marcando «es otro documento», con su nota.'}));
+        }
+        if (aviso.codigo === 'vinculo_no_concilia' && Array.isArray(aviso.auxiliares)) {
+            partes.push(nodo('ul', {class: 'ap-lista-corta'}, aviso.auxiliares.map(function (a) {
+                return nodo('li', {text: 'Auxiliar ' + a.auxiliar_id + ': saldo inicial ' + importe(a.saldo_inicial) + '; la cuenta de la aplicación al corte, '
+                    + importe(a.saldo_operativo_al_corte) + '.'});
+            })));
+        }
+        if (aviso.codigo === 'vinculo_roto' && Array.isArray(aviso.auxiliares) && aviso.auxiliares.length) {
+            partes.push(nodo('button', {type: 'button', class: 'btn btn-outline-secondary btn-sm', 'data-ir': 'auxiliares',
+                text: 'Desvincularlos en el detalle de los saldos'}));
+        }
+        return partes.length ? nodo('div', {class: 'ap-detalle-aviso'}, partes) : null;
+    }
+
     function pintarValidacion() {
         const caja = vaciar($('[data-fp-validacion]'));
         const v = estado.validacion, actual = apertura();
@@ -1104,6 +1212,7 @@
             return;
         }
         const bloqueos = v.bloqueos || [], advertencias = v.advertencias || [];
+        const conocidos = X ? X.productosConocidos(advertencias.concat(bloqueos)) : {};
         const cuadra = actual.diferencia === '0.00';
         const cuadre = nodo('ul', {class: 'ap-estados'}, [
             nodo('li', {}, [nodo('span', {text: 'Cuadre'}), nodo('b', {text: actual.diferencia === null || actual.diferencia === undefined
@@ -1124,11 +1233,12 @@
                     return nodo('li', {'data-codigo': b.codigo}, [nodo('span', {text: b.texto}),
                         arreglo ? nodo('a', {href: fp.paginaUrl(arreglo.pagina, {}, arreglo.consulta), text: arreglo.texto}) : null,
                         (b.lineas || []).length ? nodo('button', {type: 'button', class: 'btn btn-outline-secondary btn-sm', 'data-ir': 'saldos',
-                            text: 'Ver ' + A.plural(b.lineas.length, 'línea', 'líneas')}) : null]);
+                            text: 'Ver ' + A.plural(b.lineas.length, 'línea', 'líneas')}) : null, detalleDelAviso(b, conocidos)]);
                 })) : nodo('p', {text: 'Sin bloqueos.'}),
                 advertencias.length ? nodo('details', {open: !bloqueos.length || null}, [nodo('summary', {text: A.plural(advertencias.length, 'advertencia', 'advertencias')}),
                     nodo('ul', {class: 'ap-advertencias', 'data-fp-advertencias': ''}, advertencias.map(function (a) {
-                        return nodo('li', {'data-codigo': a.codigo, class: a.codigo === 'sin_respaldo' ? 'ap-importante' : null, text: a.texto});
+                        return nodo('li', {'data-codigo': a.codigo, class: a.codigo === 'sin_respaldo' ? 'ap-importante' : null},
+                            [nodo('span', {text: a.texto}), detalleDelAviso(a, conocidos)]);
                     }))]) : null,
                 puede().validar ? nodo('button', {type: 'button', class: 'btn btn-outline-secondary', text: 'Volver a validar', onclick: validar}) : null
             ])
@@ -1363,9 +1473,50 @@
     envioSimple(formDescartar, 'descartar', function (f) { return {motivo: f.elements.motivo.value}; },
         'Apertura descartada: queda en su historia. Ya puedes crear otra.', 'elegir');
 
+    /* La guarda de la importación (P7): su estado y, para quien confirma aperturas (`change_confirmacion_apertura`, la
+       acción `confirmar` del rol), el interruptor con su motivo. La versión de la configuración hace de candado. */
+    function pintarGuarda(caja) {
+        vaciar(caja);
+        const config = configuracion();
+        if (!X || !config) return;
+        const activa = !!config.guarda_importacion;
+        const puedeCambiar = !!((funcionesVivas().apertura || funcion).acciones || {}).confirmar;
+        const id = 'apGuarda' + caja.dataset.fpGuarda;
+        const tarjeta = nodo('section', {class: 'ap-tarjeta', 'data-fp-bloque': 'guarda', 'aria-labelledby': id + 'Titulo'}, [
+            nodo('div', {class: 'ap-encabezado'}, [nodo('h3', {id: id + 'Titulo', text: 'Guarda de la importación'}),
+                tag(activa ? 'conciliada' : 'pendiente', activa ? 'Encendida' : 'Apagada')]),
+            nodo('p', {class: 'ap-nota', text: 'Con la guarda encendida, un comprobante recibido emitido hasta el corte se marca «Incluido en la apertura» y pide confirmación para crear la compra o registrar la retención; uno que respalda la apertura no se incorpora. Así los documentos anteriores al corte no duplican cuentas por pagar, stock ni retenciones.'})]);
+        if (puedeCambiar) {
+            const form = nodo('form', {novalidate: true, 'data-fp-guarda-form': ''}, [
+                nodo('div', {class: 'form-check'}, [nodo('input', {type: 'checkbox', class: 'form-check-input', id: id + 'Activa', name: 'activa', checked: activa}),
+                    nodo('label', {class: 'form-check-label', for: id + 'Activa', text: 'Guarda encendida'})]),
+                nodo('div', {class: 'form-group'}, [nodo('label', {for: id + 'Motivo', text: 'Motivo del cambio (obligatorio)'}),
+                    nodo('input', {type: 'text', class: 'form-control', id: id + 'Motivo', name: 'motivo', maxlength: '300'})]),
+                nodo('div', {class: 'fp-work-actions'}, [nodo('button', {type: 'submit', class: 'btn btn-outline-secondary', text: 'Guardar'})])]);
+            form.addEventListener('submit', function (evento) {
+                evento.preventDefault();
+                fp.ocupado(form, async function () {
+                    fp.quitarErrores(form);
+                    const r = await fp.enviar(X.ruta('guarda'), X.cuerpoDeGuarda(configuracion(), {activa: form.elements.activa.checked,
+                        motivo: form.elements.motivo.value}));
+                    if (r.ok) {
+                        fp.avisar(!r.datos.cambiada ? 'La guarda ya estaba así: no se cambió nada.'
+                            : (r.datos.configuracion.guarda_importacion ? 'Guarda de la importación encendida.' : 'Guarda de la importación apagada.'), 'exito');
+                        await cargar(estado.paso);
+                        return;
+                    }
+                    fallo(r, form);
+                });
+            });
+            tarjeta.appendChild(form);
+        }
+        caja.appendChild(tarjeta);
+    }
+
     function pintarRevisar() {
         const actual = apertura();
         if (!actual) return;
+        pintarGuarda($('[data-fp-guarda="revisar"]'));
         const acciones = puede();
         $('[data-fp-estado-revisar]').textContent = A.ESTADOS[actual.estado] || actual.estado;
         $('[data-fp-estado-revisar]').setAttribute('data-state', A.TONO[actual.estado] || '');
@@ -1391,6 +1542,8 @@
 
     function resumenDelEvento(evento) {
         const d = evento.detalle || {};
+        const propio = X ? X.textoDelEvento(evento, {importe: importe, fecha: fecha}) : '';
+        if (propio) return propio;
         const partes = [];
         if (d.motivo) partes.push('Motivo: ' + d.motivo);
         if (d.nota) partes.push('Nota: ' + d.nota);
@@ -1400,6 +1553,8 @@
         if (d.nombre) partes.push(d.nombre);
         if (d.altas !== undefined) partes.push(d.altas + ' altas, ' + d.cambios + ' cambios, ' + d.retiradas + ' retiradas');
         if ((d.incompletos_aceptados || []).length) partes.push(A.plural(d.incompletos_aceptados.length, 'cuenta aceptada incompleta', 'cuentas aceptadas incompletas'));
+        if (X && d.auxiliares) partes.push(X.textoDeLosAuxiliares(d.auxiliares, importe));
+        if (X && d.kardex) partes.push(X.textoDelKardex(d.kardex, fecha, importe));
         return partes.join(' · ');
     }
 
@@ -1407,7 +1562,9 @@
         if (!lista) return;
         vaciar(lista);
         ((estado.detalle && estado.detalle.historial) || []).slice().reverse().forEach(function (e) {
-            lista.appendChild(nodo('li', {'data-accion': e.accion}, [nodo('b', {text: A.ACCIONES_DEL_HISTORIAL[e.accion] || e.accion}),
+            const nombre = e.accion === 'importada' && (e.detalle || {}).tipo === 'auxiliares' ? 'Archivo del detalle subido'
+                : A.ACCIONES_DEL_HISTORIAL[e.accion] || (X && X.ACCIONES_DEL_HISTORIAL[e.accion]) || e.accion;
+            lista.appendChild(nodo('li', {'data-accion': e.accion}, [nodo('b', {text: nombre}),
                 nodo('small', {text: (e.usuario || '—') + ' · ' + fechaHora(e.fecha)}),
                 resumenDelEvento(e) ? nodo('small', {text: resumenDelEvento(e)}) : null]));
         });
@@ -1425,7 +1582,9 @@
         const caja = vaciar($('[data-fp-resultado]'));
         const vigente = estado.datos && estado.datos.vigente;
         const actual = apertura();
+        vaciar($('[data-fp-guarda="resultado"]'));
         if (!vigente) return;
+        pintarGuarda($('[data-fp-guarda="resultado"]'));
         const confirmada = actual && actual.id === vigente.id ? actual : null;
         const asiento = vigente.asiento;
         const cifras = nodo('div', {class: 'fp-work-stats ap-cifras'}, asiento ? [cifra('Asiento inicial', asiento.numero),

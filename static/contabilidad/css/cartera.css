@@ -1,0 +1,46 @@
+/* «Cartera inicial» (recorrido contable, paquete U4): lo que pintan cartera.html y static/contabilidad/js/cartera.js. Todo
+   selector va bajo `.fp-cartera` (la raíz de la página): nunca un selector global (se carga antes que
+   static/css/facturaporaqui.css y convive con Bootstrap y AdminLTE). Las tablas pasan a tarjetas por debajo de 768 px con
+   la regla compartida `.fp-work-cards` (cada celda lleva su `data-label`). Colores de la marca: azul #163B50, coral
+   #CA462C, celeste #44BADD. Pantalla funcional: el diseño final es de Codex. */
+.fp-cartera { --ca-azul: #163b50; --ca-coral: #ca462c; --ca-celeste: #44badd; --ca-linea: #d5e2e8; --ca-tenue: #516975; }
+.fp-cartera .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+.fp-cartera .ca-encabezado { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem 1rem; margin-bottom: .8rem; }
+.fp-cartera .ca-encabezado h2 { margin: 0; }
+.fp-cartera .ca-pestanas { display: flex; flex-wrap: wrap; gap: .4rem; margin: 0 0 .8rem; }
+.fp-cartera .ca-pestanas .btn { min-height: 44px; }
+.fp-cartera .ca-pestanas .btn[aria-pressed="true"] { color: white; background: var(--ca-azul); border-color: var(--ca-azul); }
+.fp-cartera .ca-filtro { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0 1rem; margin-bottom: .6rem; }
+.fp-cartera .ca-filtro .form-group { margin-bottom: .5rem; min-width: 0; }
+.fp-cartera .ca-filtro .ca-ancho { flex: 1 1 16rem; }
+.fp-cartera .ca-totales, .fp-cartera .ca-datos { display: grid; grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr)); gap: .6rem 1rem; margin: .6rem 0 1rem; }
+.fp-cartera .ca-dato { border-top: 3px solid var(--ca-celeste); padding-top: .4rem; min-width: 0; }
+.fp-cartera .ca-totales dt, .fp-cartera .ca-datos dt { color: var(--ca-tenue); font-weight: 600; font-size: .82rem; margin: 0; }
+.fp-cartera .ca-totales dd, .fp-cartera .ca-datos dd { margin: 0 0 .4rem; font-weight: 700; }
+.fp-cartera .ca-tabla { overflow-wrap: break-word; }
+.fp-cartera .ca-tabla .fp-work-tag { white-space: nowrap; }
+.fp-cartera .ca-tabla td small { display: block; color: var(--ca-tenue); font-size: .8rem; margin-top: .2rem; }
+.fp-cartera .ca-tabla td small.ca-excepcion, .fp-cartera .ca-tabla td small.ca-aviso-fila { color: #8a2d1b; }
+.fp-cartera .ca-tabla tr[data-estado="anulado"] { color: var(--ca-tenue); }
+.fp-cartera .ca-botones { display: flex; flex-wrap: wrap; gap: .3rem; }
+.fp-cartera .ca-botones .btn { min-height: 36px; }
+.fp-cartera .ca-paginas { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; margin: .8rem 0; }
+.fp-cartera .ca-paginas:empty { display: none; }
+.fp-cartera .ca-formulario { background: white; border: 1px solid var(--ca-linea); border-radius: 12px; padding: 1rem 1.2rem; margin: 1rem 0 1.4rem; }
+.fp-cartera .ca-tipos { border: 0; padding: 0; margin: 0 0 .8rem; display: flex; flex-wrap: wrap; gap: .3rem 1.4rem; }
+.fp-cartera .ca-tipos label { display: inline-flex; align-items: center; gap: .4rem; min-height: 44px; font-weight: 600; }
+.fp-cartera .ca-campos { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 1.1rem; }
+.fp-cartera .ca-campos > * { min-width: 0; }
+.fp-cartera .ca-campos .ca-ancho { grid-column: 1 / -1; }
+.fp-cartera .ca-nota { display: block; font-size: .82rem; color: var(--ca-tenue); }
+.fp-cartera .ca-aviso { margin: .6rem 0; }
+.fp-cartera .ca-subtitulo { margin-top: 1.2rem; }
+.fp-cartera .ca-accion-fila > td { background: #f7fafb; }
+.fp-cartera .ca-accion { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: 0 1rem; align-items: end; }
+.fp-cartera .ca-accion > p, .fp-cartera .ca-accion > .fp-work-actions { grid-column: 1 / -1; }
+
+@media (max-width: 575.98px) {
+  .fp-cartera .ca-campos, .fp-cartera .ca-accion { grid-template-columns: minmax(0, 1fr); }
+  .fp-cartera .ca-formulario { padding: .8rem; }
+  .fp-cartera .fp-work-actions .btn { flex: 1 1 100%; }
+}
