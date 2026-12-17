@@ -11,7 +11,7 @@ from core.importacion.models import DocumentoImportado, EntradaLote, EventoImpor
 from core.pos import emision
 from core.tenancy.context import company_context
 from core.tenancy.models import ROLE_ACCOUNTANT, ROLE_OWNER, ROLE_SELLER
-from tests import fabricas_recibidos as r, fabricas_sri as f, helpers
+from tests import ayuda_compras, fabricas_recibidos as r, fabricas_sri as f, helpers
 from tests.test_importacion_xml_pdf import SRISimulado
 
 pytestmark = pytest.mark.django_db
@@ -84,6 +84,31 @@ class TestRecibosPorCompletar:
         ids = {c['id'] for c in client.get(API_CAPTURAS).json()['capturas']}
         assert ids == {c.pk for c in del_admin + propias} and not ids & {c.pk for c in de_b}
         assert client.get(f'/adjuntos/api/capturas/{de_b[0].pk}/').status_code == 404
+
+
+    def test_vinculadas_sin_una_consulta_por_documento(self, client, empresa, empresa_b, admin):
+        helpers.iniciar_sesion(client, admin, empresa=empresa)
+        proveedor = ayuda_compras.crear_proveedor(empresa)
+        compra_b = ayuda_compras.compra_antigua(empresa_b, ayuda_compras.crear_proveedor(empresa_b), '7.00')
+
+        def vinculadas(cantidad, prefijo):
+            for i in range(cantidad):
+                compra = ayuda_compras.compra_antigua(empresa, proveedor, '10.00')
+                capturas(empresa, admin, 1, f'{prefijo}{i}', estado='vinculada', documento_tipo='compra', documento_id=compra.pk)
+
+        vinculadas(2, 'vpocas')
+        _, pocas = consultas(lambda: client.get(API_CAPTURAS, {'estado': 'todas'}))
+        vinculadas(20, 'vmuchas')
+        # una captura que apunta a la compra de otra empresa (dato inconsistente): no se describe
+        ajena, = capturas(empresa, admin, 1, 'ajena', estado='vinculada', documento_tipo='compra', documento_id=compra_b.pk)
+        respuesta, muchas = consultas(lambda: client.get(API_CAPTURAS, {'estado': 'todas'}))
+        assert muchas <= pocas, f'{pocas} consultas con 2 vinculadas y {muchas} con 23'
+        filas = {c['id']: c['documento'] for c in respuesta.json()['capturas']}
+        assert len(filas) == 23 and filas[ajena.pk]['existe'] is False and filas[ajena.pk]['titulo'] == ''
+        propias = [d for i, d in filas.items() if i != ajena.pk]
+        assert all(d['existe'] and d['titulo'].startswith('Compra ') and d['tipo'] == 'compra' for d in propias)
+        una = next(c for c in respuesta.json()['capturas'] if c['id'] != ajena.pk)
+        assert client.get(f'/adjuntos/api/capturas/{una["id"]}/').json()['captura']['documento'] == una['documento']
 
 
 # ---------------------------------------------------------------- lote de claves de acceso

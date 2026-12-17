@@ -49,7 +49,20 @@ a = ya existe y funciona (no se toca) · b = brecha de backend, se hace ahora ·
 - Centralizar: (a) «Comprobantes de pago» del mes con ZIP (`core/adjuntos/views.py:148`, `:169`).
 
 ## Hecho
-(se completa al cerrar cada punto)
+- Gastos (recibos por completar): los permisos del rol se leen una vez por petición (`core/adjuntos/servicios.py`
+  `_codigos`, cacheado en la petición) y las capacidades del rol se calculan una vez y se cruzan por fila
+  (`core/adjuntos/capturas.py` `_capacidades_del_rol`/`capacidades`, que devuelve siempre una copia); el listado precarga
+  los adjuntos de cada recibo. Mismo JSON que antes. Beneficia también a «Comprobantes de pago» del mes y a la API de
+  adjuntos por documento, que preguntan los mismos permisos.
+- Importación (lote de claves): `crear_lote_de_claves` inserta entradas y eventos por lotes dentro de una transacción
+  (regla de `core/contabilidad/lotes.py`: empresa fijada en cada fila, referencias leídas con `objects`) y marca como
+  `duplicado` al crear el lote, sin consultar al SRI, la clave que la empresa ya tenía importada con su XML: documento,
+  aviso `ya_importada`, comparación con el reporte y evento `duplicado`, igual que al procesarla. Una clave que espera su
+  XML (`pendiente_xml`) sigue en cola para reintentar. Lo importado por otra empresa no cuenta.
+- Importación (lotes e historial): la página y la API de lotes resumen todos los lotes con dos consultas
+  (`core/importacion/views.py` `lotes_dicts`, `servicios.reintentables_por_lote`) en lugar de dos por lote; el detalle de un
+  lote sigue igual. El plan de incorporación lee la empresa del documento junto con las entradas.
+- Compras y Documentos y archivos: sin cambios (ver lectura).
 
 ## Contratos nuevos para Codex
 Ninguno por ahora.
@@ -59,17 +72,30 @@ Arnés temporal (no se sube) con datos ficticios en SQLite, `CaptureQueriesConte
 
 | Camino | Antes | Después |
 |---|---|---|
-| Lote de 500 claves | 1.005 consultas, 497 ms | |
-| Lote de 50 XML | 1.567 consultas, 980 ms | |
-| Repetir los 50 XML (duplicados) | 817 consultas, 575 ms | |
-| Plan de incorporación de 50 | 407 consultas, 483 ms | |
-| API de recibos por completar (40) | 171 consultas, 160 ms | |
+| Lote de 500 claves | 1.005 consultas, 497 ms | 17 consultas, 88-112 ms |
+| API de recibos por completar (40) | 171 consultas, 160 ms | 9 consultas, 26-56 ms |
+| API de lotes (25 por página, 26 lotes) | 38 consultas | 14 consultas |
+| Página de lotes (26 lotes; tope 100) | 77 consultas | 51 consultas (el resto es la plantilla base) |
+| Plan de incorporación de 50 | 407 consultas, 483 ms | 357 consultas, 437 ms |
+| Lote de 50 XML | 1.567 consultas, 980 ms | sin cambio (ver nota) |
+| Repetir los 50 XML (duplicados) | 817 consultas, 575 ms | sin cambio (ver nota) |
 | Listado de compras (60) | 5 consultas, 29 ms | sin cambio |
 | Listado de cuentas por pagar (60) | 5 consultas, 35 ms | sin cambio |
+
+Los tiempos varían con la carga de la VM (aloja producción); las consultas son exactas. Nota: el lote de XML cuesta ~31
+consultas por archivo (guardar una vez por huella, entrada, documento con sus impuestos, eventos y la comprobación de
+referencias de empresa de `TenantModel.save`); ya está acotado (50 archivos y 9 MB por petición) y bajarlo exigiría tocar
+`core/tenancy` o el registro del documento: no se toca. Las pruebas fijan que las consultas no crecen con las filas
+(`tests/test_cc_compras.py`).
 
 ## Pendiente real
 - Descarga automática desde el SRI: depende del mecanismo de acceso que admita el SRI (decisión externa, manual v12 §6/§7).
 - Reorganizar el menú en «Documentos de compra» con un listado común: interfaz (Codex) sobre las APIs existentes.
+
+Observación fuera de la zona (para el integrador / paquete comprobantes): los XML y RIDE de retenciones y liquidaciones
+(`core/comprobantes/models.py:163`, `CompanyPath`) salen por la descarga general de `/media/`, que comprueba la empresa
+pero no el permiso del módulo (`core/security/views/files.py:41`). El nombre aleatorio impide adivinar la ruta; no se cambia
+aquí porque la regla general la comparten ventas y comprobantes.
 
 ## Pruebas
 (se completa al cerrar)
