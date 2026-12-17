@@ -13,15 +13,20 @@ from django.http import Http404, HttpResponse, HttpResponseRedirect, JsonRespons
 from django.shortcuts import get_object_or_404
 from django.views.generic import TemplateView, View
 
+from django.core.exceptions import PermissionDenied
+
+from core.pos import clientes
 from core.pos.choices import PAYMENT_METHOD
 from core.proformas import servicios as sv
 from core.proformas.models import MEDIOS_PAGO_PROFORMA, Proforma
 from core.security.mixins import GroupPermissionMixin
+from core.tenancy.pestanas import empresa_cambiada, rechazo_empresa_cambiada
 
 logger = logging.getLogger(__name__)
 
 URL_LISTA = sv.URL_LISTA
 ERROR_GENERICO = 'No se pudo completar la acción.'
+SIN_EMPRESA = 'Vuelve a cargar la cotización antes de crear el cliente: este formulario no indica en qué empresa se abrió.'
 
 
 def url_ver(pk):
@@ -135,6 +140,7 @@ class BusquedasMixin:
     """Buscadores del editor: productos (incluidos los sin stock: el stock solo se informa) y clientes de la empresa."""
 
     def buscar(self, request, accion):
+        from core.pos import listados
         from core.pos.models import Client, Product
         datos = request.POST
         if accion == 'search_product':
@@ -142,7 +148,7 @@ class BusquedasMixin:
                 excluir = [i for i in (sv._entero(x) for x in json.loads(datos.get('ids') or '[]')) if i is not None]
             except (TypeError, ValueError):
                 excluir = []
-            productos = Product.objects.select_related('category').exclude(id__in=excluir).order_by('name')
+            productos = listados.productos(Product.objects.exclude(id__in=excluir)).order_by('name')
             termino = datos.get('term', '').strip()[:sv.MAX_BUSQUEDA]
             if termino:
                 productos = productos.filter(Q(name__icontains=termino) | Q(code__icontains=termino))
@@ -153,9 +159,30 @@ class BusquedasMixin:
             return JsonResponse(dict(producto.toJSON(), value=producto.get_full_name()) if producto else {})
         if accion == 'search_client':
             termino = datos.get('term', '').strip()[:sv.MAX_BUSQUEDA]
-            clientes = Client.objects.select_related('user').filter(Q(user__names__icontains=termino) | Q(dni__icontains=termino))
-            return JsonResponse([c.toJSON() for c in clientes.order_by('user__names')[:10]], safe=False)
+            encontrados = listados.clientes(Client.objects.filter(Q(user__names__icontains=termino) | Q(dni__icontains=termino)))
+            return JsonResponse([c.toJSON() for c in encontrados.order_by('user__names')[:10]], safe=False)
+        if accion in ('validate_client', 'create_client'):
+            return self.cliente_rapido(request, accion)
         return None
+
+    def cliente_rapido(self, request, accion):
+        """Alta del cliente sin salir de la cotización: la misma de la factura (core/pos/clientes.py), solo en la empresa
+        en que se abrió el editor. Errores con el patrón de esta pantalla: texto en `error` y por campo en `campos`."""
+        if empresa_cambiada(request):
+            return rechazo_empresa_cambiada(request)
+        if accion == 'validate_client':
+            return JsonResponse(clientes.validacion_remota(request.POST.get('pattern'), request.POST.get('parameter')))
+        if not (request.POST.get('empresa') or '').strip():
+            return JsonResponse({'error': SIN_EMPRESA, 'codigo': 'sin_empresa'}, status=409)
+        try:
+            data = clientes.alta_rapida(request)
+        except PermissionDenied as e:
+            raise sv.ErrorProforma(str(e), estado_http=403)
+        if 'error' not in data:
+            return JsonResponse(data)
+        repetido = data.get('codigo') == clientes.CODIGO_REPETIDO
+        data.update(error=clientes.REPETIDO if repetido else 'Revisa los datos del cliente.', campos=data['error'])
+        return JsonResponse(data, status=409 if repetido else 400)
 
     def contexto_editor(self, context, title, action, proforma=None):
         context.update({'title': title, 'action': action, 'list_url': URL_LISTA, 'formas_pago': PAYMENT_METHOD,

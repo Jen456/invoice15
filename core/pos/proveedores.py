@@ -13,6 +13,7 @@ from core.pos.catalogos_sri import TIPOS_IDENTIFICACION_PROVEEDOR, TIPOS_SUJETO
 
 CAMPOS = {'dni': 'ruc', 'identification_type': 'tipo_identificacion'}
 LARGO_ATS = 13
+CODIGO_REPETIDO = 'proveedor_repetido'
 
 
 def sujeto_de_ruc(ruc):
@@ -52,6 +53,20 @@ def validar_proveedor(tipo, numero, tipo_sujeto, parte_relacionada):
     if tipo in ('06', '08') and len(numero) > LARGO_ATS:
         advertencias.append(('ats_longitud', 'El ATS admite hasta 13 caracteres en la identificación del proveedor'))
     return numero, tipo_sujeto, errores, advertencias
+
+
+def con_identificacion(numero, excluir=None):
+    """Proveedor de la empresa activa con esa identificación, se escriba con o sin espacios y en cualquier caja, o None."""
+    from core.pos.clientes import formas_de_identificacion
+    from core.pos.models import Provider
+    formas = formas_de_identificacion(numero)
+    return Provider.objects.filter(ruc__in=formas).exclude(pk=excluir).first() if formas else None
+
+
+def aviso_repetido(proveedor):
+    """Claves que se añaden a la respuesta cuando la identificación ya es de `proveedor` (el mismo objeto que da su
+    buscador): la pantalla ofrece usarlo en vez de crear otro."""
+    return {'codigo': CODIGO_REPETIDO, 'existente': proveedor.toJSON()} if proveedor is not None else {}
 
 
 def sugerencia(proveedor):

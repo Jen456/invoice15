@@ -53,7 +53,8 @@ class TestClienteEnLaEmpresaDeOrigen:
         assert clientes(empresa) == 1
         repetido = dos_empresas.post(VENTAS, {'action': 'validate_client', 'pattern': 'dni', 'parameter': CLIENTE['dni'],
                                               'empresa': empresa.pk}).json()
-        assert repetido == {'valid': False, 'message': 'Ya existe un cliente con esta identificación. Puedes buscarlo aquí.'}
+        assert (repetido['valid'], repetido['message']) == (False, 'Ya existe un cliente con esta identificación. Puedes buscarlo aquí.')
+        assert repetido['existente']['dni'] == CLIENTE['dni']   # cierre comercial: además lleva el cliente, para usarlo
         # respuesta perdida: la búsqueda con la empresa de origen lo encuentra
         encontrados = dos_empresas.post(VENTAS, {'action': 'search_client', 'term': CLIENTE['dni'], 'empresa': empresa.pk}).json()
         assert [c['dni'] for c in encontrados] == [CLIENTE['dni']]

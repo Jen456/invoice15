@@ -6,7 +6,7 @@ from decimal import Decimal
 from django.contrib import messages
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.contrib.auth.models import Group
-from django.db import IntegrityError, transaction
+from django.db import transaction
 from django.db.models import Q
 from django.http import HttpResponse, HttpResponseRedirect
 from django.urls import reverse_lazy
@@ -20,9 +20,9 @@ from core.pos.choices import MEDIOS_DE_PAGO, PAYMENT_METHOD
 from core.cobros import servicios as cobros
 from core.configuracion import puntos as pt
 from core.configuracion.servicios import requisitos_de_emision, secuencia_configurada
-from core.pos import emision, lineas_venta
-from core.pos import clientes_compartidos
-from core.pos.clientes import consumidor_final, unir_correos, usuario_de_cliente
+from core.pos import emision, lineas_venta, listados
+from core.pos import clientes
+from core.pos.clientes import consumidor_final, unir_correos
 from core.pos.notas_credito import crear as crear_nota_credito, es_consumidor_final
 from core.pos.utilities import printer
 from core.pos.utilities.access import can_print_voucher
@@ -57,7 +57,7 @@ class SaleListView(GroupPermissionMixin, FormView):
                 data = []
                 start_date = request.POST['start_date']
                 end_date = request.POST['end_date']
-                queryset = Sale.objects.select_related('receipt__emission_point__establishment')
+                queryset = listados.facturas(Sale.objects.all())
                 if len(start_date) and len(end_date):
                     queryset = queryset.filter(date_joined__range=[start_date, end_date])
                 if request.POST.get('punto'):   # filtro por punto de emisión (id de EmissionPoint)
@@ -308,6 +308,7 @@ class SaleCreateView(GroupPermissionMixin, CreateView):
                 data = []
                 term = request.POST['term']
                 queryset = Product.objects.filter(Q(stock__gt=0) | Q(inventoried=False)).exclude(id__in=ids).order_by('name')
+                queryset = listados.productos(queryset)
                 if len(term):
                     queryset = queryset.filter(Q(name__icontains=term) | Q(code__icontains=term))
                     queryset = queryset[:10]
@@ -330,7 +331,8 @@ class SaleCreateView(GroupPermissionMixin, CreateView):
             elif action == 'search_client':
                 data = []
                 term = request.POST['term']
-                for i in Client.objects.filter(Q(user__names__icontains=term) | Q(dni__icontains=term)).order_by('user__names')[0:10]:
+                encontrados = Client.objects.filter(Q(user__names__icontains=term) | Q(dni__icontains=term))
+                for i in listados.clientes(encontrados).order_by('user__names')[0:10]:
                     data.append(i.toJSON())
             elif action == 'search_voucher_number':
                 # Número del próximo documento del punto fijado al formulario (sin reservarlo) o lo que falta configurar.
@@ -350,38 +352,9 @@ class SaleCreateView(GroupPermissionMixin, CreateView):
                         faltan = requisitos_de_emision(company, request.POST['receipt'], electronica=False, punto=punto)
                         data['pending'] = faltan[0] if faltan else None
             elif action == 'validate_client':
-                data = {'valid': True}
-                pattern = request.POST['pattern']
-                parameter = request.POST['parameter'].strip()
-                queryset = Client.objects.all()
-                if pattern == 'dni':
-                    data['valid'] = not queryset.filter(dni=parameter).exists()
-                    if not data['valid']:
-                        data['message'] = CLIENTE_REPETIDO   # el validador del diálogo muestra el mensaje del servidor
-                elif pattern == 'mobile':
-                    data['valid'] = not queryset.filter(mobile=parameter).exists()
-                elif pattern == 'email':
-                    data['valid'] = not queryset.filter(user__email=parameter).exists()
-            elif action == 'create_client':
-                grupo = get_group(request)
-                if grupo is None or not grupo.permissions.filter(codename='add_client').exists():
-                    raise ValueError('Tu perfil no puede crear clientes.')
-                form1 = ClientUserForm(self.request.POST, self.request.FILES)
-                form2 = ClientForm(request.POST)
-                if form1.is_valid() and form2.is_valid():
-                    try:
-                        with transaction.atomic():
-                            user = usuario_de_cliente(form1, form2.cleaned_data['dni'])
-                            form_client = form2.save(commit=False)
-                            form_client.user = user
-                            form_client.save()
-                            clientes_compartidos.propagar(form_client)
-                    except IntegrityError:   # misma identificación guardada en otra pestaña: mensaje junto al campo
-                        data['error'] = {'dni': ['Ya existe un cliente con esta identificación. Puedes buscarlo aquí.']}
-                    else:
-                        data = Client.objects.get(pk=form_client.id).toJSON()
-                else:
-                    data['error'] = {**form1.errors, **form2.errors}   # los de los dos formularios a la vez
+                data = clientes.validacion_remota(request.POST['pattern'], request.POST['parameter'], CLIENTE_REPETIDO)
+            elif action == 'create_client':   # la misma alta rápida que usa el editor de cotizaciones
+                data = clientes.alta_rapida(request, CLIENTE_REPETIDO)
             else:
                 data['error'] = 'No ha seleccionado ninguna opción'
         except Exception as e:

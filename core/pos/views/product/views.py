@@ -14,6 +14,7 @@ from django.views.generic.base import View
 from openpyxl import load_workbook
 
 from core.pos.choices import NOMBRE_TARIFA_IVA, PORCENTAJE_IVA
+from core.pos import listados
 from core.pos.forms import ProductForm, Product, Category
 from core.security.mixins import GroupPermissionMixin
 from core.security.session import get_group
@@ -124,7 +125,7 @@ class ProductListView(GroupPermissionMixin, TemplateView):
         try:
             if action == 'search':
                 data = []
-                for i in Product.objects.filter():
+                for i in listados.productos(Product.objects.filter()):
                     data.append(i.toJSON())
             elif action == 'upload_excel':
                 with transaction.atomic():

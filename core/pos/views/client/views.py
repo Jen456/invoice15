@@ -1,7 +1,7 @@
 import json
 
 from django.contrib.auth.models import Group
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.http import Http404, HttpResponse
 from django.urls import reverse_lazy
 from django.views.generic import CreateView, UpdateView, DeleteView, TemplateView
@@ -9,7 +9,7 @@ from django.views.generic import CreateView, UpdateView, DeleteView, TemplateVie
 from config import settings
 from core.pos.forms import ClientForm, Client, ClientUserForm
 from core.pos.utilities.sri import SRI
-from core.pos import clientes_compartidos
+from core.pos import clientes, clientes_compartidos, listados
 from core.pos.clientes import usuario_de_cliente
 from core.security.mixins import GroupModuleMixin, GroupPermissionMixin
 
@@ -24,7 +24,7 @@ class ClientListView(GroupPermissionMixin, TemplateView):
         try:
             if action == 'search':
                 data = []
-                for i in Client.objects.filter():
+                for i in listados.clientes(Client.objects.filter()):
                     data.append(i.toJSON())
             else:
                 data['error'] = 'No ha seleccionado ninguna opción'
@@ -71,13 +71,16 @@ class ClientCreateView(GroupPermissionMixin, CreateView):
                             data['error'] = form1.errors
                         elif not form2.is_valid():
                             data['error'] = form2.errors
+                            data.update(clientes.aviso_repetido(form2.repetido))   # «usar el existente»
             elif action == 'validate_data':
                 data = {'valid': True}
                 pattern = request.POST['pattern']
                 parameter = request.POST['parameter'].strip()
                 queryset = Client.objects.all()
                 if pattern == 'dni':
-                    data['valid'] = not queryset.filter(dni=parameter).exists()
+                    existente = clientes.con_identificacion(parameter)
+                    data['valid'] = existente is None
+                    data.update(clientes.aviso_repetido(existente))
                 elif pattern == 'mobile':
                     data['valid'] = not queryset.filter(mobile=parameter).exists()
                 elif pattern == 'email':
@@ -86,6 +89,8 @@ class ClientCreateView(GroupPermissionMixin, CreateView):
                 data = SRI().search_ruc_in_sri(ruc=request.POST['dni'])
             else:
                 data['error'] = 'No ha seleccionado ninguna opción'
+        except IntegrityError as e:   # la misma identificación guardada a la vez en otra pestaña
+            data = clientes.error_de_unicidad(request.POST.get('dni'), e)
         except Exception as e:
             data['error'] = str(e)
         return HttpResponse(json.dumps(data), content_type='application/json')
@@ -139,13 +144,16 @@ class ClientUpdateView(GroupPermissionMixin, UpdateView):
                             data['error'] = form1.errors
                         elif not form2.is_valid():
                             data['error'] = form2.errors
+                            data.update(clientes.aviso_repetido(form2.repetido))   # «usar el existente»
             elif action == 'validate_data':
                 data = {'valid': True}
                 pattern = request.POST['pattern']
                 parameter = request.POST['parameter'].strip()
                 queryset = Client.objects.all().exclude(id=self.object.id)
                 if pattern == 'dni':
-                    data['valid'] = not queryset.filter(dni=parameter).exists()
+                    existente = clientes.con_identificacion(parameter, excluir=self.object.id)
+                    data['valid'] = existente is None
+                    data.update(clientes.aviso_repetido(existente))
                 elif pattern == 'mobile':
                     data['valid'] = not queryset.filter(mobile=parameter).exists()
                 elif pattern == 'email':
@@ -154,6 +162,8 @@ class ClientUpdateView(GroupPermissionMixin, UpdateView):
                 data = SRI().search_ruc_in_sri(ruc=request.POST['dni'])
             else:
                 data['error'] = 'No ha seleccionado ninguna opción'
+        except IntegrityError as e:   # la misma identificación guardada a la vez en otra pestaña
+            data = clientes.error_de_unicidad(request.POST.get('dni'), e, excluir=self.object.id)
         except Exception as e:
             data['error'] = str(e)
         return HttpResponse(json.dumps(data), content_type='application/json')
@@ -210,6 +220,7 @@ class ClientUpdateProfileView(GroupModuleMixin, UpdateView):
         for name in ['dni', 'identification_type', 'send_email_invoice']:
             form.fields[name].widget.attrs['disabled'] = True
             form.fields[name].required = False
+            form.fields[name].disabled = True   # el navegador no los envía: se conserva el valor guardado
         return form
 
     def get_form_user(self):
@@ -224,6 +235,8 @@ class ClientUpdateProfileView(GroupModuleMixin, UpdateView):
     def post(self, request, *args, **kwargs):
         data = {}
         action = request.POST['action']
+        # El cliente de la sesión: sin esto el formulario no editaba su ficha, creaba otra sin identificación.
+        self.object = self.get_object()
         try:
             if action == 'edit':
                 with transaction.atomic():
