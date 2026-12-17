@@ -511,8 +511,10 @@ def estado(request):
     sus autorizaciones y selección, y la selección del usuario actual."""
     user, company = request.user, request.company
     ambiente = company.environment_type
-    secuencias = {(r.establishment_code, r.issuing_point_code, r.environment_type, r.voucher_type): r
-                  for r in Receipt.all_companies.filter(company=company)}
+    secuencias, por_punto = {}, {}   # una sola lectura de las secuencias (antes, además, una consulta por punto)
+    for r in Receipt.all_companies.filter(company=company):
+        secuencias[(r.establishment_code, r.issuing_point_code, r.environment_type, r.voucher_type)] = r
+        por_punto.setdefault(r.emission_point_id, []).append(r)
     usadas = _usadas(company)
     autorizaciones = {}
     for pa in PuntoAutorizado.all_companies.filter(company=company).select_related('user'):
@@ -535,15 +537,18 @@ def estado(request):
                 'id': punto.pk, 'codigo': punto.code, 'codigo_completo': punto.full_code, 'descripcion': punto.description,
                 'etiqueta': etiqueta(punto), 'activo': punto.is_active and est.is_active, 'predeterminado': punto.is_default,
                 'listo': sv.FACTURA in documentos, 'documentos': documentos, 'numeracion': numeracion,
-                'usada': any(r.pk in usadas for r in punto.sequences.all()),
+                'usada': any(r.pk in usadas for r in por_punto.get(punto.pk, [])),
                 'usuarios_autorizados': [{'id': u.pk, 'username': u.username, 'nombre': u.names, 'rol': roles.get(u.pk)}
                                          for u in autorizaciones.get(punto.pk, [])],
             })
         locales.append({'id': est.pk, 'codigo': est.code, 'nombre': est.name, 'direccion': est.address, 'activo': est.is_active,
                         'puntos': puntos, **identidad_json(company, est)})
     usuarios = []
+    activos = None   # se leen una vez, no por cada Propietario o Administrador
     for u, rol in personal:
-        ids = sorted(p.pk for p in puntos_activos(company)) if rol in ADMINISTRAN else \
+        if rol in ADMINISTRAN and activos is None:
+            activos = sorted(p.pk for p in puntos_activos(company))
+        ids = activos if rol in ADMINISTRAN else \
             sorted(pa_id for pa_id, users in autorizaciones.items() if u in users)
         usuarios.append({'id': u.pk, 'username': u.username, 'nombre': u.names, 'rol': rol, 'administra': rol in ADMINISTRAN,
                          'autorizados': ids, 'todos': rol in ADMINISTRAN or not ids, 'seleccionado': selecciones.get(u.pk)})
