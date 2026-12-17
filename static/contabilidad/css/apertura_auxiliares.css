@@ -1,0 +1,4 @@
+/* Detalle de los saldos (auxiliares) dentro del asistente de «Apertura contable» (recorrido contable, paquete U4): lo que
+   pinta static/contabilidad/js/apertura_auxiliares.js en #fpAperturaAuxiliares. Lo carga apertura.html (de U2) detrás de
+   apertura.css. Todo selector va bajo `.fp-apertura #fpAperturaAuxiliares`: nunca un selector global ni lo que pinta U2
+   en #fpApertura (se carga antes que static/css/facturaporaqui.css y convive con Bootstrap y AdminLTE). */

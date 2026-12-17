@@ -1,0 +1,82 @@
+{% extends 'contabilidad/_recorrido.html' %}{% load static %}
+{# Pantalla funcional «Libro diario» del recorrido contable (paquete U3). El diseño lo hace Codex después: campos, rutas, #}
+{# capacidades y mensajes no cambian. Lo compartido (cliente común, CSRF, datos de la página, mensajes) viene de la base. #}
+{# Los filtros se llaman como la consulta de GET /contabilidad/api/diario/ (desde, hasta, tipo, cuenta) y los tipos son #}
+{# los del modelo (tests/test_pagina_diario.py). Los asientos, sus líneas, la provisionalidad y la paginación los pinta #}
+{# diario.js con lo que responde la API; cada asiento enlaza a su ficha y cada cuenta a su mayor en el mismo rango. #}
+{% block fp_css %}<link rel="stylesheet" href="{% static 'contabilidad/css/libro.css' %}">{% endblock %}
+{% block fp_js %}<script src="{% static 'contabilidad/js/libro_comun.js' %}" defer></script>
+<script src="{% static 'contabilidad/js/diario.js' %}" defer></script>
+{% endblock %}
+{% block fp_intro %}<p class="text-muted">Los asientos registrados en un rango de fechas, por fecha y número, con sus líneas y sus totales. Sin fechas, el mes en curso.</p>{% endblock %}
+{% block fp_contenido %}
+  <div id="fpDiario" data-fp-pantalla="diario">
+    <section class="fp-work-section" aria-labelledby="fpDiarioFiltrosTitulo">
+      <h2 id="fpDiarioFiltrosTitulo">Qué asientos ver</h2>
+      <form class="fp-work-form fp-diario-filtros" data-fp-filtros novalidate>
+        <div class="form-group">
+          <label for="fpDiarioDesde">Desde</label>
+          <input type="date" id="fpDiarioDesde" name="desde" class="form-control">
+        </div>
+        <div class="form-group">
+          <label for="fpDiarioHasta">Hasta</label>
+          <input type="date" id="fpDiarioHasta" name="hasta" class="form-control">
+        </div>
+        <div class="form-group">
+          <label for="fpDiarioTipo">Tipo de asiento</label>
+          <select id="fpDiarioTipo" name="tipo" class="form-control">
+            <option value="">Todos</option>
+            <option value="apertura">Apertura</option>
+            <option value="origen">De un documento</option>
+            <option value="manual">Manual</option>
+            <option value="ajuste">Ajuste</option>
+            <option value="reverso">Reverso</option>
+            <option value="cierre">Cierre</option>
+            <option value="historico">Histórico</option>
+          </select>
+        </div>
+        <div class="form-group" data-fp-campo-cuenta>
+          <label for="fpDiarioCuenta">Cuenta</label>
+          <select id="fpDiarioCuenta" name="cuenta" class="form-control" aria-describedby="fpDiarioCuentaAyuda">
+            <option value="">Todas</option>
+          </select>
+          <small id="fpDiarioCuentaAyuda" class="form-text text-muted">Solo los asientos con alguna línea en esa cuenta.</small>
+        </div>
+        <p class="fp-work-wide mb-0" data-fp-origen hidden></p>
+        <div class="fp-work-actions fp-work-wide">
+          <button type="submit" class="btn btn-primary">Ver asientos</button>
+          <button type="button" class="btn btn-outline-secondary" data-fp-mes-actual>Mes en curso</button>
+        </div>
+      </form>
+    </section>
+
+    <nav class="fp-work-actions" data-fp-enlaces aria-label="Libros del mismo rango"></nav>
+    <div class="alert alert-warning" data-fp-provisional role="status" hidden></div>
+
+    <section class="fp-work-section" aria-labelledby="fpDiarioAsientosTitulo">
+      <h2 id="fpDiarioAsientosTitulo" tabindex="-1">Asientos</h2>
+      <p class="text-muted" data-fp-resumen role="status" aria-live="polite"></p>
+      <dl class="fp-work-totals fp-libro-totales" data-fp-totales hidden></dl>
+      <p class="fp-work-empty" data-fp-cargando role="status">Cargando el libro diario…</p>
+      <div class="fp-work-empty" data-fp-vacio hidden></div>
+      <div data-fp-asientos></div>
+      <nav class="fp-work-actions fp-libro-paginas" data-fp-paginacion aria-label="Páginas del diario" hidden>
+        <button type="button" class="btn btn-outline-secondary" data-fp-anterior>Página anterior</button>
+        <span data-fp-pagina></span>
+        <button type="button" class="btn btn-outline-secondary" data-fp-siguiente>Página siguiente</button>
+      </nav>
+    </section>
+
+    <section class="fp-work-section" aria-labelledby="fpDiarioIntegridadTitulo">
+      <h2 id="fpDiarioIntegridadTitulo">Comprobar el libro</h2>
+      <p class="text-muted">Revisa el ejercicio entero: que cada asiento cuadre, que la numeración no tenga saltos, que las huellas estén intactas y que los acumulados coincidan con las líneas. Solo lee.</p>
+      <form class="form-inline" data-fp-integridad novalidate>
+        <label for="fpDiarioAnio">Año</label>
+        <input type="number" id="fpDiarioAnio" name="anio" class="form-control" min="2000" max="2100" step="1" inputmode="numeric">
+        <button type="submit" class="btn btn-outline-secondary">Comprobar</button>
+      </form>
+      <p class="mt-3 mb-0" data-fp-integridad-resumen role="status" aria-live="polite" hidden></p>
+      <ul class="fp-work-list" data-fp-comprobaciones hidden></ul>
+    </section>
+  </div>
+{% endblock %}

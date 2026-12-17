@@ -1,0 +1,11 @@
+{% extends 'contabilidad/_recorrido.html' %}{% load static %}
+{# Pantalla funcional «Documentos anteriores al corte» del recorrido contable (paquete U6). El diseño lo hace Codex después: campos, rutas, #}
+{# capacidades y mensajes no cambian. Lo compartido (cliente común, CSRF, datos de la página, mensajes) viene de la base. #}
+{% block fp_js %}<script src="{% static 'contabilidad/js/historico.js' %}" defer></script>
+{% endblock %}
+{% block fp_intro %}<p class="text-muted">Los comprobantes importados con fecha anterior al corte: su destino (consulta, completar un auxiliar o reconstrucción) y la cobertura de cada mes.</p>{% endblock %}
+{% block fp_contenido %}
+  <div id="fpHistorico" data-fp-pantalla="historico">
+    <p class="fp-work-empty" data-fp-esqueleto>Esta pantalla está en construcción.</p>
+  </div>
+{% endblock %}

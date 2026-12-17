@@ -2909,3 +2909,895 @@ Revisión de coordinación: el usuario informa que PayPhone ya está integrado. 
 
 ## Notas entre agentes
 Claude: subir o indicar el commit/rama que contiene multiempresa y PayPhone. Registrar las rutas exactas ya implementadas para planes, suscripción, creación de pago, retorno y consulta de estado; nombres de campos, importes, moneda, fechas y cupos que entregan. No inventar endpoints ni compartir tokens. Codex queda limitado a templates, CSS, JavaScript y documentación en frontend/etapa3; modelos, migraciones, vistas de API, SRI y .env quedan fuera de alcance.
+
+## 13/11/2026 — Codex: inicio contable desde estados financieros o historial
+
+**Decisión funcional de la propietaria:** permitir que cada empresa empiece con saldos respaldados por estados financieros a una fecha de corte, sin registrar todos los años anteriores, o reconstruya sus operaciones históricas. Se puede completar el detalle después sin duplicar la apertura. La interfaz y la API de esta entrega son propuestas pendientes de aprobación/conexión, no funciones productivas.
+
+Base: `frontend/etapa3` avanzó por fast-forward a `plataforma 96d39e1` tras fetch. La rama `fase/primera-entrega 10d75f0` sigue separada; no se integra ni se da por corregida aquí.
+
+- [Contrato C6-A](CONTRATO-APERTURA-CONTABLE.md): saldos/historial, corte, auxiliares, cobertura por reporte, API propuesta y diez casos de aceptación. Amplía C1–C6; los endpoints nuevos aún no existen.
+- [Orden de cierre para Claude](ORDEN-CIERRE-CONTABLE-TRIBUTARIO.md): cuentas/importador → apertura → asientos/diario/mayor → conciliación/cierre → completar validación tributaria y anual. Precio o plantilla predeterminada pendientes no bloquean construir el motor genérico.
+- [PDF para aprobación](propuestas/apertura-contable/Inicio-contable-saldos-o-historial.pdf), [maqueta independiente](propuestas/apertura-contable/index.html), [fuentes y validación](propuestas/apertura-contable/README.md).
+
+**Reglas principales:** el detalle de clientes, proveedores, bancos e inventario explica el saldo inicial y no crea otro efecto. Cobrar una factura incluida en la apertura reduce esa cartera; no genera una segunda venta. Importar un histórico ya incluido ofrece consulta/vinculación; reconstruir un rango solapado exige reconciliación y confirmación. Para un corte a mitad de ejercicio, conciliar ingresos/costos/gastos acumulados sin duplicar el resultado en patrimonio. Un balance puede permitir continuar la contabilidad, pero no sustituye los documentos y datos tributarios del ATS/104/103 ni la información anual necesaria para el 101.
+
+**Propiedad:** Codex deja diseño/contrato y adapta interfaz tras aprobación. Claude implementa cuentas, apertura, auxiliares, asientos, permisos y contratos definitivos; conservar límites por empresa y las reglas comerciales autorizadas. No habilitar todo quitando `MENSAJE_COMPLEMENTO`. No se modificaron backend, plantillas productivas, suscripciones ni datos.
+
+**Validación:** cuatro vistas × seis anchos, 24 combinaciones sin desborde; siete comprobaciones de interacción y foco/movimiento reducido; cero errores JS y HTTP. Capturas ficticias 360/768/1360 y PDF A4 de siete páginas. Detalle en RESULTADOS-FRONTEND. Sin despliegue ni operaciones reales.
+
+## 14/11/2026 — Claude: bloque 1 del cierre contable (capacidades, plan de cuentas, importación e inicio), sin publicar
+
+Rama `fase/contable-1-cuentas` sobre `74ebb3d`, sin `push` y sin publicar. Es el punto 7 y el punto 1 (C1, C2 y C3) de
+`ORDEN-CIERRE-CONTABLE-TRIBUTARIO.md`. No se tocó ninguna plantilla, CSS ni JS, no hay páginas ni entradas de menú nuevas
+y no cambió quién entra al complemento: `MENSAJE_COMPLEMENTO`, la lista de revisión, los precios y los planes siguen
+igual.
+
+**Hash.** El bloque se cierra en el último commit de la rama, el que trae esta nota. Código final de la aplicación y de
+las migraciones: `65cf28e`. Después, el arreglo de `deploy/scripts/desplegar.sh` (`4f9987f`, `d548b18` y el de su
+verificación, que espera a la orden en curso ante una señal y aparta sin borrar la carpeta que aún usa un proceso: ver
+«Archivos compartidos»), la vuelta a las hojas del grafo en `tests/test_zz_cuentas_0009_bloqueo_pg.py` (`41856a2`) y
+documentación: ver «Ensayo con 0009 y sus correcciones», al final. (`282f17f` fue el código final de la primera ronda de
+correcciones y `84d07cc`, su nota; `47b166e` y `2009231`, los de la segunda ronda, antes de los tres P3 de su
+verificación, que van en su registro, más abajo.)
+
+- Contrato definitivo, con respuestas reales: [CONTRATO-CONTABLE-V9.md](CONTRATO-CONTABLE-V9.md) (reglas comunes,
+  «Capacidades», C1, C2 y C3).
+- Migraciones y su vuelta: [MIGRACIONES-FASE-CONTABLE.md](MIGRACIONES-FASE-CONTABLE.md), nota del 14/11.
+
+**Rutas que Codex puede conectar.** Existen en la rama; estarán en el sitio cuando el bloque se publique. Todas son API
+JSON y, salvo la primera, siguen detrás del complemento.
+
+| Ruta | Para qué | Permiso |
+|---|---|---|
+| `GET /contabilidad/api/capacidades/` | qué puede usar el usuario y, si no puede, por qué | cualquier rol de personal |
+| `GET /contabilidad/api/inicio/` | C1: capacidades, etapas y pendientes | `view_kardex`, `view_revision` o `view_cuenta` |
+| `GET` y `POST /contabilidad/api/cuentas/` · `PATCH /contabilidad/api/cuentas/<id>/` | C2: lista con búsqueda, alta y cambios | `view_cuenta` · `add_cuenta` · `change_cuenta` |
+| `POST /contabilidad/api/cuentas/importar/` · `GET …/<id>/` · `POST …/<id>/mapeo/` · `POST …/<id>/confirmar/` | C3: subir, recargar, elegir columnas y confirmar | `add_cuenta`; `change_cuenta` además para actualizar nombres |
+
+**Decisiones de API.** Valen para esas rutas; el kardex y lo tributario no cambian.
+
+1. Toda negativa de la ruta es JSON, también en GET. Sin permiso: 403 `{"codigo": "sin_permiso", "causa": "permiso"}`.
+   Tres excepciones, las de todo el proyecto, que responden antes de llegar a la ruta: sin sesión, 302 a `/login/`; con
+   sesión y sin empresa activa (`CompanyMiddleware`), un GET recibe 302 a `/empresas/` y un POST o un PATCH, 403
+   `{"error": "Selecciona una empresa para continuar"}`, sin `codigo`; y un envío sin token CSRF válido (cabecera
+   `X-CSRFToken` con el valor de la cookie `csrftoken`), el 403 en HTML de Django. Una respuesta que no es JSON o un
+   403 sin `codigo` se tratan como «vuelve a cargar la página».
+2. `empresa` va en la consulta o en el cuerpo, también en JSON. Si no es la activa: 409 `empresa_cambiada`. En POST y
+   PATCH es obligatoria: sin ella, o si va dentro de un JSON que no se puede leer, 409 `sin_empresa`. El formulario
+   vale solo en POST (alta y subida del archivo): un
+   PATCH va siempre en JSON.
+3. `clave`, con el formato del kardex. Misma clave y mismo contenido: mismo resultado con `repetido: true`. Misma clave y
+   otro contenido: 409 `clave_usada`.
+4. `version` empieza en 1 y sube en cada cambio. Si no coincide: 409 `version` con la cuenta actual.
+5. Orden de las negativas: `empresa_cambiada` → licencia (403) → `sin_empresa` → permiso (403) → datos por completar
+   (409) → validación (400).
+6. Permisos sin página nueva: `view_cuenta`, `add_cuenta` y `change_cuenta` viajan con el módulo «Kardex por producto».
+   Ver: Propietario, Administrador, Contador y Consulta. Crear y editar: Propietario, Administrador y Contador.
+7. Plan vencido: solo consulta, como el kardex. Los envíos los corta `PlanMiddleware` y, además, la vista base de estas
+   rutas (`ApiContable`), igual que el kardex lo repite en su servicio: al middleware se le escapa un formulario con un
+   campo `action` de consulta (`search…`).
+
+**Archivos compartidos que se tocaron:**
+
+- `core/security/menu.py`: solo la tupla de codenames del módulo «Kardex por producto» en `MODULOS_NUEVOS`, que ahora lleva
+  también `view_cuenta`, `add_cuenta` y `change_cuenta`. El nombre, el orden, el icono y lo que muestra el menú no
+  cambian. Cuando Codex entregue la pantalla del plan de cuentas, Claude crea su módulo y pasa esos permisos a él.
+- `core/tenancy/pestanas.py`: `empresa` se lee también de un cuerpo JSON. Ninguna pantalla actual lo manda así.
+- `core/suscripciones/middleware.py`: los 403 de licencia añaden `causa` y, en `/tributario/` y `/contabilidad/`,
+  `licencia`; el del plan añade `codigo: "plan"`. No se quitó ninguna clave ni cambió ninguna redirección.
+- `core/suscripciones/reglas.py`: `RUTAS_DE_CAPACIDADES`, de coincidencia exacta (no por prefijo), con la que
+  `requiere_plan` y `requiere_complemento` dejan pasar solo `/contabilidad/api/capacidades/`. Son las funciones que
+  deciden quién entra: una rama que las toque tiene que conservar esa excepción y nada más.
+- `core/tenancy/roles.py`: `add_cuenta` y `change_cuenta` en `ACCOUNTANT_WRITE` (el Contador crea, edita e importa el
+  plan de cuentas).
+- `core/tenancy/models.py`: tres `AuditLog.ACTIONS` (`cuenta_creada`, `cuenta_modificada` y `cuentas_importadas`) y su
+  migración `tenancy 0013`, que choca con la de `fase/primera-entrega` (ver «Choque conocido» en
+  [MIGRACIONES-FASE-CONTABLE.md](MIGRACIONES-FASE-CONTABLE.md)).
+- `deploy/scripts/desplegar.sh` (`4f9987f`, `d548b18` y el arreglo de su verificación): al salir, por bien o por mal
+  (también ante un kill, HUP, INT o TERM, que esperan a que termine la orden en curso, p. ej. `migrate`), borra la carpeta de la versión de
+  ese despliegue si `current` no quedó en ella (falló antes de activarse, como 0009 al agotar sus intentos, o no pasó la
+  salud y se volvió a la anterior). Compara rutas resueltas y, sin un `current` válido (primera instalación), no borra
+  nada. Antes, `--revertir` (elige por fecha) y la limpieza (se conservan 5) contaban esas carpetas como versiones: en el
+  ensayo con 0009, `--revertir` activó la del despliegue fallido y, repetido, alternaba entre dos carpetas de `6b7ccbf`
+  sin volver a `e0f2902`. Además, en la primera instalación con la salud fallida `current` ya no queda apuntando a sí
+  mismo (`readlink -e`). Vale para cualquier despliegue, no solo para este bloque. `fase/primera-entrega` no toca
+  `deploy/` (`git diff --stat 96d39e1 e0d7c38 -- deploy/` no da nada), así que la integración no choca. Lo vigila
+  `tests/test_desplegar_releases.py`; `README.md` dice lo mismo en «Despliegue, respaldo y reversión» (esa rama tampoco
+  toca `README.md`).
+
+**Al conectar, tener en cuenta:**
+
+- La maqueta v9 acepta `.xls`. El servidor solo lee CSV en UTF-8 y XLSX: un `.xls`, un libro con contraseña o un CSV en
+  otra codificación reciben 400 `formato` con un texto que dice cómo guardarlo.
+- La lista de cuentas no se pagina: llega entera, hasta 5 000 cuentas, y la vista previa de una importación también.
+- Los pendientes de la revisión enlazan a `/tributario/revision/?mes=AAAA-MM#fp-rev-<categoría>`, el `id` que hoy tiene el
+  título de cada categoría en `tributario/revision.html`. Si ese `id` cambia, avisar: lo vigila
+  `tests/test_inicio_contable.py`.
+- En el inicio, un origen que no está en `origenes` no se consultó para ese usuario: no hay que mostrarlo como cero.
+- No hay ruta para descargar el archivo original de una importación.
+
+**Sin decidir, y no bloquea conectar:** reglas sobre padres inactivos (hoy se puede colgar una cuenta de un grupo
+desactivado) y cuánto tiempo se conservan los lotes que se quedan en vista previa.
+
+**Pruebas.** Sobre `6b7ccbf` (el código final `65cf28e` y su documentación): suite completa en SQLite, 2157 aprobadas y
+84 omitidas (las exclusivas de PostgreSQL), sin fallos (registro fuera del repositorio:
+`contable/registros/bloque1-sqlite-6b7ccbf.log`). PostgreSQL completa sobre `6b7ccbf`, con seguridad por filas: 2241 aprobadas, sin fallos ni omitidas, en 2 h 34 min con la máquina cargada (registro: `contable/registros/bloque1-pg-6b7ccbf.log`). Lo de
+después (`desplegar.sh`, una prueba de PostgreSQL y documentación) tiene sus pruebas en «Ensayo con 0009 y sus
+correcciones», al final. Antes, sobre `d8399e5`, antes de las dos rondas de correcciones: suite completa en SQLite, 2112
+aprobadas y 78 omitidas, sin fallos; `makemigrations --check --dry-run`, sin cambios; en PostgreSQL con seguridad por
+filas, los archivos del bloque y los que vigilan menú, roles, rutas, migraciones y auditoría: 375 aprobadas, sin fallos
+(once archivos sobre `8b2e57c` y el del inicio sobre `d8399e5`; entre los dos commits solo cambió ese archivo de
+pruebas). Ensayos de migración con la aplicación atendiendo, sobre copias del volcado diario: en MIGRACIONES, sobre
+`84d07cc` sin 0009 y sobre `6b7ccbf` con ella. Sin navegador: no hay pantallas nuevas.
+
+### Correcciones de la revisión independiente del bloque 1 (14/11/2026)
+
+La revisión independiente (tres lecturas: contrato, seguridad y datos) confirmó diez hallazgos sobre `893f0a5`: cuatro
+P2 y seis P3. Tres pares describen el mismo defecto, así que son siete defectos distintos. Todos están corregidos en la
+misma rama, sin `push` y sin publicar. No se tocó ninguna plantilla, CSS ni JS, ni `PlanMiddleware`, ni
+`CompanyMiddleware`, ni quién entra al complemento, y no hay migraciones nuevas.
+
+| Hallazgo | Qué pasaba | Qué se hizo |
+|---|---|---|
+| Plan vencido (P2) | `PlanMiddleware` toma por consulta un formulario con un campo `action` que empiece por `search` (o `send_invoice_by_email`) y lo deja pasar: con el plan vencido, el alta, la subida, el mapeo y la confirmación guardaban | `ApiContable` repite la comprobación en cada envío y responde el mismo 403 `plan`, como el kardex en su servicio |
+| XLSX con entidades XML (P2) | Un archivo de 25 KB que cumplía el tope de 20 MB descomprimidos ocupaba 4 GB de memoria al leerlo | Un XLSX con `DOCTYPE` en cualquiera de sus partes no se abre: 400 `formato` |
+| Texto que guarda un lote (P2) | Un XLSX de 32 KB dejaba un lote con 59 a 352 MB de JSON, que cada consulta volvía a cargar | Tope de 2 097 152 caracteres al texto de la tabla: 400 `archivo_grande` |
+| CSV con las comillas mal cerradas (P3) | Las filas siguientes desaparecían dentro de un nombre, la fila salía válida y se importaba así | 400 `formato` con la fila |
+| Alta repetida que se cruza con la primera (P3) | Sin la cola por empresa recibía «ya existe» en lugar de su cuenta, y una prueba de PostgreSQL fallaba de vez en cuando | El alta vuelve a mirar la clave antes de rechazar el código |
+| Contrato: PATCH (P3) | Decía «JSON o formulario» también para el PATCH | El PATCH va siempre en JSON; el formulario, solo en POST. Solo documentación |
+| Contrato: sesión sin empresa activa (P3) | Decía que la única negativa que no es JSON es la de «sin sesión» | Segunda excepción documentada: GET → 302 a `/empresas/`; envíos → 403 sin `codigo`. Solo documentación |
+
+Al corregir el del XLSX apareció otro de la misma familia, que ya estaba en `893f0a5` y no figuraba en la revisión: una
+parte del ZIP que declara 1 KB y trae cientos de megas ocupaba esa memoria al abrir el libro (70 KB de archivo, 141 MB;
+con 300 MB de relleno, 600 MB). Las partes se leen ahora a trozos y el lector abre una copia revisada, no el archivo
+original.
+
+**Para Codex, al conectar** (todo está en el contrato):
+
+- El PATCH de una cuenta va siempre en JSON.
+- Una respuesta redirigida o que no es JSON, y un 403 sin `codigo`, se tratan como «vuelve a cargar la página».
+- La subida tiene tres rechazos más, cada uno con su texto en `error`: el CSV con las comillas mal cerradas y el XLSX
+  con entidades XML (400 `formato`), y la tabla con demasiado texto (400 `archivo_grande`). No hay códigos nuevos.
+
+**Dónde se apartó de la especificación del bloque:**
+
+- Decisión 7 («plan vencido: lo decide el middleware; no se añade lógica propia»). La vista base repite la comprobación
+  con la función que ya decide la licencia; no tiene regla propia. Un detalle de orden: un formulario con `action` de
+  consulta y sin `empresa` recibe `sin_empresa` antes que `plan`. No guarda nada en ningún caso.
+- Decisión 1 («sin sesión» como única excepción). `CompanyMiddleware` es de todo el proyecto y no se cambió: se
+  documentó la segunda excepción.
+- Límites de la importación. La especificación pedía 2 MB, 5 000 filas y un tope descomprimido; se añaden el tope de
+  texto y el rechazo del `DOCTYPE`. El tope de texto puede rechazar un XLSX legítimo con muchas columnas de texto que
+  no son del plan (más de 2 097 152 caracteres entre todas sus celdas): el aviso pide dejar solo las columnas del plan.
+- Lectura estricta del CSV. Rechaza también el texto pegado después de cerrar unas comillas (`"Otros" ingresos`), que
+  antes se leía sin ellas. No detecta la comilla suelta que otra comilla suelta cierra más abajo justo antes de un
+  separador o de un fin de línea: eso es una celda de varias líneas bien formada.
+- Un XLSX con una parte dañada o cifrada se rechaza aunque el lector no fuera a abrirla.
+
+**Queda pendiente** (medido y sin corregir: no estaba entre los hallazgos confirmados):
+
+- Un XLSX de 55 KB con 1,2 millones de cadenas compartidas diminutas cumple todos los topes (20 MB descomprimidos, sin
+  `DOCTYPE`) y tardó 20 s en leerse en el servidor de desarrollo, que estaba cargado, con 124 MB más de memoria. Está
+  acotado, pero es mucho para una subida. Bajar `MAX_DESCOMPRIMIDO` lo reduce en proporción (un plan de 5 000 cuentas
+  ocupa menos de 1 MB abierto); falta decidir a cuánto.
+- Los lotes en vista previa siguen sin caducar (ya estaba en «Sin decidir»). Con el tope de texto cada uno guarda como
+  mucho lo que un CSV de 2 MB, pero no hay límite de lotes por empresa.
+- `PlanMiddleware` sigue tomando por consulta un formulario con `action=search…`. Una ruta nueva de `/contabilidad/` o
+  de `/tributario/` que acepte formularios y no use `ApiContable` tiene que comprobar la licencia por su cuenta, como
+  el kardex.
+
+**Pruebas de las correcciones.** Sobre `282f17f`, el código final de esa ronda (después solo hay documentación y una
+aserción de prueba partida en dos líneas). Son 37 casos nuevos en `tests/test_capacidades.py` (7),
+`tests/test_cuentas.py` (6),
+`tests/test_cuentas_importacion.py` (23) y `tests/test_zz_cuentas_concurrencia_pg.py` (1); los de los defectos fallaban
+antes del cambio y los tres de documentación fijan el comportamiento que el contrato describe ahora.
+
+- `makemigrations --check --dry-run`: sin cambios.
+- SQLite, los cuarenta archivos de contabilidad, tributario, complemento, planes, menú, roles, rutas, migraciones,
+  auditoría y seguridad por filas: 775 aprobadas y 34 omitidas (las exclusivas de PostgreSQL), sin fallos.
+- PostgreSQL con seguridad por filas, los seis archivos de pruebas nuevos del bloque y
+  `tests/test_rls_modelos_de_empresa.py`: 344 aprobadas, sin fallos ni omitidas. Incluye las 19 de concurrencia de
+  `tests/test_zz_cuentas_concurrencia_pg.py`, que era lo que faltaba repetir sobre el código final.
+- Una sonda que no se entrega, en la misma sesión de PostgreSQL: 150 rondas de tres altas simultáneas con la misma clave
+  y sin la cola dieron 150 creadas, 300 repetidas y ningún rechazo (la revisión había contado 23 rechazos).
+- Los archivos de los hallazgos de memoria, leídos aparte con el código final: el XLSX con un millón de citas a una
+  entidad (8 KB), 400 en 0,01 s; el de 5 000 filas por 40 columnas, 400 en 0,8 s; el de 300 MB detrás de una parte
+  que declara 975 bytes, leído en 0,01 s. En ninguno sube la memoria.
+
+No se repitieron la suite completa de SQLite ni la completa de PostgreSQL. Sin navegador: no hay pantallas nuevas.
+
+Después de esta nota, la revisión contra la orden corrió sobre su copia de `84d07cc` la suite completa de SQLite: 2148
+aprobadas y 79 omitidas, sin fallos (43 min con la máquina cargada).
+
+### Segunda ronda de correcciones del bloque 1 (14/11/2026)
+
+Vienen de la revisión de las correcciones, de la revisión contra la orden, del ensayo de migración con la versión
+publicada atendiendo (sobre una copia), del recorrido en navegador y de una integración de prueba con
+`fase/primera-entrega`. Todo en la misma rama, sin `push` y sin publicar. No se tocó ninguna plantilla, CSS ni JS, ni
+quién entra al complemento, los precios o los planes. Hay una migración nueva, `contabilidad 0009`.
+
+| Hallazgo | Qué pasaba | Qué se hizo |
+|---|---|---|
+| XLSX con una parte en bzip2 o lzma (P2) | `ZipFile` descomprime de una vez cada trozo leído de esas partes: un XLSX de 5 KB que declaraba 1 KB ocupaba cientos de megas, también en una parte que el lector nunca abre (`xl/media/…`, desde la primera ronda) | 400 `formato` antes de abrir la parte: un XLSX solo usa deflate o nada |
+| Logo SVG dentro del XLSX (P3) | Su `DOCTYPE` estándar rechazaba el libro como «declaraciones» | La copia que recibe el lector lleva con su contenido solo las partes `.xml` y `.rels`, revisadas; las demás se leen (suma y cifrado) y su contenido no se copia (van vacías desde la verificación, abajo), así que el lector tampoco puede tomar por hoja una parte sin revisar |
+| Borrar a quien creó cuentas en otra empresa (ensayo D1, P2) | La seguridad por filas limitaba a la empresa activa el UPDATE con el que Django anula `creada_por` y los demás: el borrado fallaba al confirmar con la membresía ya quitada | `contabilidad 0009`: `ON DELETE SET NULL` en la base para las cuatro claves de cuentas y lotes hacia el usuario |
+| Borrar usuarios con el código anterior (ensayo D2 y D5, P2 y P3) | `e0f2902` no conoce estas tablas: con la base migrada, borrar a un autor fallaba siempre (200 con el error crudo, o 500 en `/plataforma/`) | La misma 0009. Borrar una empresa con plan de cuentas sigue sin poder hacerse (`PROTECT`, querido): queda en el plan de recuperación |
+| Vuelta con tráfico, ida, `start_installation` anterior y corte del reinicio (ensayo D3, D4, D6 y D7) | Ver MIGRACIONES | Plan de recuperación del bloque en MIGRACIONES; sin cambio de código |
+| CSRF (orden y navegador, P3) | Un envío sin `X-CSRFToken` recibe el 403 en HTML de Django, y el contrato decía que había solo dos excepciones | Tercera excepción en el contrato; una prueba la fija |
+| JSON ilegible con la empresa dentro (navegador, P3) | 409 `sin_empresa`, y el contrato decía 400 `cuerpo` sin condición | Contrato; una prueba lo fija |
+| C3: lote de otra empresa (orden, P3) | 404 `lote`; los cambios de C3 no lo decían frente al 409 de la propuesta | Contrato |
+| Nota del bloque (orden, P3) | Sin hash del bloque cerrado, con el código final mal nombrado, sin «dependencia concreta» y sin tres archivos compartidos | Esta nota: «Hash», «Pruebas», «Archivos compartidos» y lo de abajo |
+| Integración con primera entrega (P3) | Cabecera `X-FPA-Empresa`, orden de las vueltas y guarda de convivencia | Receta de abajo; la nota de vueltas, también en MIGRACIONES |
+| Parón de las lecturas de `user_user` durante 0009 (verificación de la ronda, P3; `65cf28e`) | Mientras 0009 esperaba su `AccessExclusiveLock` sobre `user_user` (una sola espera de hasta 5 s), toda lectura nueva de `user_user` hacía cola: con otra transacción que solo lo había leído, cada petición con sesión se paraba hasta 5 s y, con una retención de más de 5 s, `migrate` fallaba. MIGRACIONES decía «milisegundos». 0004 y 0007 no paran lecturas | Intentos cortos: cada uno en su punto de guardado, con las tablas del plan primero y `user_user` el último, `lock_timeout` de 1 s y 2 s sin bloqueo entre intentos, hasta 8 (unos 22 s); agotados, falla sin cambiar nada con un mensaje que nombra la tabla y dice qué hacer. Peor caso en la migración, en MIGRACIONES («Por qué 0009» y punto 1 del plan) y aquí; el ensayo pendiente debe retener `user_user` |
+| Hoja de gráfico con imagen en el XLSX (verificación, P3; regresión de `191a5c9`; `cd23065`) | Aun en solo lectura, el lector abre las imágenes del dibujo de una hoja de gráfico: la que faltaba en la copia daba `KeyError`, que no descarta como imagen ilegible, y era 400 `formato` para un plan que `84d07cc` aceptaba | Las partes que no son XML se siguen leyendo enteras y van vacías en la copia (su contenido no se copia nunca): la imagen se descarta y el plan se lee. Una hoja guardada como `xl/media/hoja.png` sigue siendo 400 `formato`: una parte vacía no es una hoja |
+| Reparación de D6 con `migrate contabilidad 0005` (verificación, P3; `a934190`) | El plan de recuperación la daba por equivalente a `organizar_menu` + `sync_roles`, sin aviso: volver a 0005 deshace también 0007, borra todos los lotes y `cuenta.lote_id`, deja sin dueño sus archivos privados y toma los bloqueos de D3 | Punto 4 del plan: la única reparación es `organizar_menu`, `sync_roles` y `strip_platform_modules` del código nuevo, en ese orden, con cómo comprobarla; la vía de `migrate`, descartada (y, si alguna vez se usa, con la aplicación detenida y respaldo). El punto 2, la vuelta solo de la importación y el orden de vueltas con primera entrega dicen ahora qué borran |
+
+**Dependencia concreta.**
+
+- Para publicar el bloque, en este orden: (1) la suite completa de PostgreSQL sobre el commit final (el orquestador la
+  corre sobre `6b7ccbf`; lo posterior solo toca `desplegar.sh`, una prueba de PostgreSQL y documentación, con sus
+  pruebas en «Ensayo con 0009 y sus correcciones»); (2) la revisión de esta ronda; (3) la autorización de la
+  propietaria. El ensayo con 0009 y la aplicación atendiendo ya se hizo, también con `user_user` retenido y con la
+  vuelta del bloque con la aplicación detenida (MIGRACIONES, «Ensayo con 0009»). Sigue sin probar (MIGRACIONES, «No
+  probado»): la versión nueva atendiendo durante 0009, que en un despliegue normal no pasa (0009 corre antes de
+  activarla), y 0004 y 0007 con una escritura larga en `user_user` o `pos_company`, que esperarían lo que dure porque
+  el `desplegar.sh` de `8a421b3` no pone `lock_timeout` a `migrate` (desde `72a68ee`, C2E-3, sí: como mucho 5 s por
+  intento, hasta 3 intentos; MIGRACIONES, «No probado»): eso sí puede pasar al publicar, y lo acota hacerlo con poco
+  tráfico. Publicar con poco tráfico y con la máquina sin otras suites (punto 1 del plan de recuperación y D7). Bloquea
+  la publicación, no el desarrollo: los bloques siguientes pueden seguir sobre esta rama.
+- Para usar C1, C2 y C3, ninguna dependencia funcional. Quién entra sigue la lista de revisión del complemento y el plan
+  pagado, y abrirlo a más empresas depende de D9 (propietaria: impuestos, alcance multiempresa y condiciones de
+  activación); mientras tanto, cerrado salvo la lista. El piloto NEXALLTI necesita su Excel real (lo trae el cliente) y
+  la decisión de incluir su RUC en la lista (propietaria); mientras tanto, no está. D5 (contador) solo hace falta para
+  ofrecer la plantilla Supercias; mientras tanto, cada empresa trae su plan por importación o por alta.
+- Decisiones menores abiertas, que no bloquean conectar, con su valor provisional:
+
+  | Decisión | Quién decide | Mientras tanto |
+  |---|---|---|
+  | Tope descomprimido del XLSX (`MAX_DESCOMPRIMIDO`): un XLSX de 55 KB con 1,2 millones de cadenas diminutas tarda 20 s | Claude, técnica; la propietaria si llega a rechazar archivos reales | 20 MB |
+  | Cuánto se conservan los lotes en vista previa y sus archivos, y si hay un límite por empresa | Propietaria (retención de datos subidos) | No caducan ni se limitan |
+  | Colgar cuentas de un grupo desactivado | Contador | Se permite |
+  | Borrar usuarios con registros en tablas ya publicadas de otra empresa (ver «Pendiente») | Propietaria, con la propuesta de Claude | Como hoy en producción |
+  | Recarga sin corte en `desplegar.sh` (ensayo D7) | Propietaria, con la propuesta de Claude | Se anuncia el corte y se publica con la máquina sin otras suites: en el ensayo con 0009, de 3,6 a 7,7 s sin servicio por cambio; un caso aislado de 46,9 s con la máquina saturada (carga 12 y un checkpoint de PostgreSQL), que no es el rango normal |
+  | Intentos de 0009 (`ESPERA_POR_INTENTO`, `PAUSA`, `INTENTOS`) | Claude, técnica; el ensayo con 0009 no pidió cambiarlos | 1 s, 2 s y 8. Sin nadie que retenga `user_user`, lecturas paradas hasta 1,21 s en el ensayo: 0009 espera a las escrituras en curso de la aplicación (cientos de ms, como mucho 1 s por intento) y retiene `user_user` hasta confirmar (de 150 a 510 ms con el disco cargado). Con retención, hasta 1 s por intento, más esa confirmación en el que lo consigue, y unos 22 s en total como mucho |
+
+**Receta de integración con `fase/primera-entrega`** (no se fusionó aquí):
+
+- Migraciones: lo de «Choque conocido» en MIGRACIONES (una `tenancy 0013` pasa a `0014`, el orden de las vueltas si primera
+  entrega se publica antes, y `DE_ESTA_ENTREGA` de `tests/test_convivencia_versiones.py` con `contabilidad 0004-0009` y
+  la `tenancy` del bloque; `NO_NULAS_AGREGADAS` no cambia).
+- Contrato: con esa rama, la cabecera `X-FPA-Empresa` (jQuery la manda sola, `static/js/functions.js`) también produce el
+  409 `empresa_cambiada` en las rutas nuevas, en GET incluido, antes que `PlanMiddleware` y que la vista, con el mismo
+  cuerpo que `?empresa=`. Al integrar hay que añadirla en las reglas comunes y en el puesto 1 del orden de las
+  negativas, y aclarar en el puesto 3 que no sustituye a `empresa` del cuerpo: un envío con la cabecera correcta y sin
+  `empresa` sigue recibiendo 409 `sin_empresa`. Aquí no se escribió porque en esta rama la cabecera no existe.
+
+**Pendiente (no se corrigió en esta ronda):**
+
+- Borrar desde una empresa a un usuario que, en otra, dejó registros en tablas ya publicadas con `SET_NULL` hacia él
+  (movimientos manuales del kardex, cobros, adjuntos, proformas, puntos…) sigue fallando como en producción: la
+  membresía se quita y el usuario queda sin ninguna, con el error crudo de PostgreSQL. No se aplicaron las dos salidas
+  de código propuestas: con la baja y el borrado en una transacción común, una empresa no podría retirarle el acceso
+  mientras tenga registros en otra; con `platform_scope`, el borrado alcanzaría en cascada filas de otras empresas
+  (`pos.Client.user` y los puntos autorizados son `CASCADE`). La salida limpia es la misma regla de la base para esas
+  claves, en un bloque propio con su ensayo, porque son tablas con datos. Con `fase/primera-entrega` se suman tres claves
+  del mismo patrón, `SET_NULL` hacia el usuario sin regla en la base: `DocumentoImportado.ultima_consulta_por`,
+  `BorradorFactura.creado_por` y `actualizado_por` (I5 del cierre del corte 1 del bloque 2; inferido, no reproducido).
+- La vuelta en caliente sin interbloqueos (quitar primero las claves hacia `user_user` y `pos_company` en transacciones
+  separadas en las vueltas de 0007 y 0004) y una ida que no bloquee escrituras (crear esas claves en migraciones cortas
+  propias): no se cambiaron migraciones ya ensayadas; el plan de recuperación pide la vuelta con la aplicación detenida.
+- Lo que ya estaba: `PlanMiddleware` sigue tomando por consulta un formulario con `action=search…`.
+
+**Pruebas de esta ronda.** Sobre `47b166e`, el código final, con la máquina compartida y cargada (media de 4 a 6 con 6
+núcleos). Son 11 casos nuevos: 6 en `tests/test_cuentas_importacion.py` (bzip2 y lzma en `xl/media` y en
+`[Content_Types].xml` con un techo de memoria de 16 MB, el logo SVG y la hoja guardada como imagen), 4 en
+`tests/test_cuentas.py` (las tres de `TestBorrarAlAutor`, solo PostgreSQL, y el JSON ilegible con la empresa dentro) y 1
+en `tests/test_capacidades.py` (CSRF). Los de defectos fallaban antes del cambio: los seis del XLSX en SQLite y los tres
+de `TestBorrarAlAutor` en PostgreSQL, con la misma restricción que el ensayo. Los dos de documentación fijan lo que el
+código ya hacía y el contrato dice ahora.
+
+- `makemigrations --check --dry-run`: sin cambios.
+- SQLite, 38 archivos de contabilidad, tributario, complemento, capacidades, planes, menú, roles, rutas, migraciones,
+  auditoría y seguridad por filas: 725 aprobadas y 37 omitidas (las exclusivas de PostgreSQL), sin fallos, en 21 min.
+- PostgreSQL con seguridad por filas: `tests/test_cuentas.py`, `tests/test_cuentas_importacion.py` y
+  `tests/test_rls_modelos_de_empresa.py`, 204 aprobadas, sin fallos ni omitidas.
+- Una sonda que no se entrega, en PostgreSQL: dentro de una transacción, crear una clave hacia `user_user` toma
+  `ShareRowExclusiveLock` sobre `user_user` y quitarla, `AccessExclusiveLock`. Es lo que cuenta MIGRACIONES para 0009.
+
+**Pruebas de la verificación** (los tres P3 del final de la tabla, en `cd23065`, `a934190` y `65cf28e`, el código final),
+con la máquina compartida y cargada (media de 4 a 9 con 6 núcleos):
+
+- XLSX: `tests/test_cuentas_importacion.py::TestLectura::test_xlsx_con_una_hoja_de_grafico_con_imagen` (SQLite) daba 400
+  `formato` sin el cambio y da 200 con las cinco filas con él; la de `hoja.png` comprueba además que esa parte llega vacía
+  al lector y sigue dando 400 `formato`. `TestLectura`, 62 aprobadas (los 61 de antes y el nuevo).
+- 0009: `tests/test_zz_cuentas_0009_bloqueo_pg.py` (PostgreSQL, transaccional y al final de la suite, marca `tiempos`
+  registrada en `pytest.ini`) vuelve a 0008, deja las cuatro claves como las crea Django y retiene `user_user` desde otra
+  conexión mientras una tercera lo lee sin parar. Con la 0009 anterior, en un árbol exportado aparte, fallan las dos:
+  con la retención de 3,5 s, 0009 termina pero la lectura más lenta espera 3,59 s, toda la retención; con la larga,
+  0009 se corta por `lock_timeout` a los 5 s con `OperationalError` en lugar del fallo limpio. Con la nueva (23:55 UTC,
+  carga de 4): retenido 3,5 s desde el primer intento, 0009 termina a los 3,53 s con nombres y diferido intactos y la
+  lectura más lenta espera 0,98 s (de 50); retenido hasta que se rinde (3 intentos en la prueba), falla a los 6,99 s con
+  el mensaje («contabilidad 0009: en 3 intentos de 1 s no se consiguió el bloqueo de user_user, que retiene otra
+  transacción. No se cambió nada: repite `migrate` (o el despliegue), mejor con poco tráfico.»), sin anotarse y con las
+  claves como estaban, y la lectura más lenta espera 1,00 s (de 90).
+- D6: solo documentación.
+- `makemigrations --check --dry-run`: sin cambios.
+- SQLite, `tests/test_cuentas_importacion.py`, `tests/test_cuentas.py`, `tests/test_migracion_vuelta_fase.py`,
+  `tests/test_capacidades.py` y `tests/test_inicio_contable.py`: 302 aprobadas y 8 omitidas (las de PostgreSQL), sin
+  fallos, en 632,6 s (23:10 a 23:21 UTC, carga de 8 a 9).
+- PostgreSQL con seguridad por filas: `tests/test_cuentas.py`, `tests/test_rls_modelos_de_empresa.py` y
+  `tests/test_zz_cuentas_0009_bloqueo_pg.py`, por ese orden: 87 aprobadas, sin fallos ni omitidas, en 327,3 s (23:53 a
+  23:59 UTC, carga de 4).
+
+Quedan para el orquestador la suite completa de PostgreSQL (con las de concurrencia y la nueva de 0009) y, antes de
+publicar, el ensayo con 0009, que ahora tiene que incluir una transacción que retenga `user_user` (ver «Dependencia
+concreta»). El ensayo se hizo después: ver la sección siguiente.
+
+### Ensayo con 0009 y sus correcciones (15/11/2026)
+
+El ensayo con 0009 y la aplicación atendiendo, sobre copias del volcado diario, ya se hizo: las cifras están en
+MIGRACIONES («Ensayo con 0009»), y lo que demostró, en «Probado». Del ensayo y de su revisión salieron un P2 y dos P3, más
+un defecto que apareció al probar el P2. Todo va en la misma rama, sin `push` y sin publicar. No se tocó el código de la
+aplicación ni sus migraciones (sigue en `65cf28e`), ni ninguna plantilla, CSS ni JS, ni quién entra al complemento, los
+precios o los planes.
+
+| Hallazgo | Qué pasaba | Qué se hizo |
+|---|---|---|
+| Carpeta del despliegue fallido (ensayo 0009-B y revisión, P2; `4f9987f`) | Tras un despliegue que falla en `migrate` (0009 agota sus intentos, por diseño) o en la salud, la carpeta de esa versión se quedaba en releases/. `--revertir`, que elige por fecha la más reciente que no es `current`, la activaba (el mismo `6b7ccbf`) y, repetido, alternaba entre las dos de `6b7ccbf` sin volver a `e0f2902`; y la limpieza (se conservan 5) la contaba. Contradecía los puntos 1 y 3 del plan de recuperación | `desplegar.sh` la borra al salir (`trap` de `EXIT`, puesto en cuanto existe `REL`, así que no se dispara en `--revertir`) si `current` no quedó en ella. Mira el estado final de `current`, no si la versión llegó a activarse; compara rutas resueltas (con la comparación literal propuesta en la revisión, una `BASE` detrás de un enlace borraba la versión recién activada) y sin un `current` válido no borra nada. El código de salida no cambia. No había otro `trap` en el script |
+| `current` apuntando a sí mismo (apareció al probar lo anterior en la primera instalación; `d548b18`) | Sin `current`, `readlink -f` devuelve la ruta de `current`; si la salud fallaba, la vuelta «a la anterior» la activaba y `current` quedaba como un enlace a sí mismo | `readlink -e`: sin `current`, no hay vuelta, como dice el script |
+| La prueba de 0009 y las migraciones posteriores (revisión, P3; `41856a2`) | El fixture de `tests/test_zz_cuentas_0009_bloqueo_pg.py` vuelve a 0008, lo que deshace también lo que dependa de 0009, y al terminar solo reaplicaba hasta 0009: las del bloque 2, cuando se integren, quedarían sin aplicar para el resto de la suite | Al terminar migra a las hojas del grafo, como `tests/test_zzz_vigencias_migraciones.py`, y sigue comprobando que las cuatro claves quedan con `SET NULL` y diferidas |
+| Parón de las lecturas de `user_user` sin retención (ensayo, P3; documentación) | MIGRACIONES («Por qué 0009», «Peor caso de 0009», punto 1 del plan) y esta nota decían «milisegundos» o «1 s más los milisegundos del cambio» | Medido: 0009 espera a las escrituras en curso de la propia aplicación (cientos de ms; como mucho 1 s por intento) y retiene `user_user` hasta confirmar (de 150 a 510 ms con el disco cargado); lecturas paradas hasta 1,21 s. Texto ajustado; `ESPERA_POR_INTENTO` sigue en 1 s |
+| Notas del ensayo (documentación) | El ensayo con 0009 figuraba como pendiente | MIGRACIONES: «Ensayo con 0009», «Probado», «No probado» con lo que de verdad falta, los residuos de `Permission` y `ContentType` en la vuelta y el caso aislado de 46,9 s en D7; aquí, «Hash», «Pruebas», «Dependencia concreta», «Archivos compartidos» y las decisiones menores |
+
+**Verificación de estas correcciones (15/11/2026).** Un verificador independiente leyó el script entero, simuló todos
+sus caminos y confirmó lo de arriba. Encontró un P3: el `trap` de `EXIT` borraba la carpeta con `rm -rf` aunque un
+proceso siguiera corriendo dentro: (a) un `kill`/`pkill -f desplegar.sh` al bash del script ejecuta el `trap` en el
+acto, sin esperar a `migrate` (que puede estar esperando un bloqueo) ni a `collectstatic --clear` (que ya vació el
+`STATIC_ROOT` compartido); (b) un temporizador que arrancó desde `current` durante la ventana de salud y después se
+vuelve a la anterior. Arreglo: `trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM` justo después del de
+`EXIT` (con la señal atrapada, bash espera a que termine la orden en curso y solo entonces sale y limpia), y, antes de
+borrar, si algún proceso tiene su carpeta de trabajo dentro (`/proc/*/cwd`), la carpeta no se borra: se aparta como
+`releases/.no-activa-<nombre>`, que ni `--revertir` ni la limpieza ven, y se avisa de borrarla cuando termine. Dos
+pruebas nuevas en `tests/test_desplegar_releases.py`: SIGTERM solo al bash durante un `migrate` lento (sale con 143,
+`migrate` termina con su carpeta todavía en su sitio y después se borra; la publicada sigue activa) y un proceso que se
+queda dentro (la carpeta se aparta sin borrarse, `--revertir` vuelve a la publicada). Con el script anterior fallan las
+dos (`2 failed`); con el arreglo, el archivo entero: 8 aprobadas.
+
+**Visto al leer `desplegar.sh` entero, sin corregir** (no estaba en la orden; la guarda nueva no cambia nada de esto):
+
+- `--revertir` compara la ruta resuelta de `current` con las de `ls`, sin resolver: con `BASE` detrás de un enlace, no
+  excluiría la versión activa. En la máquina, `/opt`, `/opt/facturaporaqui` y `/opt/facturaporaqui/pruebas` son
+  carpetas, no enlaces.
+- Con una sola versión, `--revertir` sale con 1 sin escribir «No hay versión anterior» (`grep` sin coincidencias y
+  `pipefail`). No cambia nada.
+- Si `systemctl restart` devuelve error justo después de activar la versión nueva, `set -e` corta el script antes de
+  la salud y de la vuelta a la anterior: `current` queda en la nueva (y la guarda la conserva, porque es la activa).
+- El texto de la migración 0009 dice que las lecturas se paran «como mucho 1 s por intento», sin la retención hasta
+  confirmar; no se tocó para no cambiar el código final. MIGRACIONES tiene la medida.
+
+**Pruebas de estas correcciones.**
+
+- `tests/test_desplegar_releases.py` (nueva, SQLite). Copia el script real a `tmp_path` y solo cambia sus rutas fijas:
+  `BASE`, `ENVF` y `RESPALDOS`, y además `CRED_DIR` (para que la primera instalación no escriba en la carpeta real de
+  credenciales) y `UV` (para no instalar dependencias). Simula en `PATH` systemctl, journalctl, curl, pg_dump, runuser,
+  uv, chown, install con dueño, sleep y la fecha que nombra cada carpeta; el `manage.py` de cada versión falla en
+  `migrate` cuando se le pide. Se salta sin bash o git (o fuera de Linux). Seis casos: B (`migrate` falla dos veces: la
+  carpeta no se queda, la publicada sigue activa y atendiendo, la repetición sale bien y `--revertir` vuelve a la
+  publicada), C (cinco fallos y uno bueno: la anterior sobrevive a la limpieza y `--revertir` vuelve a ella), F (salud
+  fallida: vuelve a la publicada, sale con 1, borra la nueva y `--revertir` va a la anterior), primera instalación con la
+  salud fallida (conserva su versión y `current` apunta a ella), primera instalación que falla en `migrate` (no borra
+  nada) y despliegue bueno con `BASE` detrás de un enlace. Con el `desplegar.sh` de `6b7ccbf` fallan B, C, F y la de
+  primera instalación con la salud fallida (esta, por el `current` en bucle); con la guarda de comparación literal falla
+  la del enlace; con `4f9987f` pasan todas menos la de primera instalación con la salud fallida, que pasa con `d548b18`.
+  Los códigos de salida se conservan: 1 si falla, 0 si va bien.
+- F1, en dos copias exportadas (`d548b18` y `41856a2`) con una `contabilidad 0010` ficticia sobre 0009 y una
+  comprobación antes y otra después de `tests/test_zz_cuentas_0009_bloqueo_pg.py` de que
+  `migration_plan(leaf_nodes())` queda vacío: con el fixture anterior, después queda pendiente
+  `contabilidad.0010_ficticia_demo` (1 fallida y 3 aprobadas); con el nuevo, vacío antes y después (4 aprobadas). Las
+  copias se borraron al terminar.
+- `makemigrations --check --dry-run` (sobre `41856a2`): sin cambios.
+- SQLite, `tests/test_desplegar_releases.py` y `tests/test_migracion_vuelta_fase.py`: 9 aprobadas, sin fallos, en
+  437,4 s (02:10 a 02:18 UTC, carga de 5,5 a 7,9).
+- PostgreSQL con seguridad por filas, `tests/test_zz_cuentas_0009_bloqueo_pg.py` seguido de
+  `tests/test_zz_cuentas_concurrencia_pg.py`, en una sola orden: 21 aprobadas, sin fallos ni omitidas, en 1764,8 s
+  (04:03 a 04:32 UTC, carga de 5,7). 0009 retenida 3,5 s: bien a los 3,64 s del primer intento, con la lectura más lenta
+  en 0,96 s (de 55); retenida hasta rendirse: falla a los 7,01 s con el mensaje, con la lectura más lenta en 0,98 s (de
+  90).
+- Registros, fuera del repositorio: `contable/registros/bloque1-e1b-*.log`. En la máquina solo se miró, sin tocar nada,
+  que `/opt/facturaporaqui/pruebas` no va por un enlace.
+
+## 14/11/2026 — Claude: bloque 2 del cierre contable, corte 1 (libro diario mínimo e inicio contable con apertura hasta confirmar), sin publicar
+
+Rama `fase/contable-2-apertura` sobre el bloque 1 (`fase/contable-1-cuentas`, `84d07cc`), sin `push` y sin publicar.
+Código final al construirlo, `a5bedf4`. El 15/11/2026 se le unió el bloque 1 final (`8a421b3`) sin
+rebase y las migraciones de contabilidad de este corte pasaron de `0009`–`0014` a `0010`–`0015`: ver «Unión con el bloque
+1 final», al final de esta nota, que dice también el código final de la rama unida; las correcciones del cierre quedaron
+en `72a68ee`, y con la que dejó la verificación del cierre el código final del corte es **`7a5c567`** («Cierre del corte
+1 (15/11/2026)», al final de esta nota). Es el punto 2 de `ORDEN-CIERRE-CONTABLE-TRIBUTARIO.md`, Partes A
+y B de `contable/bloque-2-especificacion.md` (aceptaciones 1, 2, 7, 8 y 10 de C6-A). No se tocó ninguna plantilla, CSS ni
+JS, no hay páginas ni entradas de menú nuevas y no cambió quién entra al complemento, ni precios, ni planes.
+
+- Contrato definitivo de lo que construye este corte, con peticiones y respuestas reales:
+  [CONTRATO-APERTURA-CONTABLE.md](CONTRATO-APERTURA-CONTABLE.md), sección 6.
+- Lo que cambia en lo que ya existía (reglas comunes, capacidades, C1, C2, C3 y C6):
+  [CONTRATO-CONTABLE-V9.md](CONTRATO-CONTABLE-V9.md).
+- Las siete migraciones (ocho desde el cierre, con `contabilidad 0016`), su vuelta y la recuperación de solo código:
+  [MIGRACIONES-FASE-CONTABLE.md](MIGRACIONES-FASE-CONTABLE.md), nota del 14/11 del bloque 2.
+
+**Rutas que Codex puede conectar** cuando el bloque se publique. Todas son API JSON bajo `/contabilidad/api/`, detrás del
+complemento como el resto de `/contabilidad/`.
+
+| Ruta | Para qué | Permiso |
+|---|---|---|
+| `GET diario/` · `GET diario/<id>/` | el libro diario por rango (sin fechas, el mes en curso) y un asiento | `view_asiento` |
+| `GET integridad/` | las siete comprobaciones del libro de un año (sin `anio`, el año en curso) | `view_asiento` |
+| `POST cuentas/clasificar/` | clase de una cuenta y de sus descendientes sin clase | `change_cuenta` |
+| `GET` y `POST apertura/` | estado del inicio y de la apertura · configurar el inicio y crear el borrador | `view_apertura` · `add_apertura` |
+| `GET` y `PATCH apertura/<id>/` | detalle con archivos e historia · encabezado del borrador | `view_apertura` · `add_apertura` |
+| `POST apertura/<id>/importar/` · `GET apertura/importar/<lote>/` | subir el balance (CSV o XLSX) con vista previa · recargarla | `add_apertura` · `view_apertura` |
+| `POST apertura/<id>/mapear/` · `GET apertura/<id>/lineas/` | fijar las líneas (desde el lote o a mano) · listarlas, paginadas | `add_apertura` · `view_apertura` |
+| `POST apertura/<id>/respaldos/` · `GET apertura/respaldos/<id>/descargar/` · `POST apertura/respaldos/<id>/anular/` | respaldos (PDF, JPG, PNG, XLSX, CSV) | `add_apertura` · `view_apertura` · `add_apertura` |
+| `POST apertura/<id>/validar/` · `enviar/` · `descartar/` | revisar sin escribir · a revisión · descartar | `add_apertura` |
+| `POST apertura/<id>/devolver/` · `confirmar/` | a borrador con motivo · confirmar con el asiento inicial | `change_confirmacion_apertura` |
+
+Ver: Propietario, Administrador, Contador y Consulta. Preparar, devolver y confirmar: Propietario, Administrador y Contador.
+Vendedor y Cliente, nada. Sin página nueva: los permisos cuelgan del módulo «Kardex por producto».
+
+**Valores y claves nuevas** (todo aditivo; ninguna clave que ya existía cambió):
+
+- `GET /contabilidad/api/capacidades/`: cada función trae `avisos` (`[{codigo, texto, cantidad, url, recurso, decision}]`);
+  funciones nuevas `cartera_inicial` e `historico` (pendientes, del corte 2); `apertura` (`ver`, `preparar`, `confirmar`)
+  y `diario_mayor` (`ver`) pasan a disponibles; `apertura` exige `plan_cuentas_vacio` y avisa `cuentas_sin_clase`,
+  `cuentas_sin_auxiliar`, `auxiliares_incompletos` y `vinculos_rotos`.
+- `GET /contabilidad/api/inicio/`: `etapas.apertura.estado` añade `sin_configurar`, `pendiente`, `en_revision` y
+  `confirmada`, con `fecha` = corte.
+- Cuentas (C2): `clase` (`""`, `activo`, `pasivo`, `patrimonio`, `ingreso`, `costo`, `gasto`) y `auxiliar` (`""`,
+  `cliente`, `proveedor`, `inventario`, `banco`, `activo`, `tributario`) en cada cuenta y en el PATCH; 409
+  `ejercicio_cerrado`, `apertura_confirmada` y `cuenta_con_detalle` al reclasificar. Importación (C3): columna opcional
+  «clase».
+- Apertura: estados `borrador`, `en_revision`, `confirmada` y `descartada` (`sustituida` y `reversada` llegan con el
+  corte 2); fuente `inicio_actividades` con `sin_saldos: true` para la empresa que empieza sin saldos (se confirma sin
+  asiento); `no_aplica` en la cobertura solo por declaración (`ambitos_no_aplican`, con nota); `sin_cobertura` por mes.
+- En toda respuesta de reporte o cobertura: `causas_detalle` con códigos estables, además de `provisional` y `causas`. En
+  todo recurso sin página: `"url": null` y `"recurso": {"tipo", "id", "api"}` (respaldos, lotes, la apertura).
+- Errores: 404 `{"codigo": "no_existe"}`; 409 `{"codigo": "estado", "estado", "permitidos"}`; errores de listas por
+  posición (`"lineas.0.debe"`). Desde el cierre (`72a68ee`): 409 `reintentar` en las rutas nuevas (las de
+  `ApiContable`; no en las del kardex ni del inventario), los bloqueos `cuenta_no_aplica` e `importe_total_excedido` y
+  el error de campo «Quita los caracteres de control…»; desde `7a5c567`, también en el código y el rubro de las filas de
+  un lote («Cierre del corte 1», abajo).
+
+**Archivos compartidos que se tocaron** (fuera de `core/contabilidad/`):
+
+- `core/security/menu.py`: solo la tupla de codenames del módulo «Kardex por producto», que suma los seis del bloque. El
+  nombre, el orden, el icono y lo que muestra el menú no cambian.
+- `core/tenancy/roles.py`: `ACCOUNTANT_WRITE` suma `add_apertura`, `change_confirmacion_apertura`,
+  `add_aplicacionauxiliar` y `change_aplicacionauxiliar`. Ningún permiso de compras ni de importación.
+- `core/tenancy/models.py`: 25 acciones en `AuditLog.ACTIONS` (también las del corte 2), con `tenancy/0014`.
+- Del bloque 1, dentro de `core/contabilidad/`: `cuentas.py` (clase, auxiliar, clasificar, `tiene_movimientos`),
+  `importar_cuentas.py` (columna «clase»), `capacidades.py` (campo `avisos`, las funciones del bloque), `inicio.py` (etapa
+  de la apertura), `models.py` (dos líneas que importan los modelos del bloque) y `urls.py`.
+- Pruebas compartidas con aserciones exactas que se ampliaron: `tests/test_kardex.py`, `tests/test_adjuntos.py`,
+  `tests/test_capacidades.py`, `tests/test_inicio_contable.py`, `tests/test_cuentas.py`,
+  `tests/test_cuentas_importacion.py`, `tests/test_rutas.py`, `tests/test_complemento_contable.py` y
+  `tests/test_migracion_vuelta_fase.py`.
+- **No** se tocaron `core/tenancy/pestanas.py`, `PlanMiddleware`, `CompanyMiddleware`, `core/suscripciones/`,
+  `core/importacion/` ni `core/contabilidad/servicios.py` (el prefijo reservado del kardex y la guarda de la importación
+  son del corte 2).
+
+**Al conectar, tener en cuenta:**
+
+- `empresa` va en la consulta (`?empresa=<id>`) también en los envíos JSON, y puede repetirse en el cuerpo. El PATCH va
+  siempre en JSON; la importación y los respaldos, en multipart.
+- La apertura se prepara en este orden: crear (configura el inicio) → importar y mapear, o mapear a mano → validar →
+  enviar → (devolver) → confirmar. Mapear envía el conjunto completo de líneas: las que no vienen se retiran (no se
+  borran) y los ids de las que siguen no cambian.
+- **Confirmar en este corte pide aceptar como incompleta cada línea cuya cuenta declara auxiliar**: todavía no hay
+  auxiliares. `incompletos_aceptados` tiene que ser exactamente el conjunto de los `linea_id` de las advertencias
+  `auxiliar_incompleto` de validar; si no, 409 `auxiliar_incompleto` con las que faltan (`lineas`, siempre, aunque esté
+  vacía) y las que sobran (`sobran`, **solo si hay alguna**), arriba y en su entrada de `bloqueos` (C6-A §6.6, confirmar).
+  Mientras la apertura se prepara, «cuya cuenta declara auxiliar» es el auxiliar que la cuenta declara ahora (desde el
+  cierre).
+- Una diferencia, una cuenta de grupo o un importe pendiente se corrigen en la fuente: el servidor nunca añade una línea
+  de cuadre. La diferencia la calcula el servidor (`debe − haber`, con signo).
+- El diario de cualquier rango posterior al corte sale `provisional: true` con `motor_pendiente` aunque la apertura esté
+  confirmada: mostrarlo así, no como completo.
+- Las capacidades `sustituir`, `ajustar`, `reversar` y `cobrar` de la apertura son siempre `false` hasta el corte 2: sus
+  botones no tienen ruta todavía.
+- La descarga del respaldo va siempre como adjunto, con las cabeceras de aislamiento de los comprobantes.
+- `GET apertura/` lleva `acceso` (el objeto entero de capacidades), como el inicio.
+- `GET apertura/<id>/lineas/` y la respuesta de mapear traen también las líneas retiradas (`retirada: true`, importes en
+  `null`) y `paginacion.total` las cuenta: la pantalla las filtra por `retirada` (C6-A §6.6).
+- Desde el cierre, cualquier ruta nueva de `/contabilidad/api/` (no las del kardex ni del inventario) puede responder 409
+  `reintentar` (la base abortó por un cruce con otra transacción): se muestra `error` y se deja repetir el mismo envío
+  con la misma `clave` y la misma `version` (C6-A §6.1).
+
+**Dependencia concreta del corte** (qué falta · de quién depende · qué bloquea · cómo queda mientras tanto). Ninguna fila
+bloquea el corte: cada una bloquea, como mucho, su regla o su activación.
+
+| Qué falta | De quién depende | Qué bloquea | Cómo queda mientras tanto |
+|---|---|---|---|
+| Integración con `fase/primera-entrega` (no se hizo rebase ni fusión) | Orquestador, tras la revisión de esa rama | Publicar el bloque | Choca la numeración: esa rama trae `tenancy 0013` (aquí `0013` es del bloque 1 y `0014` de este corte) e `importacion 0008-0009`; se suman el conteo (`56` desde el cierre; `55` desde la unión con el bloque 1), `sin_diseno` y `BLOQUE_2` de `tests/test_migracion_vuelta_fase.py` y lo que traiga en `tests/test_convivencia_versiones.py`. Repasar los creadores y estados de `Sale` que añade (borrador de factura, conversión de proforma) antes del motor del bloque 3. Este contrato se verificó contra `a5bedf4`, no contra la rama integrada. **Al cierre (15/11/2026):** ensayada en un worktree desechable sobre `e0d7c38`, sin fallos; la receta, ya con 0016 (19 sin publicar, conteo **60**, `DE_ESTA_ENTREGA` 19, tenancy en fila 0013–0015, la importación por nombre de `tests/test_esquema_contable.py`, 11 pruebas de convivencia), está en MIGRACIONES-FASE-CONTABLE.md, «Receta de integración con `fase/primera-entrega`». **No se hace hasta que la propietaria apruebe el PR #1.** El conteo de esta rama sola es **56**. Qué se verificó del contrato y contra qué código: cabecera de C6-A |
+| Integración con el cierre del bloque 1 (`wt-contable`) | Orquestador | Publicar el bloque | **Hecha el 15/11/2026** sobre `8a421b3` («Unión con el bloque 1 final», abajo). Se preveía: `contabilidad 0009` (allí `0009_anular_autores_en_la_base`, aquí `0009_clases_de_cuenta`: una pasa a la siguiente libre y las de este corte van detrás; quedan de `0010` a `0015`), `capacidades.py` (campo `avisos`, acción `confirmar` de `apertura`), `cuentas.py`, `importar_cuentas.py`, `tests/test_cuentas*.py` y toda aserción exacta nueva de una función de capacidades (le falta `'avisos': []`) |
+| Ensayo con la versión publicada atendiendo y recorrido de las rutas en navegador (decisiones 18 y 19) | Orquestador, al cerrar el corte | Dar el corte por publicable | No hecho aquí. El código está preparado: toda columna nueva en una tabla existente lleva `db_default`, ninguna restricción va hacia tablas de la operación y las ocho migraciones (siete hasta el cierre) son reversibles; el ensayo debe comprobar que el rol de la aplicación crea las seis funciones de `contabilidad 0014` (`0013` antes de la unión con el bloque 1). **Hechos en el cierre (15/11/2026), sobre `6efad50`:** el ensayo (277 peticiones sin fallos durante `migrate`, 0 esperas de ventas, cobros y compras, la vuelta de solo código sin pérdidas, y el rol de la aplicación creó las seis funciones) y el navegador (36 de 37 casos bien; el que falló, D1, corregido). Encontraron C2E-1 a C2E-4 y D1 a D3 («Cierre del corte 1»). **Ensayo repetido sobre `72a68ee`** (0016 y el `desplegar.sh` nuevo; `7a5c567` no toca migraciones ni despliegue) el 15/11/2026: 285 peticiones durante `migrate`, ninguna fallida, 0 esperas de ventas, cobros y compras, 0011 y 0012 sin bloqueos sobre tablas existentes, 0016 de 0,10 a 0,49 s con el bloqueo tomado y el reintento de `desplegar.sh` probado con `pos_company` retenida: C2E-1 resuelto, C2E-3 probado con tráfico, C2E-2 sigue (MIGRACIONES, «Ensayo repetido sobre `72a68ee`»). El navegador no se repitió sobre el código corregido |
+| Pantallas de apertura y diario | Codex (y revisión de la propietaria, C6-A §9) | Uso por personas; el recorrido de **pantallas** en navegador, que se repite cuando se conecten | Rutas probadas por API; nada en el menú |
+| Saldos reales de cada empresa y quién los revisa | Contador de la empresa | Confirmar **su** apertura | Importes desconocidos en `null` (`importe_pendiente`); reportes provisionales con `apertura_sin_confirmar` |
+| Clase y auxiliar de cada cuenta | Contador de la empresa | Confirmar una apertura con cuentas sin clase (`cuenta_sin_clase`); que un ámbito tenga cobertura | Avisos `cuentas_sin_clase` y `cuentas_sin_auxiliar`; nunca se deducen del código |
+| Ámbitos que no aplican | Contador de la empresa | Que ese ámbito figure `no_aplica` | `pendiente` con `sin_cuenta_declarada` |
+| Auxiliares (detalle de clientes, proveedores, inventario, bancos, activos y tributario) | Claude, corte 2; después el contador | Cobertura de esos ámbitos; cobrar un documento concreto | Las líneas con detalle se aceptan como incompletas al confirmar; cobertura de contabilidad `parcial` |
+| Cobros, pagos y descargos sobre saldos iniciales; ajuste, sustitución y reverso de la apertura; documentos históricos y la guarda de la importación | Claude, corte 2 (aceptaciones 3, 4, 5, 6 —la reconstrucción— y 9) | Esas funciones | `cartera_inicial` e `historico` en `PENDIENTE` y sin ruta; sus tablas existen vacías; capacidades de la apertura en `false` |
+| Casilla `confirmar_anterior_al_corte` en la ficha, el lote y su JS | Codex | Encender `guarda_importacion` (corte 2) | Guarda apagada (`guarda_importacion: false`); la importación se comporta como hoy |
+| Costo inicial y modo de inventario | Contador de la empresa | El saldo inicial del kardex (corte 2) | `inventario_modo` se guarda; confirmar no escribe en el kardex en ningún modo |
+| Saldos tributarios anteriores | Contador de la empresa | Arrastres del 104 (bloque 5) | `saldos_anteriores: null` |
+| Quién confirma | Propietaria (reparto por rol) | Nada: hoy Propietario, Administrador y Contador | Cambiarlo es quitar o añadir el codename en `ACCOUNTANT_WRITE` |
+| Plantilla Supercias (D5), perfiles de banco (D6) y matriz de reglas (D7) | Contador y propietaria | Solo ofrecer una plantilla o activar su regla | No hay funciones propias `plantilla_supercias`, `perfiles_de_banco` ni `plantilla_de_reglas` en el registro todavía (las añadirá el bloque que las use); hoy D5 y D7 figuran como decisión en el texto de `estados_financieros` y `asientos` |
+| Contabilización de la operación diaria | Bloque 3 | Que un reporte posterior al corte deje de ser provisional | Causa `motor_pendiente` |
+| Cierre del ejercicio del corte (31/12 con resultados) | Bloque 6 | Los estados del año siguiente al corte | Advertencia `ejercicio_sin_cerrar`; la causa `ejercicio_anterior_sin_cerrar` es del bloque 6 |
+| Mover el lector tabular de `importar_cuentas.py` a `lectura_tabular.py` | Claude, al integrar con el cierre del bloque 1 | Nada | **Hecho en la unión con el bloque 1** (abajo): el código del lector vive en `lectura_tabular.py` y `importar_cuentas.leer` lo llama con los textos de C3 |
+| `core/adjuntos/archivos._comprobar_imagen`: un PNG dañado da 500 en los comprobantes de pago y las capturas (lo que H1 corrigió en los respaldos de la apertura) — del cierre | Propietaria y orquestador: entrega aparte (código publicado en `e0f2902` y compartido) | Nada del corte | Los respaldos de la apertura responden 400 `errores.archivo`; las rutas publicadas siguen con el 500 |
+| Qué hacer si el auxiliar de una cuenta cambia después de confirmar la apertura — del cierre | Claude, corte 2 (Partes C y E) | Colgar auxiliares de esa línea | La línea confirmada conserva el `detalle` fijado al confirmar; la cuenta declara otro |
+| Rechazos confirmados del SRI de primera entrega en los documentos históricos (I3) — del cierre | Claude, corte 2 (Parte F), con primera entrega integrada | `historico.destinar` sobre esos documentos | Nota en la Parte F de la especificación |
+| Controles C0 en las celdas de un CSV del lote — del cierre | Claude | Nada | **Corregido en `7a5c567`** (DOC44-2 de la verificación del cierre): un control en el código o el rubro de una fila deja la fila en `error` y mapear desde ese lote responde 400 con `filas.<n>.codigo` / `filas.<n>.rubro` (C6-A §6.1, «Textos libres», e importar). `lectura_tabular` no cambió: los controles que no son NUL en las demás celdas (columnas no elegidas, encabezados) se guardan en el lote (los encabezados y las cinco primeras filas salen en `encabezados` y `muestra`), pero no llegan a la línea ni al asiento |
+| Publicar sin tráfico, o aceptar por escrito la excepción a la decisión 18a (C2E-2, bloque 1) — del cierre | **Propietaria** | Publicar el bloque con tráfico | En el ensayo repetido, durante 0009 un cobro y un movimiento del kardex esperaron unos 0,4–0,5 s por `user_user`; si 0004 o 0007 esperan un bloqueo, hasta 5 s por intento. Recomendación: publicar sin tráfico (MIGRACIONES, plan del bloque 1, punto 1) |
+| Que `desplegar.sh` repita también cuando 0009 o 0016 se rinden con su `RuntimeError` — del cierre | Propietaria, si lo quiere (decisión aparte) | Nada | Sale con error, `current` sigue en la versión anterior y el despliegue se repite a mano cuando la otra transacción suelta el bloqueo |
+| La medida de 0016 con la máquina tranquila y la limpieza de la base y el rol de medida del corrector — del cierre | Orquestador | Nada | Sin hacer; el guion de la medida está en MIGRACIONES (C2E-1) |
+| Inmutabilidad del libro frente al DDL del rol dueño de las tablas (C2E-4) — del cierre | **Propietaria** e infraestructura | Que «imposible» valga también frente al dueño de las tablas | Límite escrito en MIGRACIONES; `verificar` detecta un libro alterado |
+| Borrar a un usuario con registros en otra empresa, con las tres claves que suma primera entrega (I5) — del cierre | El bloque propio de ese pendiente, con su ensayo (la propietaria decide cuándo) | Ese borrado | Falla como en producción |
+
+**Dónde se apartó de la especificación** (lo que afecta a la interfaz; el detalle está en los commits):
+
+- Con el complemento cerrado o el plan vencido, un envío para otra empresa con `empresa` solo en el cuerpo JSON recibe
+  409 `empresa_cambiada`, no el 403 de licencia: manda el código real del bloque 1 (`pestanas.py`), que no se tocó.
+- `auxiliar_incompleto` es una advertencia por línea en validar y enviar, y un bloqueo solo al confirmar: si fuera bloqueo
+  al enviar, ninguna apertura con una cuenta de detalle podría enviarse en este corte, que no tiene auxiliares.
+- Bloqueo nuevo `sin_saldos_con_lineas`: una apertura que declara que la empresa empieza sin saldos y tiene líneas.
+- El 404 de `cuentas/clasificar/` lleva el código del bloque 1 (`cuenta`), no `no_existe`.
+- Validar trae, en cada entrada de `reportes`, `desde` y `hasta`; el 409 de enviar, el cuerpo entero de validar.
+- Campos añadidos a las formas de la especificación: en la apertura `creado_por`, `creado_en` y `motivo`; en la línea
+  `codigo_origen`; en el lote `apertura_id`, `tamano`, `decisiones`, `muestra`, `subido_por/en` y `aplicado_por/en`; en
+  `archivos`, `clase` (`importacion` o `respaldo`); en el asiento, `motivo`.
+
+**Queda para el corte 2:** las rutas de las Partes C a F (lista en C6-A §6.3); `auxiliar_duplica_operativo`,
+`saldo_inicial_posterior` y las advertencias `vinculo_no_concilia`, `kardex_difiere`, `stock_no_concilia` y
+`un_solo_almacen` en validar; el evento `vinculo_roto` de la primera detección; los pasos de sustitución y de kardex de
+confirmar; quitar `sustituir`, `ajustar`, `reversar` y `cobrar` de las capacidades sin construir al publicar sus rutas;
+pasar `cartera_inicial` e `historico` a disponibles; la cobertura por mes con sus hechos (`cobertura.hechos`) y su
+declaración (`POST apertura/cobertura/`). Valores que llegan con él: `otro_descargo` (descargo de un saldo inicial que no es
+tesorería), `sustituida` y `reversada`. Para Codex, de cara a la guarda de la importación: una compra nace por tres caminos
+(`/pos/purchase/add/`, completar un recibo en `/adjuntos/capturas/` y la importación) y la guarda solo estará en el
+tercero; antes de encenderla en una empresa hay que publicar la casilla `confirmar_anterior_al_corte` en la ficha, el lote
+y su JS. Los otros dos caminos no se bloquean: lo anterior al corte quedará como excepción visible (bloques 3 y 4).
+
+**Pruebas.** Sobre `a5bedf4`, el código final al construirlo.
+
+- `makemigrations --check --dry-run`: sin cambios. `sqlmigrate` de las siete: ninguna clave foránea hacia tablas de la
+  operación ni hacia el usuario.
+- SQLite, la suite completa del worktree (en `2de96bb`, con el mismo código): **2557 aprobadas y 143 omitidas** (las
+  exclusivas de PostgreSQL), sin fallos, en 45 min. Antes del cierre, sobre `d23b109`: 2556 y 143, sin fallos.
+- PostgreSQL con seguridad por filas y disparadores, 21 archivos: los diez nuevos del bloque (`test_esquema_contable`,
+  `test_convivencia_versiones`, `test_rls_libro_apertura`, `test_zz_libro_inmutable_pg`, `test_diario`,
+  `test_zz_diario_concurrencia_pg`, `test_apertura_preparar`, `test_apertura_importar`, `test_apertura` y
+  `test_zz_apertura_concurrencia_pg`, 472 casos) y los que el bloque tocó o que vigilan registros (`test_capacidades`,
+  `test_complemento_contable`, `test_cuentas`, `test_cuentas_importacion`, `test_inicio_contable`, `test_kardex`,
+  `test_rutas`, `test_adjuntos`, `test_auditoria_acciones`, `test_rls_modelos_de_empresa` y
+  `test_migracion_vuelta_fase`): **864 aprobadas**, sin fallos ni omitidas, en 68 min.
+- Registros en la VM101, fuera del repositorio: `/root/invoice15/contable/registros/bloque2-c1-sqlite-2de96bb.log`,
+  `bloque2-c1-pg-a5bedf4.log` y `bloque2-c1-ejemplos.json` (las peticiones y respuestas de los ejemplos del contrato,
+  generadas con una prueba temporal que no se entrega).
+- **No hecho aquí:** el ensayo de migraciones con la versión publicada atendiendo, la vuelta de solo código con el código
+  anterior y el recorrido de las rutas en navegador (decisiones 18 y 19), que hace el orquestador al cerrar el corte.
+
+### Unión con el bloque 1 final (15/11/2026)
+
+`git merge --no-ff fase/contable-1-cuentas` (`8a421b3`; código final del bloque 1 `65cf28e`) sobre `98b0a27`, sin rebase
+ni `push`. La rama trae así el bloque 1 entero: `contabilidad 0009_anular_autores_en_la_base`, el lector endurecido de C3
+(`191a5c9` y `cd23065`), `deploy/scripts/desplegar.sh` y `tests/test_desplegar_releases.py` (solo del bloque 1: este corte
+no los había tocado y quedan idénticos a `8a421b3`, como `README.md` y `pytest.ini`) y sus notas.
+
+**Conflictos.** Cuatro, de texto:
+
+| Archivo | Qué chocaba | Cómo quedó |
+|---|---|---|
+| `tests/test_migracion_vuelta_fase.py` | el conteo de la vuelta de la fase (`54` aquí, `48` allí), el comentario de la vuelta del diseño y la lista de la vuelta del plan | `55` (las 47 de antes, la 0009 del bloque 1 y las siete del corte); la vuelta del corte va hasta `contabilidad 0009_anular_autores_en_la_base` y la del plan espera las del bloque 1 con su 0009 y `BLOQUE_2` |
+| `MIGRACIONES-FASE-CONTABLE.md` | las dos añadían detrás del «Choque conocido al fusionar con `fase/primera-entrega`» | primero lo del bloque 1, tal cual; después la nota del corte con la numeración nueva y su «Unión con el bloque 1 final» |
+| `HANDOFF.md` | las dos añadían al final | primero las dos secciones del bloque 1 («Segunda ronda de correcciones…» y «Ensayo con 0009…»), tal cual; después esta nota |
+| `CONTRATO-CONTABLE-V9.md` | las dos añadían una nota de cabecera | primero la del bloque 1 («Corregido otra vez…»), tal cual; después la del corte, con la base nueva |
+
+Sin conflicto, unidos solos y revisados: `core/contabilidad/importar_cuentas.py` (la columna «clase» del corte y las
+defensas del bloque 1), `core/contabilidad/models.py` (`clase` y `auxiliar`, y los comentarios de las claves de 0009),
+`tests/test_capacidades.py`, `tests/test_cuentas.py` y `tests/test_cuentas_importacion.py`. Las pruebas nuevas del bloque
+1 no comparan funciones de capacidades enteras, así que ninguna necesitaba `'avisos': []`; `capacidades.py` solo lo cambió
+este corte.
+
+**Renumeración** (con `git mv`, mismos sufijos; la tabla está en MIGRACIONES-FASE-CONTABLE.md, «Unión con el bloque 1
+final»): `contabilidad 0009_clases_de_cuenta` → `0010_clases_de_cuenta`, que depende de
+`('contabilidad', '0009_anular_autores_en_la_base')`; `0010_libro_diario` → `0011_libro_diario`; `0011_apertura` →
+`0012_apertura`; `0012_rls_libro_apertura` → `0013_rls_libro_apertura`; `0013_libro_inmutable` → `0014_libro_inmutable`;
+`0014_permisos_apertura` → `0015_permisos_apertura`. `tenancy 0014_acciones_apertura` no cambia: va sobre
+`tenancy 0013_acciones_plan_cuentas`, que el bloque 1 ya traía en `84d07cc`. `contabilidad` y `tenancy` tienen una sola
+hoja cada una y `makemigrations --check --dry-run` no ve cambios. Cambiaron con ella las dependencias internas, los
+nombres y números en `tests/test_migracion_vuelta_fase.py` (`BLOQUE_2`, conteo y vueltas), `tests/test_convivencia_versiones.py`
+(`DESDE`: los bloques 2 a 6 empiezan en `contabilidad 0010`), `tests/test_zz_libro_inmutable_pg.py` (los módulos de 0013 y
+0014), los comentarios de `core/security/menu.py`, `core/contabilidad/migrations/0013_rls_libro_apertura.py`,
+`tests/ayudas_contables.py` y `tests/test_rls_libro_apertura.py`, y estos documentos. Ninguna migración del corte hace
+`AlterField` sobre las claves de quién de `Cuenta` ni de `ImportacionCuentas` (las que 0009 deja con `ON DELETE SET NULL`).
+
+**Después de unir.** Dos commits más, solo de código y pruebas:
+
+- `acc55eb`, el lector común: el lector entero de C3, con las correcciones del bloque 1 (una parte que no es STORED ni
+  DEFLATED no se abre; cada parte se lee entera y solo las `.xml` y `.rels` pasan con su contenido a la copia que recibe
+  openpyxl), vive ahora en `core/contabilidad/lectura_tabular.py`, y `importar_cuentas.leer` lo llama con los textos y
+  límites de C3, idénticos a los de antes. La importación de los saldos de la apertura y la validación de sus respaldos
+  usan el mismo lector, así que las defensas del bloque 1 valen también allí (`tests/test_apertura_importar.py`,
+  `TestLectorComun`: bzip2 y lzma en `xl/media` y en la hoja, entidades XML, logo SVG; en los respaldos bzip2 y lzma no
+  pasan y el logo SVG sí). CONTRATO-APERTURA-CONTABLE.md dice esas respuestas.
+- `3193edc`, la guarda: `tests/test_convivencia_versiones.py` falla si una migración de contabilidad posterior a 0009 hace
+  `AlterField`, `RemoveField` o `RenameField` sobre una de las cuatro claves de quién que 0009 deja con
+  `ON DELETE SET NULL` (Django no conoce esa regla y la quitaría al recrear la restricción).
+
+**Código final de la rama unida: `3193edc`.** Pruebas sobre ese código (registros en la VM101,
+`/root/invoice15/contable/registros/union-b1-sqlite-1.log` y `union-b1-pg-1.log`):
+
+- SQLite, los 16 archivos que toca la unión (cuentas, importación, apertura, capacidades, convivencia, vuelta de la fase,
+  despliegue…): **782 aprobadas y 8 omitidas** (las de solo PostgreSQL), en 16 min.
+- PostgreSQL, los 9 archivos de esquema, seguridad por filas, libro inmutable, cuentas, bloqueo de 0009, concurrencia de
+  cuentas, diario y apertura, y vuelta de la fase: **335 aprobadas**, sin fallos ni omitidas, en 93 min.
+- Las suites completas, el ensayo de migraciones con la versión publicada atendiendo, la vuelta de solo código y el
+  recorrido en navegador se hacen al cerrar el corte, sobre este código.
+
+### Cierre del corte 1 (15/11/2026)
+
+Al cerrar el corte se hicieron seis encargos sobre `6efad50` (la rama unida con el bloque 1 final: el código de
+`3193edc` y documentos): tres revisiones independientes (libro, apertura, y contrato con documentos), el ensayo de la
+decisión 18 con la versión publicada atendiendo, el recorrido en navegador (decisión 19) y una integración de prueba con
+`fase/primera-entrega`. Un escéptico por revisión reprodujo o refutó cada hallazgo por su cuenta. Quedaron **25 puntos
+confirmados** (registro en la VM101: `/root/invoice15/contable/registros/cierre-c2c1-hallazgos.json`, «confirmados»).
+Los de código se corrigieron en cuatro ramas hechas desde `6efad50` y unidas sin rebase, y los de documento están en estos
+documentos (registro de las correcciones: `/root/invoice15/contable/registros/correcciones-c2c1.json`):
+
+| Rama | Commits | Unión | Qué corrige |
+|---|---|---|---|
+| `fix/c2c1-apertura` (`19105ff`) | `b731362`, `014d690`, `dd0c5dd`, `619ed20`, `5d50987`, `238c04d`, `e4a63dc`, `19105ff` | `2d9420b` | B2-AP-1 a B2-AP-5, D1, H1 y H5 |
+| `fix/c2c1-importar` (`97eda32`) | `96d29c9`, `97eda32` | `e55636b` | C2A-1 y el 409 `reintentar` |
+| `fix/c2c1-migraciones` (`6f27265`) | `9826cd0`, `4c052a0`, `6f27265` | `19c4110` | C2E-1 (0016) |
+| `fix/c2c1-despliegue` (`85a8e10`) | `85a8e10` | `72a68ee` | C2E-3 |
+| directo en `fase/contable-2-apertura` (verificación del cierre) | `7a5c567` | — | DOC44-2 |
+
+**Código final del corte: `7a5c567`** (las correcciones del cierre, hasta `72a68ee`; `7a5c567` solo toca
+`core/contabilidad/apertura_importar.py` y su prueba), sin `push` y sin publicar. No se tocó ninguna plantilla, CSS ni
+JS, no hay páginas ni entradas de menú nuevas, y no cambió quién entra al complemento, ni precios, ni planes. Lo que
+cambia para Codex está en la cabecera de [CONTRATO-APERTURA-CONTABLE.md](CONTRATO-APERTURA-CONTABLE.md) («Cierre del
+corte 1») y en la nota de cabecera de [CONTRATO-CONTABLE-V9.md](CONTRATO-CONTABLE-V9.md); lo de las migraciones y el
+despliegue, en [MIGRACIONES-FASE-CONTABLE.md](MIGRACIONES-FASE-CONTABLE.md), «Cierre del corte 1».
+
+**Qué se comprobó** (todo sobre `6efad50`, con datos ficticios; la máquina estuvo compartida, con carga de 2,5 a 17 en 6
+núcleos según el momento, así que los tiempos están inflados):
+
+1. **Revisión del libro (Parte A)**, en una copia de `6efad50`: `tests/test_diario.py` y `tests/test_esquema_contable.py`
+   en SQLite, 267 aprobadas en 124 s (07:59 UTC, carga 2,7). Revisó la solo inserción por SQL con el rol de la
+   aplicación, 6 contabilizaciones y 6 reversos a la vez en PostgreSQL (números 1 a 18 sin huecos ni repetidos y
+   `verificar` en verde), el orden de bloqueos, la numeración, la idempotencia, fechas y períodos, la seguridad por filas,
+   la API, los permisos, la provisionalidad y los índices. Dos hallazgos: C2A-1 (confirmado) y C2A-2 (refutado).
+2. **Revisión de la apertura (Parte B)**, en una copia de `6efad50`: las baterías de la apertura y del inicio en SQLite,
+   194 aprobadas (07:54 UTC, carga de 2,5 a 3,1). Revisó la atomicidad de confirmar (en SQLite y PostgreSQL: con la
+   auditoría forzada a fallar después del asiento, todo se deshace), las transiciones, las reglas de líneas, los bloqueos,
+   el inicio, los permisos, la importación, los respaldos, la auditoría, las capacidades y la cobertura. Cinco hallazgos,
+   B2-AP-1 a B2-AP-5, todos confirmados.
+3. **Revisión del contrato y los documentos**: con el cliente de pruebas de Django en una copia de `6efad50`, las 20
+   rutas del corte y los 53 bloques de ejemplo de C6-A §6.4–6.9, comparados por claves, orden, tipos, valores, `codigo` y
+   estado HTTP (coinciden salvo las fechas y lo de H3, H7 y H10), las cabeceras de la descarga, los ejemplos que el bloque
+   añade a V9, la matriz de permisos de los seis roles, la precedencia de las negativas, MIGRACIONES y esta nota. Diez
+   hallazgos: H1 a H5, H7 y H9 confirmados; H6, H8 y H10 refutados.
+
+   Los escépticos bajaron la severidad de tres: C2A-1, B2-AP-2 y H1 pasaron de P2 a P3 (no se pierde ni se corrompe
+   nada: en C2A-1 la transacción se deshace entera y el reintento es seguro; en B2-AP-2 hace falta declarar a propósito
+   algo que contradice las líneas, y validar ya avisa con `sin_resultados_acumulados`; en H1 el archivo se rechaza
+   igual). Los hallazgos del ensayo, del navegador y de la integración no pasaron por un escéptico.
+4. **Ensayo de la decisión 18** (`ensayo-contable-2c1`; pasada principal del 15/11 de 08:38 a 08:54 UTC, carga de 6,3 a
+   4,98): base restaurada del volcado diario con un rol con los atributos del publicado (sin superusuario ni `BYPASSRLS`,
+   dueño de las 208 tablas) y `e0f2902` atendiendo tráfico ficticio con 9 hilos, también ventas emitidas con el SRI
+   simulado y movimientos del kardex. `migrate` con tráfico bien al primer intento (105,3 s), **277 peticiones durante
+   `migrate`, ninguna fallida, y 0 esperas de ventas, cobros y compras**; el kardex esperó hasta 5,47 s y `pos_company`
+   quedó retenida 6,0 s (0011) y 12,0 s (0012) (C2E-1). Ventana de más de 30 s con `e0f2902` sobre la base migrada: 363
+   peticiones y 33 pasos de seguridad, 0 fallidos. Con la versión nueva, 794 peticiones y los 77 pasos de uso del corte
+   por HTTP, 0 fallidos; **con el rol de la aplicación, los disparadores rechazaron los 14 intentos de cambiar el libro o
+   la historia** (`P0001`, también con `app.platform=on` y tras revertir el código), y ese rol creó las seis funciones y
+   los seis disparadores de 0014 sin superusuario; pero, como dueño de las tablas, también puede desactivarlos (C2E-4).
+   **Vuelta solo de código a `e0f2902` sin pérdidas:** 499 peticiones, la única fallida el 500 esperado al borrar desde
+   `/plataforma/` una empresa con plan de cuentas (no borró nada); ventas, cobros, compras y kardex siguieron (de 55 a 90
+   ventas autorizadas, de 84 a 139 cobros, de 87 a 144 compras, de 61 a 97 movimientos) y no desapareció ninguna fila de
+   la operación. Vuelta de migraciones con la aplicación detenida y otra ida con `e0f2902` atendiendo (270 peticiones sin
+   fallos), bien. Producción intacta (MainPID 1447381 y sin reinicios; `current` en `e0f2902`). Cuatro hallazgos: C2E-1
+   a C2E-4. Detalle y cifras: MIGRACIONES, «Ensayo del cierre».
+5. **Recorrido en navegador** (Chromium sin pantalla contra una copia de `6efad50` en `runserver` con SQLite; del 15/11 de
+   08:35 a 08:43 UTC, carga de 6,7 a 8,0): **37 casos, 36 bien**. Cada llamada sale del navegador con sesión, empresa
+   elegida, cookies y `X-CSRFToken`; los doble clic son reales; cada caso se contrasta con la base. Entre otros: sin
+   sesión y sin empresa, capacidades por rol, aislamiento entre empresas (0 fugas), plan vencido, complemento cerrado,
+   pestaña vieja (26 peticiones con 409), CSRF, descargas con sus cabeceras, doble clic en confirmar (un solo asiento) y
+   ninguna página ni entrada de menú nueva; 0 errores de JS, 0 respuestas 5xx y 0 peticiones externas. El que falló fue la
+   sonda de importes (D1: `1e3`, `1_000` y `１２３` se leían como importes), **corregido en `238c04d`**; de los casos que
+   pasaron salieron dos defectos de contrato (D2 y D3). No se repitió sobre el código corregido (`72a68ee`, `7a5c567`).
+   Arnés y evidencias:
+   `/root/invoice15/registros-fase/contable-2-corte-1/`.
+6. **Integración de prueba con `fase/primera-entrega`**, en un worktree desechable (fusión `b550173` sobre `e0d7c38` y
+   la prueba `2c4bad7`, ya borrados): 3 conflictos de texto y ninguna prueba fallida (SQLite en tres grupos: 219, 674 y 432
+   aprobadas; PostgreSQL con cuatro archivos: 212). Dejó **la receta**, que se puso al día con 0016 y está en MIGRACIONES
+   («Receta de integración con `fase/primera-entrega`»), y cinco hallazgos, I1 a I5. **La integración de verdad no se hace
+   hasta que la propietaria apruebe el PR #1.**
+
+**Los 25 puntos confirmados** (severidad final; «documento» quiere decir que se corrigió el texto y no el código), y al
+final la corrección de código que dejó la verificación del cierre (abajo):
+
+| Id | Sev. | Qué era | Cómo quedó |
+|---|---|---|---|
+| C2A-1 | P3 | La confirmación de la importación del plan (C3) bloqueaba con `FOR UPDATE` todas las cuentas de la empresa, por orden de id; un asiento o la confirmación de la apertura toman `FOR KEY SHARE` de sus cuentas al confirmar, en el orden de sus líneas, y los dos podían esperarse en ciclo: interbloqueo y el libro abortado con un 500. Mover una cuenta bajo otra (`cuentas.modificar`) cerraba el mismo ciclo | `96d29c9`: `FOR NO KEY UPDATE` en `importar_cuentas` y en `cuentas.modificar`; `97eda32`: un interbloqueo o una espera agotada responde 409 `reintentar` (V9 y C6-A §6.1) |
+| B2-AP-1 | P2 | Enviar y confirmar miraban la copia `detalle` de la línea y no el auxiliar actual de la cuenta: un auxiliar declarado en revisión no se exigía al confirmar | `b731362`: en preparación vale el auxiliar actual; confirmar lo fija (`detalle_fijado`); bloqueo nuevo `cuenta_no_aplica` (C6-A §6.5, reglas 4 y 5) |
+| B2-AP-2 | P3 | Con N = P = 0 se aceptaba una declaración del resultado que contradice las líneas | `dd0c5dd`: `resultado_duplicado`, también a 31/12 (C6-A §6.5, regla 6) |
+| B2-AP-3 | P3 | Un NUL en un texto libre de la apertura terminaba en 500 en PostgreSQL | `619ed20`: 400 `validacion` con el error en su campo (C6-A §6.1) |
+| B2-AP-4 | P3 | Un total de 10^14 o más pasaba validar y enviar, y confirmar fallaba con el 400 `importe` del diario | `014d690`: bloqueo `importe_total_excedido` (C6-A §6.5, regla 5) |
+| B2-AP-5 | P3 | La misma clave de un respaldo en otra apertura respondía `repetido` con el de la primera | `5d50987`: 409 `clave_usada` (C6-A §6.6, respaldos) |
+| H1 | P3 | Un PNG dañado tumbaba la subida de respaldos con un 500 en HTML | `e4a63dc`: 400 `validacion` con `errores.archivo` (C6-A §6.6, respaldos) |
+| H2 | P3 | El contrato decía que el 400 de un envío ilegible de mapear iba antes de cualquier 409 | documento: después de los 409 `version` y `estado` y antes del 409 `linea_con_auxiliares` (C6-A §6.6, mapear) |
+| H3 | P3 | «400 `fijo`» y «400 `tipo`» se escribían como códigos | documento: 400 `validacion` con `errores.modalidad`/`sin_saldos`/`historial_desde` y con `errores.tipo` (C6-A §6.6, PATCH e importar) |
+| H4 | P3 | La cabecera del contrato daba un código final viejo y no decía qué se verificó contra qué | documento: cabecera de C6-A |
+| H5 | P3 | `test_validar_no_escribe` solo contaba eventos, auditoría y versión | `19105ff`: foto completa de la apertura, sus líneas y auxiliares; tres mutantes de `validar` la hacen fallar |
+| H7 | P3 | El 409 `auxiliar_incompleto` trae `sobran` y el contrato no lo nombraba | documento: forma completa (C6-A §6.5, regla 8, y §6.6, confirmar; aquí, «Al conectar») |
+| H9 | P3 | La vuelta de solo código no distinguía si el anterior es el bloque 1 o `e0f2902` | documento: los dos casos, con el punto 3 del plan del bloque 1 (MIGRACIONES) |
+| C2E-1 | P2 | 0011 y 0012 retenían `pos_company` (6,0 y 12,0 s) y `contabilidad_movimientomanual` (8,1 s) hasta confirmar; el kardex esperó hasta 5,47 s | `9826cd0`, `4c052a0`, `6f27265`: `AplazarClaves` y la nueva 0016, con su guarda y su prueba en PostgreSQL (MIGRACIONES). Resuelto en el ensayo repetido: 0011 y 0012 sin bloqueos, 0016 de 0,10 a 0,49 s, kardex sin esperas |
+| C2E-2 | P3 | Una escritura esperó 1,80 s por `user_user` durante 0004/0007 (bloque 1; el muestreo fino la atribuyó a un cobro, pero puede ser otra petición de la misma conexión) | documento: publicar sin tráfico (MIGRACIONES, plan del bloque 1, punto 1). Sigue en el ensayo repetido: durante 0009, un cobro y un kardex esperaron unos 0,4–0,5 s; publicar sin tráfico o que la propietaria acepte por escrito la excepción a 18a |
+| C2E-3 | P3 | `desplegar.sh` migraba sin `lock_timeout` ni reintento | `85a8e10`: `lock_timeout=5s` y hasta 3 intentos solo ante `55P03`/`40P01` (MIGRACIONES). Probado con tráfico en el ensayo repetido; si 0009 o 0016 se rinden, no se repite y el despliegue se repite a mano |
+| C2E-4 | P3 | El libro es de solo inserción frente al DML del rol de la aplicación, pero no frente a su DDL: es dueño de las tablas | documento: límite escrito (MIGRACIONES); la medida de fondo la decide la propietaria |
+| D1 | P3 | Los importes escritos admitían notación científica, `_` y cifras que no son ASCII | `238c04d` (C6-A §6.1) |
+| D2 | P3 | El contrato decía «400 `tipo`» al importar | documento (con H3) |
+| D3 | P3 | `GET apertura/<id>/lineas/` y mapear devuelven también las retiradas y el contrato no lo decía | documento (C6-A §6.6) |
+| I1 | P2 | Unir la guarda de convivencia de primera entrega sin más rompe su prueba de columnas | receta, paso 4 (MIGRACIONES) |
+| I2 | P2 | Al renumerar tenancy, `tests/test_esquema_contable.py` importa `0014_acciones_apertura` por nombre | receta, paso 2 (MIGRACIONES) |
+| I3 | P3 | `historico.destinar` (corte 2) no tiene en cuenta los rechazos confirmados del SRI de primera entrega | nota en la Parte F de la especificación; pendiente del corte 2 |
+| I4 | P3 | Las líneas de `core/importacion` que cita la Parte F se mueven con primera entrega | tabla en la receta, paso 8 (MIGRACIONES), y nota en la Parte F |
+| I5 | P3 | Primera entrega suma tres claves `SET_NULL` hacia el usuario al pendiente de borrar usuarios (inferido, no reproducido) | pendiente (abajo y en «Pendiente» de la segunda ronda del bloque 1) |
+| DOC44-2 (verificación del cierre) | P2 | El rubro (y el código) de una fila del lote no se revisaba: un CSV con «Caja<BEL>chica» se importaba, se mapeaba y se confirmaba, y el control quedaba en el concepto del asiento inicial, que ya no se cambia | `7a5c567`: en `apertura_importar.evaluar`, un control que no es espacio en el código o el rubro deja la fila en `error`; mapear desde ese lote responde 400 `validacion` con `filas.<n>.codigo` / `filas.<n>.rubro` (C6-A §6.1, «Textos libres», e importar). Prueba: `tests/test_apertura_importar.py::TestMapearDesdeElLote::test_controles_en_el_codigo_o_el_rubro`, que falla sin la corrección |
+
+**Refutados** (no son defecto; no se cambió nada):
+
+- **C2A-2** (un asiento podía llevar líneas de otro mes o año y un ejercicio con otro año): la especificación definitiva
+  fija las condiciones de los disparadores y no incluye esa coherencia; 0014 la sigue al pie de la letra y escribir así
+  exige usar el ORM fuera de `diario.py`, que la capa 1 prohíbe. Si la propietaria quiere endurecerlo, primero se cambia
+  la especificación y después va en una migración nueva, no editando 0014.
+- **H6** (el resultado en cuentas nominales sin declarar y el 403 de licencia antes que `sin_empresa`): los dos ya están
+  documentados como comportamiento aceptado (C6-A §6.5, regla 6, y §6.1; V9, «Cambios respecto de lo que había»).
+- **H8** (la lista de rutas GET sin parámetros no estaba en HANDOFF): la decisión 20(d) no pide que vaya aquí; está en
+  C6-A §6.3 y `tests/test_rutas.py` la vigila.
+- **H10** (el ejemplo de capacidades de C6-A §6.9 no trae `empresa` ni `licencia`): es un extracto de las funciones del
+  bloque y la forma completa está en V9, que la sección cita.
+
+**Archivos compartidos que tocó el cierre** (fuera de lo propio del corte; `git diff --stat 6efad50 7a5c567`):
+
+- `deploy/scripts/desplegar.sh` (`85a8e10`): `migrar()` con `lock_timeout` y reintento. Es el guion con que se publica
+  todo, y existe en `e0f2902`.
+- Del bloque 1 (existen en `8a421b3`): `core/contabilidad/api.py` (`ApiContable`: el 409 `reintentar` vale también para
+  C2 y C3), `cuentas.py` e `importar_cuentas.py` (`FOR NO KEY UPDATE`) y `capacidades.py` (el aviso
+  `auxiliares_incompletos` lee, en preparación, el auxiliar actual de la cuenta).
+- Pruebas compartidas: `tests/test_desplegar_releases.py` y `tests/test_cuentas_importacion.py` (del bloque 1) y
+  `tests/test_migracion_vuelta_fase.py` (existe en `e0f2902`). `tests/test_convivencia_versiones.py` es de este corte,
+  pero primera entrega trae el suyo: se unen como dice la receta, paso 4 (MIGRACIONES).
+
+Quien publique el bloque 1 por separado tiene que saber que estos archivos cambiaron en este corte.
+
+**Regla de bloqueos del plan de cuentas (C2A-1), para el código que venga.** Todas las claves foráneas hacia
+`contabilidad_cuenta` (`LineaAsiento`, `SaldoCuentaMes`, `LineaApertura`, `AuxiliarApertura`, `AplicacionAuxiliar`,
+`Contabilizacion` y `Cuenta.padre`) son `DEFERRABLE INITIALLY DEFERRED`: PostgreSQL toma el `FOR KEY SHARE` de cada
+cuenta al confirmar, en el orden en que se insertaron las filas. Por eso, una escritura del plan que bloquee más de una
+cuenta las bloquea con `FOR NO KEY UPDATE` y nunca retiene `FOR UPDATE` de una cuenta mientras espera otra.
+`_grupo_bloqueado` (el padre, en crear y en modificar) y la cuenta de `clasificar` siguen con `FOR UPDATE`: es la última
+cuenta que bloquean y solo hacen esperar. La importación del plan no entra en el orden global de bloqueos de la decisión
+común 4 ni toma el candado del libro: con `FOR NO KEY UPDATE` no comparte con el libro ningún bloqueo que choque. La
+decisión sigue sin incluir `Cuenta`, porque el libro nunca bloquea cuentas de forma explícita. Lo vigilan
+`tests/test_zz_diario_concurrencia_pg.py` (tres carreras: importación y asiento, importación y confirmar la apertura,
+mover una cuenta y asiento) y `tests/test_cuentas_importacion.py::TestCruceDeBloqueos`.
+
+**Las pruebas de cada corrección** (en su rama, antes de unir; la máquina, compartida):
+
+- `fix/c2c1-apertura` sobre `19105ff`: SQLite, 11 archivos (apertura, cuentas, inicio, diario, complemento, capacidades y
+  rutas), 615 aprobadas y 8 omitidas en 233 s (de 11:18 a 11:22 UTC, carga de 5,56 a 6,53); PostgreSQL,
+  `test_zz_apertura_concurrencia_pg`, `test_rls_libro_apertura` y `test_apertura_textos`, 61 aprobadas en 1509 s (de
+  10:39 a 11:17 UTC, carga de 8,60 a 5,91). Contra una copia de `6efad50` con las pruebas nuevas y solo los textos
+  nuevos añadidos: 40 fallan y 24 pasan (fallan exactamente las de regresión).
+- `fix/c2c1-importar` sobre `97eda32`: SQLite, cuentas, importación, diario y apertura, 351 aprobadas y 8 omitidas en
+  148 s (de 10:37 a 10:39 UTC, carga de 5,48 a 8,58); PostgreSQL, las tres baterías de concurrencia (cuentas, diario y
+  apertura), 36 aprobadas en 3829 s (de 10:52 a 12:21 UTC, carga de 8,25 a 4,31). Con `6efad50`, las tres carreras nuevas
+  fallan con el libro abortado por `40P01`.
+- `fix/c2c1-migraciones` sobre `6f27265`: SQLite, vuelta de la fase, convivencia, esquema, diario y apertura, 323
+  aprobadas en 915 s (de 11:04 a 11:19 UTC, carga de 7,10 a 11,70); PostgreSQL, seis archivos (esquema, seguridad por
+  filas, libro inmutable, vuelta de la fase, bloqueo de 0009 y claves anteriores), 222 aprobadas en 2935 s (de 11:25 a
+  13:10 UTC, carga de 4,63 a 4,91). Con `6efad50`, la guarda falla con las 26 claves y la prueba en PostgreSQL, en la
+  vuelta de 0011 y 0012.
+- `fix/c2c1-despliegue` sobre `85a8e10`: `tests/test_desplegar_releases.py`, 13 aprobadas en 16,5 s (10:27 UTC, carga
+  7,12); con el guion de `6efad50`, 5 fallan.
+- Las cuatro: `makemigrations --check --dry-run` sin cambios.
+- `7a5c567` (DOC44-2, directo en la rama), en una copia hecha con `git archive`: `tests/test_apertura_importar.py` en
+  SQLite, 41 aprobadas en 87,5 s (15/11, de 15:21 a 15:23 UTC, carga de 7,58 a 8,29). Con la corrección quitada, la
+  prueba nueva `test_controles_en_el_codigo_o_el_rubro` falla (15:20 UTC). No trae migraciones.
+- La documentación de este cierre se comprobó contra `72a68ee` con un sondeo del cliente de pruebas de Django en una copia
+  hecha con `git archive` (27 casos en SQLite, el 15/11 de 13:21 a 13:23 UTC, carga de 3,78 a 4,46; respuestas en
+  `/root/invoice15/contable/registros/doc-c2c1-sondeo-72a68ee.json`, y el sondeo en `doc-c2c1-sondeo-72a68ee.py`, que no
+  se entrega). No es una suite: solo obtiene las respuestas que citan los contratos. No tiene ningún caso de
+  `importe_total_excedido`: esa forma la comprueba `tests/test_apertura.py::TestBloqueos::test_total_que_no_cabe_en_un_asiento`
+  (en `19105ff`).
+
+**Verificación del cierre (15/11/2026, sobre `72a68ee` y los documentos de `44b8b71`).** Dos revisiones del código
+(apertura; migraciones y concurrencia, sin hallazgos), una de la documentación y el ensayo repetido; el hallazgo de la
+apertura lo revisó un escéptico. Registro en `/root/invoice15/contable/registros/verificacion-c2c1.json`.
+
+- **C2C1V-AP-1, refutado.** Con N = 0 por compensación al centavo (ingresos iguales a gastos) o P = 0 con líneas
+  marcadas que se anulan, declarar `en_cuentas_nominales` o `en_patrimonio` da `resultado_duplicado`. No es defecto: la
+  especificación (Parte B, regla 6) define la regla por las cifras N y P, B2-AP-2 se confirmó y se corrigió con esa
+  lectura y el contrato ya lo decía. El camino que vale (`no_aplica` con nota a mitad de año, o vacío a 31/12) confirma
+  con el mismo asiento inicial; solo cambia lo que queda guardado en `resultado_ejercicio`. Queda una frase en C6-A
+  §6.5, regla 6. Si la propietaria prefiere juzgar por las líneas, es una
+  decisión aparte.
+- **DOC44-1 a DOC44-15, confirmados.** Catorce de texto, corregidos en estos documentos: el 409 `reintentar` solo en las
+  rutas de `ApiContable`, los espacios que se colapsan, `no_aplica` a 31/12, los importes de un lote, los nombres
+  internos de textos, el orden real de las vueltas, la vuelta de 0010, las cifras viejas (55, siete), las sentencias de
+  0011 y 0012, la referencia de `detalle_fijado`, la severidad de B2-AP-2, lo que no cubrió el sondeo, la regla de
+  bloqueos del plan y los archivos compartidos. **DOC44-2 (P2) se corrigió en código, `7a5c567`** (fila al final de la
+  tabla de arriba).
+- El ensayo repetido sobre `72a68ee` (abajo, y MIGRACIONES) encontró además C2R-1 a C2R-3, de documento: corregidos.
+
+**Pruebas finales sobre el hash de cierre (`7a5c567`; después solo hay documentos).**
+
+- SQLite, suite completa sobre `7a5c567` (copia fija `wt-c2c1-pruebas`), el 15/11/2026 de 14:57 a 15:43 UTC: **2645
+  aprobadas, 156 omitidas, 0 fallidas** (46 min, carga de 2,7 a 8,1). Registro:
+  `/root/invoice15/contable/registros/cierre-c2c1-sqlite-7a5c567.log`.
+- PostgreSQL con RLS sobre `7a5c567`, los 24 archivos del bloque y los guardianes (los 21 de siempre más
+  `test_apertura_textos.py`, `test_zz_claves_anteriores_pg.py` y `test_desplegar_releases.py`), el 15/11/2026 de 14:57
+  a 16:18 UTC: **963 aprobadas, 0 fallidas** (1 h 21 min). Registro:
+  `/root/invoice15/contable/registros/cierre-c2c1-pg-7a5c567.log`.
+- Ensayo de la decisión 18 repetido sobre `72a68ee` (0016 y el `desplegar.sh` nuevo; `7a5c567` no toca migraciones ni
+  despliegue), **hecho el 15/11/2026** de 13:29 a 14:16 UTC, con `e0f2902` atendiendo y la máquina cargada (de 5,2 a
+  10,3 con 6 núcleos): ida con tráfico bien al primer intento, 285 peticiones durante `migrate` y ninguna fallida, 0
+  esperas de ventas, cobros y compras; 0011 y 0012 sin ningún bloqueo sobre tablas existentes (antes, 6,0 y 12,0 s sobre
+  `pos_company`); 0016 de 0,23 a 0,60 s, con `pos_company` y `contabilidad_movimientomanual` tomadas de 0,10 a 0,49 s;
+  kardex sin esperas (antes, hasta 5,47 s); uso del corte 99 de 99 (con los 22 casos de las correcciones); vuelta de
+  solo código sin pérdidas; vuelta de migraciones con la aplicación parada, 0016 la primera, con `AccessExclusiveLock`
+  de 0,51 a 0,64 s. Reintento: con `pos_company` retenida 7 s, 0004 se cortó a los 5 s y el intento 2 fue bien, 0
+  peticiones fallidas; con 0016 rendida (40 s retenida), no se repite, sale con error, `current` sigue en `e0f2902` y 0
+  fallidas. **C2E-1 resuelto; C2E-3 probado con tráfico; C2E-2 sigue** (durante 0009, un cobro y un kardex esperaron
+  unos 0,4–0,5 s). Límites: carga de la máquina (las duraciones no se comparan entre pasadas), una ejecución por
+  escenario y el muestreo fino congelado (corregido en esta pasada con el monitor de 100 ms). Detalle y tabla
+  comparada: MIGRACIONES, «Ensayo repetido sobre `72a68ee`».
+
+**Al conectar, además de lo de arriba** (todo en C6-A; lo que ya era así y el contrato no decía va marcado):
+
+- Un 409 `reintentar` puede llegar en cualquier ruta nueva de `/contabilidad/api/` (las de `ApiContable`; las del
+  kardex y del inventario de `e0f2902` no lo responden, y allí un interbloqueo sigue siendo un 500), con el cuerpo exacto
+  `{"error": "Otra operación usaba los mismos datos al mismo tiempo: no se guardó nada. Vuelve a intentarlo.", "codigo": "reintentar"}`:
+  se muestra `error` y se deja repetir el mismo envío, con la misma `clave` y la misma `version`, sin recargar.
+- El 409 `auxiliar_incompleto` de confirmar trae `lineas` (las que faltan por aceptar, siempre, aunque esté vacía) y
+  `sobran` (las aceptadas de más, **solo si hay alguna**), arriba y en su entrada de `bloqueos` (ya era así).
+- `GET apertura/<id>/lineas/` y la respuesta de mapear traen también las líneas retiradas (`retirada: true`, importes en
+  `null`) y `paginacion.total` las cuenta: filtrarlas por `retirada` para mostrar y sumar (ya era así).
+- Mientras la apertura se prepara, `detalle` y `auxiliares.estado` dicen el auxiliar que la cuenta declara ahora: si
+  alguien cambia el auxiliar de una cuenta, la apertura lo exige al validar y al confirmar sin volver a mapear.
+- Bloqueos nuevos `cuenta_no_aplica` (`lineas`, `ambitos`) e `importe_total_excedido` (`debe`, `haber`, `maximo`); un
+  texto libre con caracteres de control es 400 por campo. Un importe con notación científica, `_` o cifras que no son
+  ASCII es 400 por campo en mapear y en el PATCH; en un lote, la importación responde 200 y deja la fila en
+  `estado: "error"` con `errores: ["Escribe un importe válido."]`, y mapear desde ese lote da el 400 con
+  `filas.<n>.debe|haber|saldo`. Desde `7a5c567`, lo mismo con un carácter de control en el código o el rubro de una
+  fila: la fila queda en `error` y mapear da el 400 con `filas.<n>.codigo` / `filas.<n>.rubro`. Un respaldo con una
+  clave ya usada en otra apertura es 409 `clave_usada`, y una imagen ilegible, 400 con `errores.archivo`.
+
+**Pendientes reales, con dueño:**
+
+| Qué | Dueño | Cómo queda mientras tanto |
+|---|---|---|
+| `core/adjuntos/archivos._comprobar_imagen` tiene el mismo defecto que H1: solo captura `UnidentifiedImageError`, `DecompressionBombError`, `OSError` y `ValueError`, así que un PNG con la suma de un bloque dañada (`SyntaxError`) o sin IDAT (`IndexError`) da 500 en los comprobantes de pago y las capturas (comprobado por el corrector con Pillow 12.3.0) | Propietaria y orquestador: **entrega aparte**, porque es código publicado en `e0f2902` y compartido | Los respaldos de la apertura ya lo traducen a 400 (`respaldos.validar`); las rutas publicadas siguen con el 500 |
+| I3: `historico.destinar` y los rechazos confirmados del SRI de primera entrega | Claude, corte 2 (Parte F), con primera entrega integrada | Nota en la Parte F de la especificación |
+| I5: las tres claves `SET_NULL` hacia el usuario que trae primera entrega (`DocumentoImportado.ultima_consulta_por`, `BorradorFactura.creado_por` y `actualizado_por`) se suman al pendiente de borrar a un usuario con registros en otra empresa | El bloque propio de ese pendiente, con su ensayo (la propietaria decide cuándo) | Ese borrado sigue fallando como en producción |
+| Qué hacer cuando el auxiliar de una cuenta cambia **después** de confirmar la apertura (la Parte A lo permite sin auxiliares vigentes ni líneas con tercero) | Claude, corte 2 (auxiliares y sustitución) | La línea confirmada conserva el `detalle` fijado y la cuenta declara otro |
+| C2E-4: un rol dueño de las tablas distinto del que atiende, o un *event trigger* sobre las tablas del libro | **Propietaria** e infraestructura | Límite escrito en MIGRACIONES; `verificar` detecta un libro alterado |
+| C2E-2 (bloque 1): publicar sin tráfico, o aceptar por escrito la excepción a la decisión 18a | **Propietaria** | En el ensayo repetido, durante 0009 un cobro y un movimiento del kardex esperaron unos 0,4–0,5 s por `user_user`, y si 0004 o 0007 esperan un bloqueo, hasta 5 s por intento. Recomendación: publicar sin tráfico |
+| Que `desplegar.sh` repita también cuando 0009 o 0016 se rinden con su `RuntimeError` (hoy sale con error, `current` sigue en la versión anterior y el despliegue se repite a mano) | Propietaria, si lo quiere (decisión aparte) | Se repite a mano cuando la otra transacción suelta el bloqueo |
+| La medida de 0016 con la máquina tranquila y la limpieza de la base y el rol de medida del corrector (`fpa_c2e1`, `test_fpa_c2e1` y `/root/invoice15/c2e1-medicion/`, después de guardar sus registros). El ensayo repetido sobre `72a68ee` ya está hecho | Orquestador | Sin hacer |
+
+La tabla de **dependencia concreta del corte** (arriba) está al día con esto: las filas de la integración y del ensayo
+dicen lo que se hizo, y las nuevas, lo que queda.

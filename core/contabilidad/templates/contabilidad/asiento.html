@@ -1,0 +1,72 @@
+{% extends 'contabilidad/_recorrido.html' %}{% load static %}
+{# Pantalla funcional «Asiento» del recorrido contable (paquete U3). El diseño lo hace Codex después: campos, rutas, #}
+{# capacidades y mensajes no cambian. Lo compartido (cliente común, CSRF, datos de la página, mensajes) viene de la base. #}
+{# El asiento sale de GET /contabilidad/api/diario/<id>/ (id de asiento, en fp.pagina.parametros.id). El botón «Reversar» #}
+{# se pinta solo si el rol puede (funciones.asientos_manuales.acciones.reversar) y el asiento lo admite (vigente, tipo #}
+{# manual, histórico o ajuste, sin origen: libro_comun.js, `reversable`). El formulario del reverso envía motivo y fecha #}
+{# a POST /contabilidad/api/diario/<id>/reversar/ (P6) con su clave. #}
+{% block fp_css %}<link rel="stylesheet" href="{% static 'contabilidad/css/libro.css' %}">{% endblock %}
+{% block fp_js %}<script src="{% static 'contabilidad/js/libro_comun.js' %}" defer></script>
+<script src="{% static 'contabilidad/js/asiento.js' %}" defer></script>
+{% endblock %}
+{% block fp_intro %}<p class="text-muted">Un asiento del libro diario con sus líneas, su origen y, si lo tiene, su reverso. Un asiento no se edita ni se borra: se corrige con un reverso.</p>{% endblock %}
+{% block fp_contenido %}
+  <div id="fpAsiento" data-fp-pantalla="asiento">
+    <p class="fp-work-empty" data-fp-cargando role="status">Cargando el asiento…</p>
+
+    <section class="fp-work-section" data-fp-ficha hidden aria-labelledby="fpAsientoTitulo">
+      <h2 id="fpAsientoTitulo" tabindex="-1" data-fp-titulo>Asiento</h2>
+      <p class="fp-asiento-etiquetas" data-fp-etiquetas></p>
+      <dl class="fp-asiento-datos" data-fp-datos></dl>
+      <div class="alert alert-info mb-0" data-fp-nota role="note" hidden></div>
+    </section>
+
+    <section class="fp-work-section" data-fp-lineas hidden aria-labelledby="fpAsientoLineasTitulo">
+      <h2 id="fpAsientoLineasTitulo">Líneas</h2>
+      <div class="table-responsive">
+        <table class="table fp-work-cards fp-libro-lineas">
+          <thead>
+            <tr>
+              <th scope="col">N.º</th>
+              <th scope="col">Cuenta</th>
+              <th scope="col">Concepto</th>
+              <th scope="col">Tercero y documento</th>
+              <th scope="col" class="text-right">Debe</th>
+              <th scope="col" class="text-right">Haber</th>
+            </tr>
+          </thead>
+          <tbody data-fp-filas></tbody>
+        </table>
+      </div>
+      <dl class="fp-work-totals fp-libro-totales" data-fp-totales></dl>
+    </section>
+
+    <section class="fp-work-section" data-fp-acciones hidden aria-labelledby="fpAsientoAccionesTitulo">
+      <h2 id="fpAsientoAccionesTitulo">Corregir este asiento</h2>
+      <p class="text-muted" data-fp-no-reversa hidden></p>
+      <div class="fp-work-actions" data-fp-botones hidden>
+        <button type="button" class="btn btn-outline-secondary" data-fp-abrir-reverso aria-controls="fpAsientoReverso" aria-expanded="false">Reversar</button>
+      </div>
+      <form class="fp-work-form fp-asiento-reverso" id="fpAsientoReverso" data-fp-reverso hidden novalidate aria-labelledby="fpAsientoReversoTitulo">
+        <h3 id="fpAsientoReversoTitulo" class="fp-work-wide" tabindex="-1">Reversar el asiento</h3>
+        <p class="alert alert-warning fp-work-wide mb-0" data-fp-advertencia>El reverso es un asiento nuevo con los mismos importes cambiados de lado. El asiento original no se edita ni se borra, y el reverso no se puede deshacer.</p>
+        <div class="form-group fp-work-wide">
+          <label for="fpReversoMotivo">Motivo</label>
+          <textarea id="fpReversoMotivo" name="motivo" class="form-control" rows="2" maxlength="300" aria-describedby="fpReversoMotivoAyuda"></textarea>
+          <small id="fpReversoMotivoAyuda" class="form-text text-muted">Obligatorio, hasta 300 caracteres. Queda en el reverso y en la auditoría.</small>
+        </div>
+        <div class="form-group">
+          <label for="fpReversoFecha">Fecha del reverso (opcional)</label>
+          <input type="date" id="fpReversoFecha" name="fecha" class="form-control" aria-describedby="fpReversoFechaAyuda">
+          <small id="fpReversoFechaAyuda" class="form-text text-muted">Sin fecha, la del asiento. Si su mes está cerrado, elige una de un mes abierto, no anterior al asiento ni futura.</small>
+        </div>
+        <div class="fp-work-actions fp-work-wide">
+          <button type="submit" class="btn btn-primary">Registrar el reverso</button>
+          <button type="button" class="btn btn-outline-secondary" data-fp-cancelar-reverso>Cancelar</button>
+        </div>
+      </form>
+    </section>
+
+    <nav class="fp-work-actions" data-fp-navegacion aria-label="Este asiento en los libros" hidden></nav>
+  </div>
+{% endblock %}

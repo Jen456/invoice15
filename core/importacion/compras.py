@@ -403,7 +403,9 @@ def _texto_posible_duplicado(parecidas):
 
 def propuesta_compra(documento, *, hoy=None):
     """Lo que la pantalla y la API (§6.G) muestran antes de crear la compra: cabecera del XML, sugerencias (sin
-    preseleccionar), importes del XML, líneas con su sugerencia, advertencias y bloqueos."""
+    preseleccionar), importes del XML, líneas con su sugerencia, advertencias y bloqueos. `apertura`: la marca de la guarda
+    de la importación (contabilidad; None si no actúa), que además añade su bloqueo o su confirmación."""
+    from core.contabilidad import historico
     from core.importacion import servicios as sv
     from core.pos import compras
     hoy = hoy or timezone.localdate()
@@ -454,7 +456,7 @@ def propuesta_compra(documento, *, hoy=None):
     if parecidas:
         aviso('posible_duplicado', _texto_posible_duplicado(parecidas))
         confirmaciones.append('confirmar_no_duplicada')
-    return {
+    propuesta = {
         'tipo_comprobante': documento.cod_doc, 'numero': documento.numero, 'estab': documento.estab, 'pto_emi': documento.pto_emi,
         'secuencial': documento.secuencial, 'autorizacion': documento.clave_acceso,
         'fecha_emision': documento.fecha_emision.isoformat() if documento.fecha_emision else None,
@@ -480,6 +482,8 @@ def propuesta_compra(documento, *, hoy=None):
         'advertencias': advertencias, 'bloqueos': bloqueos,
         'textos': [TEXTOS['importes_del_xml'], TEXTOS['notas_sin_stock'] if documento.cod_doc in ('04', '05') else TEXTOS['stock']],
     }
+    historico.marcar(propuesta, documento, historico.CREAR_COMPRA)
+    return propuesta
 
 
 def _base_calculo(compra):
@@ -567,6 +571,7 @@ def crear_compra_desde_documento(documento, usuario, datos):
     """Crea la compra desde el documento importado (§3.6) en una sola transacción: bloquea el documento sin compra, crea
     el proveedor si hace falta, registra la compra con los importes del XML (el stock se mueve una sola vez, dentro de
     crear_compra) y vincula el documento con una actualización condicionada que debe afectar exactamente una fila."""
+    from core.contabilidad import historico
     from core.importacion import servicios as sv
     from core.importacion.models import DocumentoImportado, EquivalenciaProducto
     from core.pos import compras
@@ -585,6 +590,7 @@ def crear_compra_desde_documento(documento, usuario, datos):
         bloqueos = _bloqueos(documento, proveedor, lineas)
         if bloqueos:
             raise _error(bloqueos[0]['texto'], bloqueos[0]['codigo'])
+        historico.exigir(documento, datos.get(historico.CONFIRMACION))   # guarda de la importación (documento ya bloqueado)
         sv._exigir_revisable(documento, regla, datos)
         parecidas = _posibles_duplicadas(documento, proveedor)
         if parecidas and _si_no(datos.get('confirmar_no_duplicada')) is not True:

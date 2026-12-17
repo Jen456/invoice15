@@ -120,6 +120,42 @@ class AuditLog(models.Model):
         ('kardex_movimiento_anulado', 'Movimiento manual del kardex anulado'),
         # Diseño de factura (core/configuracion/diseno.py)
         ('diseno_factura_guardado', 'Diseño de factura guardado'),
+        # Plan de cuentas por empresa (core/contabilidad/cuentas.py y la importación con vista previa)
+        ('cuenta_creada', 'Plan de cuentas: cuenta creada'),
+        ('cuenta_modificada', 'Plan de cuentas: cuenta modificada'),
+        ('cuentas_importadas', 'Plan de cuentas: importación confirmada'),
+        # Libro diario y apertura contable (bloque 2). No hay acción por asiento: cada una lleva en su detalle el asiento
+        # que produjo (diario.py no audita; audita quien tiene la petición).
+        ('cuentas_clasificadas', 'Plan de cuentas: clase fijada por lote'),
+        ('inicio_contable_configurado', 'Inicio contable configurado'),
+        ('guarda_importacion_cambiada', 'Guarda de la importación encendida o apagada'),
+        ('apertura_creada', 'Apertura contable creada'),
+        ('apertura_modificada', 'Apertura contable modificada'),
+        ('apertura_importada', 'Apertura contable: archivo importado'),
+        ('apertura_enviada_revision', 'Apertura contable enviada a revisión'),
+        ('apertura_devuelta', 'Apertura contable devuelta a borrador'),
+        ('apertura_confirmada', 'Apertura contable confirmada'),
+        ('apertura_ajustada', 'Apertura contable ajustada'),
+        ('apertura_ajuste_reversado', 'Apertura contable: ajuste reversado'),
+        ('apertura_sustituida', 'Apertura contable sustituida'),
+        ('apertura_reversada', 'Apertura contable reversada'),
+        ('apertura_descartada', 'Apertura contable descartada'),
+        ('apertura_auxiliar_agregado', 'Apertura contable: auxiliares agregados'),
+        ('apertura_auxiliar_anulado', 'Apertura contable: auxiliar anulado'),
+        ('apertura_auxiliar_vinculado', 'Apertura contable: auxiliar vinculado o desvinculado'),
+        ('apertura_auxiliar_completado', 'Apertura contable: auxiliar completado'),
+        ('apertura_respaldo', 'Apertura contable: respaldo subido o anulado'),
+        ('apertura_cobro', 'Saldo inicial: cobro, pago o descargo registrado'),
+        ('apertura_cobro_anulado', 'Saldo inicial: cobro, pago o descargo anulado'),
+        ('apertura_cobro_recontabilizado', 'Saldo inicial: cobro recontabilizado'),
+        ('historico_destinado', 'Documento histórico destinado'),
+        ('historico_vinculo_anulado', 'Documento histórico: destino anulado'),
+        ('cobertura_declarada', 'Cobertura de un mes declarada'),
+        # Asientos manuales y reverso desde el diario (recorrido contable; lo mínimo del bloque 3). Solo las tres que se
+        # usan: `asiento_manual_guardado` cubre el alta, la edición y el descarte del borrador (con `accion` en el detalle).
+        ('asiento_manual_guardado', 'Asiento manual: borrador guardado o descartado'),
+        ('asiento_confirmado', 'Asiento manual confirmado'),
+        ('asiento_reversado', 'Asiento reversado desde el diario'),
     )
     created_at = models.DateTimeField(default=timezone.now, db_index=True, verbose_name='Fecha')
     user = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,

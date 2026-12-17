@@ -1,0 +1,11 @@
+{% extends 'contabilidad/_recorrido.html' %}{% load static %}
+{# Pantalla funcional «Nuevo asiento» del recorrido contable (paquete U5). El diseño lo hace Codex después: campos, rutas, #}
+{# capacidades y mensajes no cambian. Lo compartido (cliente común, CSRF, datos de la página, mensajes) viene de la base. #}
+{% block fp_js %}<script src="{% static 'contabilidad/js/asiento_nuevo.js' %}" defer></script>
+{% endblock %}
+{% block fp_intro %}<p class="text-muted">Registra un asiento manual: se guarda como borrador y entra al libro al confirmarlo.</p>{% endblock %}
+{% block fp_contenido %}
+  <div id="fpAsientoNuevo" data-fp-pantalla="asiento_nuevo">
+    <p class="fp-work-empty" data-fp-esqueleto>Esta pantalla está en construcción.</p>
+  </div>
+{% endblock %}

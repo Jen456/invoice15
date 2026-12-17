@@ -206,7 +206,10 @@ class TestPantallasYApi:
         pagina = client.get(f'/contabilidad/kardex/?producto={producto.pk}&desde={D1 - timedelta(days=5)}&hasta={HOY}')
         assert pagina.status_code == 200 and 'data-tipo="devolucion"' in pagina.content.decode()
         datos = client.get(f'/contabilidad/api/kardex/{producto.pk}/?desde={D1 - timedelta(days=5)}').json()
-        assert datos['saldo_final']['cantidad'] == 19 and datos['movimientos'][0]['costo_unitario'] == '1.000000'
+        # La entrada manual y la compra son del mismo día: el kardex las desempata por id, de tablas distintas (en
+        # PostgreSQL las secuencias no vuelven atrás entre pruebas): se busca la entrada por su tipo, no por su posición.
+        entrada = next(m for m in datos['movimientos'] if m['tipo'] == 'entrada_manual')
+        assert datos['saldo_final']['cantidad'] == 19 and entrada['costo_unitario'] == '1.000000'
         assert datos['capacidades'] == {'ver': True, 'registrar': True, 'anular': True, 'bloqueo': None}
         archivo = client.get(f'/contabilidad/kardex/exportar/?producto={producto.pk}&desde={D1 - timedelta(days=5)}&empresa={empresa.pk}')
         assert archivo.status_code == 200 and archivo['Content-Disposition'].startswith('attachment; filename="kardex-KDX1-')
@@ -306,12 +309,21 @@ def test_modulos_del_menu_y_roles():
     assert (kardex.name, kardex.module_type.name) == ('Kardex por producto', 'Contabilidad')
     # el icono de un grupo es único: uno repetido renombra el del otro grupo con «-x» (icono roto en el menú)
     assert kardex.module_type.icon == 'fas fa-book-open' and not ModuleType.objects.filter(icon__endswith='-x').exists()
-    assert set(kardex.permissions.values_list('codename', flat=True)) == {'view_kardex', 'add_movimientomanual', 'change_movimientomanual'}
+    # Con el módulo viajan los permisos del plan de cuentas (tests/test_cuentas.py) y los del libro y la apertura del bloque 2
+    # (tests/test_esquema_contable.py). Desde el recorrido contable esas pantallas tienen además su módulo, con sus mismos
+    # codenames (un permiso puede colgar de varios módulos): la tupla del kardex no cambió. Los tres de escritura del
+    # asiento cuelgan solo del módulo «Libro diario» (tests/test_andamiaje_recorrido.py).
+    del_kardex, del_plan = {'view_kardex', 'add_movimientomanual', 'change_movimientomanual'}, {'view_cuenta', 'add_cuenta', 'change_cuenta'}
+    del_libro = {'view_asiento', 'view_apertura', 'add_apertura', 'change_confirmacion_apertura', 'add_aplicacionauxiliar',
+                 'change_aplicacionauxiliar'}
+    assert set(kardex.permissions.values_list('codename', flat=True)) == del_kardex | del_plan | del_libro
+    del_asiento = {'add_asiento', 'change_asiento', 'change_reverso_asiento'}
 
     def permisos(rol):
         return set(Group.objects.get(name=rol).permissions.filter(content_type__app_label='contabilidad').values_list('codename', flat=True))
-    assert permisos(ROLE_ACCOUNTANT) == permisos(ROLE_OWNER) == {'view_kardex', 'add_movimientomanual', 'change_movimientomanual'}
-    assert permisos(ROLE_READONLY) == {'view_kardex'} and permisos(ROLE_SELLER) == set() == permisos(ROLE_CLIENT)
+    assert permisos(ROLE_ACCOUNTANT) == permisos(ROLE_OWNER) == permisos(ROLE_ADMIN) == del_kardex | del_plan | del_libro | del_asiento
+    assert permisos(ROLE_READONLY) == {'view_kardex', 'view_cuenta', 'view_asiento', 'view_apertura'}
+    assert permisos(ROLE_SELLER) == set() == permisos(ROLE_CLIENT)
 
 
 class TestPlanYPestanas:
@@ -341,3 +353,59 @@ def test_plan_vencido_tampoco_guarda_con_action_search(client, empresa, admin, p
     r = client.post('/contabilidad/api/kardex/movimientos/', datos)
     assert r.status_code == 403 and r.json()['codigo'] == 'plan'
     assert en(empresa, lambda: MovimientoManual.objects.count()) == 0
+
+
+class TestPrefijoDeLaApertura:
+    """El prefijo de clave `apertura-` es de la apertura contable (core/contabilidad/inventario_inicial.py): una clave de
+    usuario así se rechaza y sus saldos iniciales no se anulan desde el kardex (los anula el flujo de la apertura)."""
+
+    @pytest.mark.parametrize('clave', ['apertura-1-2345', 'APERTURA-99-1', 'Apertura-saldo'])
+    def test_una_clave_de_usuario_con_el_prefijo_se_rechaza(self, client, empresa, admin, producto, clave):
+        helpers.iniciar_sesion(client, admin, empresa=empresa)
+        respuesta = client.post('/contabilidad/api/kardex/movimientos/', {
+            'clave': clave, 'producto': producto.pk, 'tipo': 'saldo_inicial', 'fecha': D1.isoformat(), 'cantidad': '3',
+            'costo_unitario': '1.25', 'documento': 'Conteo físico'})
+        assert (respuesta.status_code, respuesta.json()['codigo']) == (400, 'clave')
+        assert 'son de la apertura contable' in respuesta.json()['error']
+        assert en(empresa, lambda: MovimientoManual.objects.count()) == 0
+        # el resto de claves, como siempre (también las que solo contienen la palabra)
+        otra = client.post('/contabilidad/api/kardex/movimientos/', {
+            'clave': 'mi-apertura-0001', 'producto': producto.pk, 'tipo': 'saldo_inicial', 'fecha': D1.isoformat(),
+            'cantidad': '3', 'costo_unitario': '1.25', 'documento': 'Conteo físico'})
+        assert otra.status_code == 201 and otra.json()['movimiento']['de_apertura'] is False
+
+    def test_el_saldo_inicial_de_la_apertura_no_se_anula_desde_el_kardex(self, client, empresa, admin, producto):
+        with company_context(empresa):   # la clave que escribe la apertura: apertura-<apertura>-<producto>
+            movimiento = MovimientoManual.objects.create(
+                clave=f'apertura-7-{producto.pk}', producto=producto, tipo='saldo_inicial', fecha=D1, cantidad=10,
+                costo_unitario=Decimal('2.000000'), documento='Apertura contable al 31/12/2025')
+        helpers.iniciar_sesion(client, admin, empresa=empresa)
+        respuesta = client.post(f'/contabilidad/api/kardex/movimientos/{movimiento.pk}/anular/', {'motivo': 'No va'})
+        cuerpo = respuesta.json()
+        assert (respuesta.status_code, cuerpo['codigo']) == (409, 'movimiento_de_apertura')
+        assert cuerpo['movimiento']['de_apertura'] is True and cuerpo['movimiento']['anulado'] is False
+        # tampoco desde el formulario de la página
+        client.post('/contabilidad/kardex/', {'accion': 'anular', 'movimiento': movimiento.pk, 'motivo': 'No va', 'producto': producto.pk})
+        assert en(empresa, lambda: MovimientoManual.objects.get(pk=movimiento.pk).anulado_en) is None
+        assert ver(empresa, producto)['movimientos'][0]['tipo'] == 'saldo_inicial'   # el kardex lo sigue contando
+        listado = client.get(f'/contabilidad/api/kardex/movimientos/?producto={producto.pk}').json()['movimientos']
+        assert [m['de_apertura'] for m in listado] == [True]
+
+    def test_una_clave_antigua_con_el_prefijo_se_anula_desde_el_kardex(self, client, empresa, admin, producto):
+        """Antes de reservar el prefijo la API aceptaba claves como «apertura-conteo-marzo». De la apertura es solo la
+        forma exacta que escribe ella (`apertura-<apertura>-<producto>`, con el producto del movimiento): lo demás es un
+        movimiento manual más, que se anula desde el kardex (el bloqueo `saldo_inicial_posterior` dice «anúlalo en el
+        kardex»). Registrar sigue rechazando cualquier clave nueva con el prefijo."""
+        claves = ['apertura-conteo-marzo', 'APERTURA-7-1', f'apertura-7-{producto.pk + 1}', f'apertura-7-{producto.pk}-b']
+        with company_context(empresa):
+            antiguos = [MovimientoManual.objects.create(
+                clave=clave, producto=producto, tipo='saldo_inicial', fecha=D1 + timedelta(days=n), cantidad=7,
+                costo_unitario=Decimal('1.500000'), documento='Conteo de marzo') for n, clave in enumerate(claves)]
+        helpers.iniciar_sesion(client, admin, empresa=empresa)
+        listado = client.get(f'/contabilidad/api/kardex/movimientos/?producto={producto.pk}').json()['movimientos']
+        assert {m['clave']: m['de_apertura'] for m in listado} == dict.fromkeys(claves, False)
+        for antiguo in antiguos:
+            respuesta = client.post(f'/contabilidad/api/kardex/movimientos/{antiguo.pk}/anular/',
+                                    {'motivo': 'Era el conteo del inventario inicial'})
+            assert (respuesta.status_code, respuesta.json()['movimiento']['anulado']) == (200, True), respuesta.content
+        assert ver(empresa, producto)['movimientos'] == []

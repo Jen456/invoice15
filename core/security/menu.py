@@ -6,6 +6,12 @@ poder trabajar con los históricos de una migración. Los módulos se identifica
 romper enlaces); solo cambian el grupo, el nombre visible y el orden. Un módulo que no exista en la base no se crea aquí,
 salvo los de MODULOS_NUEVOS y solo cuando su app ya tiene sus permisos (está migrada): nunca se muestra algo que no está
 implementado.
+
+Los módulos del recorrido contable (MODULOS_DEL_RECORRIDO) van aparte: solo se crean cuando se pide (`recorrido=True`), y
+solo lo piden start_installation y contabilidad 0018, la última migración de su entrega. Las migraciones anteriores que
+llaman aquí (contabilidad 0003, 0006 y 0015, entre otras) usan esta misma función con el código de hoy: sin esa
+separación, un `migrate` que se detuviera a medias dejaría entradas nuevas en el menú de todas las empresas con la versión
+publicada todavía atendiendo, que no tiene sus páginas.
 """
 
 # (nombre del grupo, icono —único—, orden, [(url, nombre visible, orden)])
@@ -59,6 +65,13 @@ ESTRUCTURA = (
     ('Contabilidad', 'fas fa-book-open', 66, (   # icono único: fa-calculator es el de «Facturación» desde la instalación
         ('/contabilidad/kardex/', 'Kardex por producto', 1),   # costo promedio ponderado (core/contabilidad)
         ('/contabilidad/inventario/', 'Inventario valorizado', 2),
+        # Recorrido contable (MODULOS_DEL_RECORRIDO): detrás de los dos publicados, que conservan su orden.
+        ('/contabilidad/inicio/', 'Inicio contable', 3),
+        ('/contabilidad/cuentas/', 'Plan de cuentas', 4),
+        ('/contabilidad/apertura/', 'Apertura contable', 5),
+        ('/contabilidad/diario/', 'Libro diario', 6),
+        ('/contabilidad/mayor/', 'Libro mayor', 7),
+        ('/contabilidad/balance/', 'Balance de comprobación', 8),
     )),
     ('Reportes', 'fas fa-chart-pie', 70, ()),   # sin cambios de nombre
     ('Configuración', 'fas fa-cogs', 80, (
@@ -126,7 +139,16 @@ MODULOS_NUEVOS = (
     # Kardex (core/contabilidad): lo crea contabilidad 0003 en instalaciones existentes.
     ('contabilidad', '/contabilidad/kardex/', 'fas fa-boxes',
      'Kardex por producto con costo promedio ponderado, calculado desde los documentos y completable a mano',
-     ('view_kardex', 'add_movimientomanual', 'change_movimientomanual')),
+     ('view_kardex', 'add_movimientomanual', 'change_movimientomanual',
+      # Plan de cuentas (C2): su API existe, su pantalla todavía no. Un rol solo recibe permisos a través de un módulo
+      # (sync_roles), así que viajan con este hasta que la pantalla tenga el suyo (contabilidad 0006 en instalaciones
+      # existentes). No cambia el nombre, el orden ni lo que muestra el menú.
+      'view_cuenta', 'add_cuenta', 'change_cuenta',
+      # Libro diario y apertura contable (bloque 2): lo mismo, sin pantalla ni módulo propios (contabilidad 0015 en
+      # instalaciones existentes). Solo los que el bloque reparte; los declarados para bloques posteriores (asiento manual,
+      # reverso, período, ejercicio) no cuelgan de ningún módulo hasta entonces.
+      'view_asiento', 'view_apertura', 'add_apertura', 'change_confirmacion_apertura',
+      'add_aplicacionauxiliar', 'change_aplicacionauxiliar')),
     ('contabilidad', '/contabilidad/inventario/', 'fas fa-warehouse',
      'Inventario valorizado a una fecha, al costo promedio del kardex', ('view_kardex',)),
     # Diseño de factura (piloto): lo crea configuracion 0005 en instalaciones existentes. Fuera del piloto el menú lo oculta
@@ -140,6 +162,35 @@ MODULOS_NUEVOS = (
      'Numeración de todos los establecimientos, puntos y documentos en una sola pantalla, con establecimientos del SRI',
      ('view_puntoautorizado',)),
 )
+
+# Módulos del recorrido contable (plan de cuentas → apertura → diario, mayor y balance → operación posterior), con la
+# misma forma que MODULOS_NUEVOS. organizar_menu solo los crea con `recorrido=True` (ver la cabecera). Cada uno lleva los
+# codenames de sus pantallas; un permiso puede colgar de varios módulos, y la tupla del kardex (arriba) no cambia: las
+# vueltas de contabilidad 0006 y 0015 siguen valiendo. Las subpáginas (importar el plan, cartera inicial, documentos
+# anteriores al corte, un asiento, borradores y asiento nuevo) no tienen módulo: cuelgan del de su pantalla
+# (core/contabilidad/paginas.py). Quien no tiene el Complemento Contable no los ve en el menú (core/security/models.py,
+# urls_ocultas); el kardex y el inventario siguen como estaban, con su candado.
+MODULOS_DEL_RECORRIDO = (
+    ('contabilidad', '/contabilidad/inicio/', 'fas fa-compass',
+     'Inicio contable: en qué etapa está la puesta en marcha y qué tiene pendiente la empresa',
+     ('view_kardex', 'view_cuenta')),
+    ('contabilidad', '/contabilidad/cuentas/', 'fas fa-sitemap',
+     'Plan de cuentas de la empresa: crear, editar, clasificar e importar las cuentas',
+     ('view_cuenta', 'add_cuenta', 'change_cuenta')),
+    ('contabilidad', '/contabilidad/apertura/', 'fas fa-flag-checkered',
+     'Apertura contable: cómo empezar, fecha de corte, saldos iniciales, su detalle, revisión y confirmación',
+     ('view_apertura', 'add_apertura', 'change_confirmacion_apertura', 'add_aplicacionauxiliar',
+      'change_aplicacionauxiliar')),
+    # Los tres permisos de escritura del asiento (registrar un manual, confirmarlo y reversarlo) cuelgan solo de aquí.
+    ('contabilidad', '/contabilidad/diario/', 'fas fa-book',
+     'Libro diario: asientos contabilizados, asientos manuales y su reverso',
+     ('view_asiento', 'add_asiento', 'change_asiento', 'change_reverso_asiento')),
+    ('contabilidad', '/contabilidad/mayor/', 'fas fa-list-alt',
+     'Libro mayor: movimientos y saldo de una cuenta en un rango de fechas', ('view_asiento',)),
+    ('contabilidad', '/contabilidad/balance/', 'fas fa-balance-scale-left',
+     'Balance de comprobación: sumas y saldos de las cuentas en un rango de fechas', ('view_asiento',)),
+)
+URLS_DEL_RECORRIDO = tuple(url for _, url, _, _, _ in MODULOS_DEL_RECORRIDO)
 
 
 def _sin_migrar(apps, app, permisos):
@@ -156,7 +207,8 @@ def _sin_migrar(apps, app, permisos):
     return False
 
 
-def organizar_menu(ModuleType, Module, Permission, apps=None):
+def organizar_menu(ModuleType, Module, Permission, apps=None, recorrido=False):
+    """`recorrido=True`: crea además los módulos de MODULOS_DEL_RECORRIDO (start_installation y contabilidad 0018)."""
     nombres = {url: (nombre, orden) for _, _, _, modulos in ESTRUCTURA for url, nombre, orden in modulos}
     for antiguo, nuevo in RENOMBRAR.items():
         if not ModuleType.objects.filter(name=nuevo).exists():   # el nombre es único: nunca dos grupos con el nuevo
@@ -171,7 +223,7 @@ def organizar_menu(ModuleType, Module, Permission, apps=None):
             tipo.orden = orden
             tipo.save(update_fields=['orden'])
         tipos[nombre] = tipo
-    for app, url, icono, descripcion, codigos in MODULOS_NUEVOS:
+    for app, url, icono, descripcion, codigos in MODULOS_NUEVOS + (MODULOS_DEL_RECORRIDO if recorrido else ()):
         permisos = Permission.objects.filter(content_type__app_label=app, codename__in=codigos)
         if not permisos.exists() or _sin_migrar(apps, app, permisos):
             continue   # app aún sin migrar (o deshecha): nunca se muestra un módulo sin implementar

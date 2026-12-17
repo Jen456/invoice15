@@ -1,0 +1,35 @@
+/* Plan de cuentas e importación del plan (recorrido contable, paquete U1). Pantallas funcionales: el diseño lo hace Codex
+   después. Solo lo que las clases compartidas (fp-work-*, static/css/facturaporaqui.css) no traen: la sangría y el botón
+   de plegar del árbol, la fila elegida y el estado «con error» de la vista previa. Todo bajo .fp-cuentas o
+   .fp-cuentas-importar (la raíz de cada página): nada global. */
+.fp-cuentas .fp-cuentas-cabecera { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .6rem; }
+.fp-cuentas .fp-cuentas-cabecera h2 { margin: 0; }
+.fp-cuentas .fp-cuentas-cabecera .fp-work-actions { margin: 0; }
+.fp-cuentas .fp-cuentas-codigo { display: inline-flex; align-items: center; gap: .25rem; white-space: nowrap; }
+.fp-cuentas .fp-cuentas-plegar { min-width: 44px; min-height: 44px; padding: 0 .35rem; color: #163b50; text-decoration: none; font-size: 1.1rem; }
+.fp-cuentas .fp-cuentas-plegar:disabled { opacity: .45; }
+.fp-cuentas .fp-cuentas-hoja { display: inline-block; width: 44px; }
+.fp-cuentas .table td.fp-cuentas-sangria { padding-left: calc(.85rem + var(--fp-nivel, 0) * 1.1rem); }
+.fp-cuentas tr[data-tipo=grupo] td:nth-child(2) { font-weight: 650; }
+.fp-cuentas tr[data-activa=false] td { color: #5f6f78; }
+.fp-cuentas tr[aria-current=true] td { background: #e5f1f6; }
+.fp-cuentas tr[aria-current=true] td:first-child { box-shadow: inset 4px 0 0 #19617e; }
+.fp-cuentas .fp-cuentas-acciones { display: flex; flex-wrap: wrap; gap: .4rem; }
+.fp-cuentas .fp-work-tag { white-space: nowrap; overflow-wrap: normal; }
+.fp-cuentas .table td, .fp-cuentas-importar .table td { overflow-wrap: break-word; }   /* corta una palabra solo si no cabe */
+.fp-cuentas .fp-cuentas-editor { border-top: 4px solid #19617e; }
+.fp-cuentas .fp-cuentas-clasificar { margin-top: 1.2rem; padding-top: 1rem; border-top: 1px solid #dbe7ed; }
+.fp-cuentas-importar .fp-work-tag { white-space: nowrap; overflow-wrap: normal; }
+.fp-cuentas-importar .fp-work-tag[data-state=error] { color: #8a1f12; background: #fde8e4; }
+.fp-cuentas-importar tr[data-estado=error] td:first-child { box-shadow: inset 4px 0 0 #c9402a; }
+.fp-cuentas-importar .fp-cuentas-observaciones { margin: 0; padding-left: 1.1rem; }
+.fp-cuentas-importar .fp-cuentas-observaciones li { margin-bottom: .25rem; }
+.fp-cuentas-importar fieldset { min-width: 0; }
+.fp-cuentas-importar fieldset legend { font-size: 1rem; font-weight: 700; margin-bottom: .3rem; }
+.fp-cuentas-importar .table td[data-label=Tipo], .fp-cuentas-importar .table td[data-label=Clase],
+.fp-cuentas-importar .table td[data-label=Estado] { white-space: nowrap; overflow-wrap: normal; }
+.fp-cuentas-importar fieldset.is-invalid { box-shadow: inset 4px 0 0 #c9402a; padding-left: .8rem; }
+@media (max-width: 767.98px) {
+  .fp-cuentas .fp-cuentas-codigo { white-space: normal; }
+  .fp-cuentas .table td.fp-cuentas-sangria { padding-left: calc(.85rem + var(--fp-nivel, 0) * .6rem); }
+}

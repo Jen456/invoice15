@@ -16,6 +16,7 @@
             <div class="form-check"><input type="checkbox" class="form-check-input" name="confirmar_plazo_ats" id="id_confirmar_plazo_ats" value="si"><label class="form-check-label" for="id_confirmar_plazo_ats">Registrar también las que llevan más de un año desde su emisión (el ATS no las admite)</label></div>
             <div class="form-check"><input type="checkbox" class="form-check-input" name="confirmar_sin_verificar" id="id_confirmar_sin_verificar" value="si"><label class="form-check-label" for="id_confirmar_sin_verificar">Incorporar también las que no están verificadas en el SRI</label></div>
             <div class="form-check"><input type="checkbox" class="form-check-input" name="confirmar_no_duplicada" id="id_confirmar_no_duplicada" value="si"><label class="form-check-label" for="id_confirmar_no_duplicada">Confirmo que las marcadas como posible duplicado son compras distintas</label></div>
+            {% if plan.guarda %}<div class="form-check" data-guarda="anterior_al_corte"><input type="checkbox" class="form-check-input" name="confirmar_anterior_al_corte" id="id_confirmar_anterior_al_corte" value="si"><label class="form-check-label" for="id_confirmar_anterior_al_corte">{{ plan.guarda.casilla }}</label></div>{% endif %}
         </div></fieldset>
         {% if plan.proveedores_nuevos %}
         <fieldset class="card fp-retencion-panel mb-3"><div class="card-body">
@@ -42,13 +43,14 @@
                 <td data-label="Emisor">{% if i.emisor %}{{ i.emisor.razon_social|default:i.emisor.ruc }}<br><small class="text-muted">{{ i.emisor.ruc }}</small>{% endif %}</td>
                 <td data-label="Total" class="text-right">{% if i.importe_total %}${{ i.importe_total }}{% endif %}</td>
                 <td data-label="Acción">{% if i.accion == 'crear_compra' %}Crear compra{% elif i.accion == 'registrar_retencion' %}Registrar retención recibida{% elif i.accion == 'vincular_venta' %}Vincular con la venta{% else %}—{% endif %}</td>
-                <td data-label="Estado"><small>{{ i.verificacion_nombre|default:i.verificacion }}</small><span class="fp-import-tag" data-state="{{ i.estado }}">{% for k, v in plan.resumen.estados.items %}{% if k == i.estado %}{{ v }}{% endif %}{% endfor %}</span></td>
+                <td data-label="Estado"><small>{{ i.verificacion_nombre|default:i.verificacion }}</small><span class="fp-import-tag" data-state="{{ i.estado }}">{% for k, v in plan.resumen.estados.items %}{% if k == i.estado %}{{ v }}{% endif %}{% endfor %}</span>{% if i.apertura %}<span class="fp-import-tag" data-state="{{ i.apertura.codigo }}">{{ i.apertura.marca }}</span>{% endif %}</td>
                 <td data-label="Detalle">
                     {% for b in i.bloqueos %}<div class="text-danger">{{ b.texto }}</div>{% endfor %}
                     {% for e in i.errores %}<div class="text-danger">{{ e.texto }}</div>{% endfor %}
                     {% for a in i.advertencias %}<div class="text-muted small">{{ a.texto }}</div>{% endfor %}
+                    {% if i.apertura and i.apertura.confirmacion %}<div class="small" data-guarda="{{ i.apertura.codigo }}">{{ i.apertura.texto }}</div>{% endif %}
                     {% if i.proveedor_nuevo %}<div class="small">Proveedor nuevo: completa celular y correo arriba.</div>{% endif %}
-                    {% for c in i.confirmaciones %}<div class="small">Requiere: {% if c == 'confirmar_plazo_ats' %}confirmar fuera del plazo del ATS{% elif c == 'confirmar_sin_verificar' %}confirmar sin verificación del SRI{% else %}confirmar que no es duplicada{% endif %}</div>{% endfor %}
+                    {% for c in i.confirmaciones %}<div class="small">Requiere: {% if c == 'confirmar_plazo_ats' %}confirmar fuera del plazo del ATS{% elif c == 'confirmar_sin_verificar' %}confirmar sin verificación del SRI{% elif c == 'confirmar_anterior_al_corte' %}{{ plan.guarda.requiere }}{% else %}confirmar que no es duplicada{% endif %}</div>{% endfor %}
                     {% if i.pendientes_revision %}<div class="small text-muted">Quedará pendiente: {% for p in i.pendientes_revision %}{{ p.texto }}{% if not forloop.last %}, {% endif %}{% endfor %}</div>{% endif %}
                     {% if i.compra_id %}<div class="small">Compra #{{ i.compra_id }}</div>{% endif %}
                 </td>

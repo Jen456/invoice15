@@ -212,7 +212,7 @@ Referencia de rutas: [config/urls.py](config/urls.py). Proformas, Bancos, Contab
 1. `CompanyMiddleware` resuelve la empresa desde la sesión y comprueba la membresía activa. El cliente no decide libremente el `company_id` de una operación.
 2. El contexto de `core.tenancy.context` usa `contextvars`. Los gestores de empresa exigen un contexto válido; una consulta sin empresa falla cerrada.
 3. Las relaciones entre registros deben permanecer dentro de la misma empresa.
-4. PostgreSQL añade políticas RLS mediante `app.company_id` y `app.platform`. SQLite no reproduce esta capa. El rol PostgreSQL de la aplicación no debe eludir RLS con privilegios de superusuario/BYPASSRLS.
+4. PostgreSQL añade políticas RLS mediante `app.company_id` y `app.platform`. SQLite no reproduce esta capa. El rol PostgreSQL de la aplicación no debe eludir RLS con privilegios de superusuario/BYPASSRLS. En los servidores con los roles separados (`deploy/scripts/roles-bd.sh`) tampoco es dueño de la base ni de sus tablas: solo trabaja con datos, y el esquema lo cambia el rol dueño, que solo usan las migraciones.
 5. Los procesos de fondo usan `company_context(company)`; `platform_scope()` es un acceso explícito de plataforma, no un atajo para código ordinario de empresa.
 
 Seis roles: Propietario, Administrador, Contador, Vendedor, Consulta y Cliente. La matriz efectiva reside en [core/tenancy/roles.py](core/tenancy/roles.py) y en los permisos de cada vista. Actualmente el rol Contador tiene lectura en sus módulos; la escritura contable pertenece al plan de la siguiente fase. Un Administrador de empresa no equivale al superusuario de `/plataforma/`.
@@ -226,7 +226,7 @@ Seis roles: Propietario, Administrador, Contador, Vendedor, Consulta y Cliente. 
 | `FPA_ENTORNO`, `FPA_ENV_FILE` | Etiqueta del entorno y ubicación opcional de su configuración. |
 | `SECRET_KEY`, `DEBUG` | Clave propia de Django y modo de depuración; depuración desactivada en servicio. |
 | `ALLOWED_HOSTS`, `CSRF_TRUSTED_ORIGINS`, `FPA_URL_APP` | Dominios admitidos, orígenes confiables y URL pública para retornos. |
-| `DATABASE_URL`, `DB_CONN_MAX_AGE` | Conexión de base de datos y reutilización; PostgreSQL en servicio. |
+| `DATABASE_URL`, `DB_CONN_MAX_AGE` | Conexión de base de datos y reutilización; PostgreSQL en servicio. Con los roles separados es el rol de la aplicación (sin DDL); la URL del rol dueño va aparte, en `<entorno>.migraciones.env` (solo de root), y solo la usa `desplegar.sh` para `migrate` y `createcachetable`. |
 | `FPA_CLAVES_CIFRADO` | Lista de llaves Fernet. La primera cifra; las restantes permiten descifrar durante rotaciones. |
 | `FPA_ARCHIVOS` | Raíz privada de archivos subidos (`MEDIA_ROOT`). |
 | `STATIC_ROOT`, `FPA_STATIC_STORAGE` | Salida y almacenamiento de recursos estáticos; en servicio se usan nombres con huella. |
@@ -361,11 +361,13 @@ Estos comandos no se ejecutaron al redactar este manual técnico.
 
 ### Despliegue, respaldo y reversión
 
-El script versionado de la aplicación crea una release desde Git, instala dependencias con hashes, respalda PostgreSQL, aplica migraciones, crea caché, recopila estáticos, ejecuta comprobaciones y activa `current`. Reinicia el servicio y comprueba `/login/`. Conserva cinco releases y hasta treinta respaldos previos de despliegue. `entregas/` se excluye del archivo desplegado.
+El script versionado de la aplicación crea una release desde Git, instala dependencias con hashes, respalda PostgreSQL, aplica migraciones, crea caché, recopila estáticos, ejecuta comprobaciones y activa `current`. Reinicia el servicio y comprueba `/login/`; si esa comprobación falla, vuelve a la release anterior. Conserva cinco releases y hasta treinta respaldos previos de despliegue. La release de un despliegue que no queda activo (falla antes de activarse, por ejemplo en las migraciones, o no pasa la comprobación) se borra al terminar, salvo en la primera instalación. `entregas/` se excluye del archivo desplegado.
 
 El respaldo diario conserva catorce volcados PostgreSQL, usa exclusión mutua y comprueba que el archivo contenga datos de suficientes tablas. Las políticas RLS exigen el alcance de plataforma previsto por los scripts para no generar un respaldo parcial. Además de la base deben preservarse archivos privados y llaves de cifrado mediante el procedimiento seguro de operación. La estrategia externa de copias debe verificarse en infraestructura; un script en Git no demuestra que una copia remota se haya realizado.
 
-**Revertir código no revierte la base.** `desplegar.sh <entorno> --revertir` cambia a la release anterior; las migraciones/datos requieren evaluación y, si procede, restauración del respaldo correspondiente. La prueba de recuperación se hace en una instancia aislada, validando empresas, archivos, descifrado y versión antes de intervenir producción. Evitar instrucciones destructivas de restauración copiadas sin conocer la topología.
+**Roles de la base.** `deploy/scripts/roles-bd.sh` separa el rol con que atiende la aplicación (`<dueño>_app`, solo datos) del rol dueño de la base, que queda para las migraciones; no cambia el dueño de ningún objeto. Con los roles separados, `desplegar.sh` migra con el dueño, aplica y comprueba los privilegios de `deploy/sql/` antes de activar, y `restaurar.sh` y `probar-restauracion.sh` restauran con el dueño y vuelven a aplicarlos: después de separar, restaurar solo con los guiones de esta versión o posteriores. Plan de aplicación, comprobación y reversa: `entregas/facturaporaqui/ROLES-BASE-DE-DATOS.md`.
+
+**Revertir código no revierte la base.** `desplegar.sh <entorno> --revertir` cambia a la release anterior (la más reciente que no es `current`); las migraciones/datos requieren evaluación y, si procede, restauración del respaldo correspondiente. Antes del reinicio, la release de destino vuelve a recoger los estáticos (`collectstatic --clear`: `STATIC_ROOT` es uno para todas las versiones) y, si la que se deja trae `contabilidad 0018` (módulos del recorrido contable en el menú) y la de destino no, 0018 se deshace con el código que la trae; lo mismo hace la vuelta automática cuando la salud falla. Cada release crea su entorno con `UV_LINK_MODE=copy` (sin enlaces duros a la caché de uv). La prueba de recuperación se hace en una instancia aislada, validando empresas, archivos, descifrado y versión antes de intervenir producción. Evitar instrucciones destructivas de restauración copiadas sin conocer la topología.
 
 ### Pruebas y criterios de integración
 

@@ -1,0 +1,156 @@
+{% extends 'contabilidad/_recorrido.html' %}{% load static %}
+{# Pantalla funcional «Plan de cuentas» del recorrido contable (paquete U1). El diseño lo hace Codex después: campos, rutas, #}
+{# capacidades y mensajes no cambian. Lo compartido (cliente común, CSRF, datos de la página, mensajes) viene de la base. #}
+{# Los campos se llaman como en la API (C2 del contrato v9: GET y POST cuentas/, PATCH cuentas/<id>/, POST #}
+{# cuentas/clasificar/) y las opciones de tipo, clase y auxiliar son las del modelo (tests/test_pagina_cuentas.py). El #}
+{# árbol, las cifras y los botones los pinta cuentas.js con lo que responde la API y lo que dejan las capacidades. #}
+{% block fp_css %}<link rel="stylesheet" href="{% static 'contabilidad/css/cuentas.css' %}">{% endblock %}
+{% block fp_js %}<script src="{% static 'contabilidad/js/cuentas_comun.js' %}" defer></script>
+<script src="{% static 'contabilidad/js/cuentas.js' %}" defer></script>
+{% endblock %}
+{% block fp_intro %}<p class="text-muted">Las cuentas de la empresa: los grupos ordenan y las cuentas de movimiento reciben los asientos. Declara la clase de cada cuenta (dónde va en los estados) y, en las de movimiento, el auxiliar que explica su saldo en la apertura.</p>{% endblock %}
+{% block fp_contenido %}
+  <div id="fpCuentas" data-fp-pantalla="cuentas">
+    <p class="fp-work-empty" data-fp-cargando role="status">Cargando el plan de cuentas…</p>
+
+    <section class="fp-work-section fp-cuentas-editor" data-fp-editor hidden aria-labelledby="fpCuentaTitulo">
+      <h2 id="fpCuentaTitulo" tabindex="-1" data-fp-editor-titulo>Nueva cuenta</h2>
+      <p class="text-muted" data-fp-editor-ayuda></p>
+      <div data-fp-editor-mensaje role="status" aria-live="polite" tabindex="-1" hidden></div>
+      <form class="fp-work-form" data-fp-cuenta novalidate>
+        <div class="form-group">
+          <label for="fpCuentaCodigo">Código</label>
+          <input type="text" id="fpCuentaCodigo" name="codigo" class="form-control" maxlength="30" autocomplete="off" spellcheck="false" aria-describedby="fpCuentaCodigoAyuda">
+          <small id="fpCuentaCodigoAyuda" class="form-text text-muted" data-fp-ayuda-codigo>Hasta 30 caracteres. No se cambia después del alta.</small>
+        </div>
+        <div class="form-group">
+          <label for="fpCuentaNombre">Nombre</label>
+          <input type="text" id="fpCuentaNombre" name="nombre" class="form-control" maxlength="200" autocomplete="off">
+        </div>
+        <div class="form-group">
+          <label for="fpCuentaTipo">Tipo</label>
+          <select id="fpCuentaTipo" name="tipo" class="form-control" aria-describedby="fpCuentaTipoAyuda">
+            <option value="movimiento">Movimiento</option>
+            <option value="grupo">Grupo</option>
+          </select>
+          <small id="fpCuentaTipoAyuda" class="form-text text-muted">Un grupo ordena otras cuentas; una cuenta de movimiento recibe los asientos.</small>
+        </div>
+        <div class="form-group">
+          <label for="fpCuentaPadre">Cuenta padre</label>
+          <select id="fpCuentaPadre" name="padre_id" class="form-control" aria-describedby="fpCuentaPadreAyuda">
+            <option value="">Ninguna: va en la raíz</option>
+          </select>
+          <small id="fpCuentaPadreAyuda" class="form-text text-muted">Solo un grupo de esta empresa.</small>
+        </div>
+        <div class="form-group">
+          <label for="fpCuentaClase">Clase</label>
+          <select id="fpCuentaClase" name="clase" class="form-control" aria-describedby="fpCuentaClaseAyuda">
+            <option value="">Sin clase</option>
+            <option value="activo">Activo</option>
+            <option value="pasivo">Pasivo</option>
+            <option value="patrimonio">Patrimonio</option>
+            <option value="ingreso">Ingreso</option>
+            <option value="costo">Costo</option>
+            <option value="gasto">Gasto</option>
+          </select>
+          <small id="fpCuentaClaseAyuda" class="form-text text-muted">Dónde va en los estados: balance (activo, pasivo, patrimonio) o resultados (ingreso, costo, gasto). Si esta cuenta lleva saldo en la apertura, sin clase la apertura no se puede enviar a revisión.</small>
+        </div>
+        <div class="form-group">
+          <label for="fpCuentaAuxiliar">Auxiliar</label>
+          <select id="fpCuentaAuxiliar" name="auxiliar" class="form-control" aria-describedby="fpCuentaAuxiliarAyuda">
+            <option value="">Sin auxiliar</option>
+            <option value="cliente">Clientes</option>
+            <option value="proveedor">Proveedores</option>
+            <option value="inventario">Inventario</option>
+            <option value="banco">Bancos</option>
+            <option value="activo">Activos</option>
+            <option value="tributario">Tributario</option>
+          </select>
+          <small id="fpCuentaAuxiliarAyuda" class="form-text text-muted" data-fp-ayuda-auxiliar>Qué detalle explica su saldo en la apertura (facturas por cobrar, productos, cuentas bancarias…). Solo en cuentas de movimiento.</small>
+        </div>
+        <div class="form-group fp-work-wide" data-fp-motivo hidden>
+          <label for="fpCuentaMotivo">Motivo del cambio de auxiliar (opcional)</label>
+          <textarea id="fpCuentaMotivo" name="motivo" class="form-control" maxlength="300" rows="2" aria-describedby="fpCuentaMotivoAyuda"></textarea>
+          <small id="fpCuentaMotivoAyuda" class="form-text text-muted">Si la cuenta está en la apertura confirmada, la apertura conserva el detalle que fijó y el cambio queda en su historia con este motivo.</small>
+        </div>
+        <div class="form-group fp-work-wide" data-fp-activa hidden>
+          <div class="form-check">
+            <input type="checkbox" id="fpCuentaActiva" name="activa" class="form-check-input" aria-describedby="fpCuentaActivaAyuda">
+            <label for="fpCuentaActiva" class="form-check-label">Cuenta activa</label>
+          </div>
+          <small id="fpCuentaActivaAyuda" class="form-text text-muted">Una cuenta no se borra: se desactiva. Un grupo se desactiva cuando ya no tiene cuentas activas debajo, y una cuenta con movimientos no se desactiva.</small>
+        </div>
+        <p class="fp-work-wide text-muted mb-0" data-fp-version></p>
+        <div class="fp-work-actions fp-work-wide">
+          <button type="submit" class="btn btn-primary" data-fp-guardar>Crear la cuenta</button>
+          <button type="button" class="btn btn-outline-secondary" data-accion="cancelar">Cancelar</button>
+        </div>
+      </form>
+      <form class="fp-cuentas-clasificar" data-fp-clasificar hidden novalidate aria-labelledby="fpClasificarTitulo">
+        <h3 id="fpClasificarTitulo">Clasificar el grupo y sus cuentas sin clase</h3>
+        <p class="text-muted">Pone la clase en este grupo y, si lo marcas, en las cuentas que cuelgan de él y todavía no tienen clase. Nunca cambia una clase ya puesta.</p>
+        <div class="fp-work-form">
+          <div class="form-group">
+            <label for="fpClasificarClase">Clase</label>
+            <select id="fpClasificarClase" name="clase" class="form-control">
+              <option value="activo">Activo</option>
+              <option value="pasivo">Pasivo</option>
+              <option value="patrimonio">Patrimonio</option>
+              <option value="ingreso">Ingreso</option>
+              <option value="costo">Costo</option>
+              <option value="gasto">Gasto</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <div class="form-check">
+              <input type="checkbox" id="fpClasificarDescendientes" name="incluir_descendientes" class="form-check-input" checked>
+              <label for="fpClasificarDescendientes" class="form-check-label">También sus cuentas descendientes sin clase</label>
+            </div>
+          </div>
+        </div>
+        <div class="fp-work-actions"><button type="submit" class="btn btn-outline-primary">Clasificar</button></div>
+      </form>
+    </section>
+
+    <section class="fp-work-section" data-fp-lista hidden aria-labelledby="fpCuentasTitulo">
+      <div class="fp-cuentas-cabecera">
+        <h2 id="fpCuentasTitulo">Cuentas</h2>
+        <div class="fp-work-actions">
+          <button type="button" class="btn btn-primary" data-accion="nueva" hidden>Nueva cuenta</button>
+          <a class="btn btn-outline-secondary" data-accion="importar" href="{{ pagina.paginas.cuentas_importar }}" hidden>Importar desde un archivo</a>
+        </div>
+      </div>
+      <div class="fp-work-stats" data-fp-resumen></div>
+      <form class="form-inline" role="search" data-fp-buscar aria-label="Buscar en el plan de cuentas">
+        <label for="fpCuentasQ">Buscar por código o nombre</label>
+        <input type="search" id="fpCuentasQ" name="q" class="form-control" maxlength="200" autocomplete="off">
+        <label for="fpCuentasFiltro">Mostrar</label>
+        <select id="fpCuentasFiltro" name="filtro" class="form-control">
+          <option value="activas">Las activas</option>
+          <option value="todas">Todas, también las inactivas</option>
+          <option value="sin_clase">Las de movimiento sin clase</option>
+          <option value="inactivas">Las inactivas</option>
+        </select>
+        <button type="submit" class="btn btn-outline-secondary">Buscar</button>
+        <button type="button" class="btn btn-outline-secondary" data-accion="limpiar">Limpiar</button>
+      </form>
+      <div class="fp-work-actions">
+        <button type="button" class="btn btn-outline-secondary btn-sm" data-accion="desplegar">Desplegar todo</button>
+        <button type="button" class="btn btn-outline-secondary btn-sm" data-accion="plegar">Plegar todo</button>
+        <span class="text-muted" data-fp-conteo role="status" aria-live="polite"></span>
+      </div>
+      <div class="table-responsive" tabindex="0" role="region" aria-label="Plan de cuentas" data-fp-tabla>
+        <table class="table table-sm fp-work-cards">
+          <thead><tr><th scope="col">Código</th><th scope="col">Nombre</th><th scope="col">Tipo</th><th scope="col">Clase</th>
+            <th scope="col">Auxiliar</th><th scope="col">Estado</th><th scope="col">Acciones</th></tr></thead>
+          <tbody data-fp-filas></tbody>
+        </table>
+      </div>
+      <div class="fp-work-empty" data-fp-vacio hidden>
+        <p><strong>Todavía no hay cuentas en el plan.</strong></p>
+        <p class="mb-0">Crea la primera cuenta o importa el plan desde un archivo (CSV o XLSX).</p>
+      </div>
+      <p class="fp-work-empty" data-fp-sin-resultados hidden>Ninguna cuenta coincide con la búsqueda.</p>
+    </section>
+  </div>
+{% endblock %}

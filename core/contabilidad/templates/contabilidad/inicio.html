@@ -1,0 +1,38 @@
+{% extends 'contabilidad/_recorrido.html' %}{% load static %}
+{# Pantalla funcional «Inicio contable» del recorrido contable (paquete U3). El diseño lo hace Codex después: campos, rutas, #}
+{# capacidades y mensajes no cambian. Lo compartido (cliente común, CSRF, datos de la página, mensajes) viene de la base. #}
+{# Todo sale de GET /contabilidad/api/inicio/ (C1 del contrato v9): las etapas, los pasos (libro_comun.js, `pasos`), los #}
+{# avisos de las funciones y los pendientes. Un paso nunca se da por hecho por haber abierto una pantalla. #}
+{% block fp_css %}<link rel="stylesheet" href="{% static 'contabilidad/css/libro.css' %}">{% endblock %}
+{% block fp_js %}<script src="{% static 'contabilidad/js/libro_comun.js' %}" defer></script>
+<script src="{% static 'contabilidad/js/inicio.js' %}" defer></script>
+{% endblock %}
+{% block fp_intro %}<p class="text-muted">En qué etapa está la puesta en marcha de la contabilidad de la empresa, qué paso sigue y qué tiene pendiente.</p>{% endblock %}
+{% block fp_contenido %}
+  <div id="fpInicio" data-fp-pantalla="inicio">
+    <p class="fp-work-empty" data-fp-cargando role="status">Cargando el estado de la contabilidad…</p>
+
+    <section class="fp-work-section" data-fp-estado hidden aria-labelledby="fpInicioEstado">
+      <h2 id="fpInicioEstado">Estado de la contabilidad</h2>
+      <p class="text-muted mb-0" data-fp-empresa></p>
+      <div class="fp-work-stats" data-fp-etapas></div>
+    </section>
+
+    <section class="fp-work-section" data-fp-pasos hidden aria-labelledby="fpInicioPasos">
+      <h2 id="fpInicioPasos">Próximos pasos</h2>
+      <p class="text-muted">El recorrido de la puesta en marcha, en orden. Cada paso sale de lo que la empresa tiene guardado.</p>
+      <ol class="fp-work-list fp-inicio-pasos" data-fp-lista-pasos></ol>
+    </section>
+
+    <section class="fp-work-section fp-work-review" data-fp-avisos hidden aria-labelledby="fpInicioAvisos">
+      <h2 id="fpInicioAvisos">Avisos</h2>
+      <ul class="fp-work-list" data-fp-lista-avisos></ul>
+    </section>
+
+    <section class="fp-work-section" data-fp-pendientes hidden aria-labelledby="fpInicioPendientes">
+      <h2 id="fpInicioPendientes">Pendientes de la empresa</h2>
+      <ul class="fp-work-list" data-fp-lista-pendientes></ul>
+      <p class="text-muted mb-0" data-fp-sin-pendientes hidden></p>
+    </section>
+  </div>
+{% endblock %}
