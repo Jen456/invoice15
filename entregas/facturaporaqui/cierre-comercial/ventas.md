@@ -148,3 +148,5 @@ Consultas SQL por petición, con N filas y con 3N (o 5N) filas; SQLite en memori
 - SQLite: las 3 nuevas y las vecinas de la zona (clientes, clientes compartidos, cotizaciones/proformas, factura base y
   líneas, alta de producto, auditoría de ventas, compras, proveedores ATS, multiempresa, vistas sin sesión, recorridos,
   precios con IVA, suscripciones): 466, sin fallos (4 omitidas, propias de PostgreSQL).
+- PostgreSQL 16: las 3 nuevas, 31 pruebas, sin fallos. `manage.py check` sin problemas y `makemigrations --check` sin
+  cambios (el paquete no añade migraciones).
