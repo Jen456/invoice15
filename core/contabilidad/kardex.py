@@ -83,20 +83,20 @@ def cargar(productos_ids, hasta):
             _doc('compra', compra.pk, compra.numero_comprobante or f'#{compra.pk}', f'/pos/purchase/complete/{compra.pk}/'),
             (compra.pk, linea.pk), costo=(base / linea.cant).quantize(SEIS),
             observacion=NC_PROVEEDOR if compra.tipo_comprobante == '04' else ''))
-    # Solo las columnas que se leen (only): con miles de líneas, crear cada venta completa (archivos incluidos) era lo
-    # que más tardaba; los movimientos no cambian.
-    for linea in (SaleDetail.objects.filter(product_id__in=ids, product__inventoried=True, sale__date_joined__lte=hasta)
-                  .select_related('sale').only('product', 'cant', 'sale', 'sale__date_joined', 'sale__voucher_number_full')
-                  .order_by('sale_id', 'id')):
-        venta = linea.sale
-        movs[linea.product_id].append(_mov(
-            'venta', venta.date_joined, linea.product_id, linea.cant,
-            _doc('venta', venta.pk, venta.voucher_number_full or f'#{venta.pk}', f'/pos/sale/admin/print/a4/{venta.pk}/'),
-            (venta.pk, linea.pk), clave=('venta', linea.pk)))
+    # Solo las columnas que se leen (values_list) y por tandas (iterator): con miles de líneas, crear cada línea y su venta
+    # completa (archivos incluidos) era lo que más tardaba y pesaba; los movimientos no cambian.
+    for linea_id, producto_id, cantidad, venta_id, fecha, numero in (
+            SaleDetail.objects.filter(product_id__in=ids, product__inventoried=True, sale__date_joined__lte=hasta)
+            .order_by('sale_id', 'id').values_list('id', 'product_id', 'cant', 'sale_id', 'sale__date_joined',
+                                                   'sale__voucher_number_full').iterator(chunk_size=2000)):
+        movs[producto_id].append(_mov(
+            'venta', fecha, producto_id, cantidad,
+            _doc('venta', venta_id, numero or f'#{venta_id}', f'/pos/sale/admin/print/a4/{venta_id}/'),
+            (venta_id, linea_id), clave=('venta', linea_id)))
     for linea in (CreditNoteDetail.objects.filter(product_id__in=ids, product__inventoried=True, credit_note__date_joined__lte=hasta)
                   .select_related('credit_note').only('product', 'cant', 'sale_detail', 'credit_note', 'credit_note__date_joined',
                                                       'credit_note__voucher_number_full')
-                  .order_by('credit_note_id', 'id')):
+                  .order_by('credit_note_id', 'id').iterator(chunk_size=2000)):
         nota = linea.credit_note
         movs[linea.product_id].append(_mov(
             'devolucion', nota.date_joined, linea.product_id, linea.cant,
