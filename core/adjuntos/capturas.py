@@ -92,20 +92,29 @@ def _bloqueo_gasto(request):
     return mensaje_de_bloqueo(estado)
 
 
+def _capacidades_del_rol(request):
+    """Lo que el rol activo puede hacer con las capturas, calculado una vez por petición (el listado lo cruza por fila)."""
+    if not hasattr(request, '_fpa_capacidades_capturas'):
+        codigos = _codigos(request)
+        gestionar = GESTIONAR in codigos
+        bloqueo_gasto = _bloqueo_gasto(request)
+        permisos = {t: sv.permisos(request, t) for t in DOCUMENTOS}
+        request._fpa_capacidades_capturas = {
+            'ver': VER in codigos, 'ver_todas': ve_todas(request), 'registrar': REGISTRAR in codigos, 'gestionar': gestionar,
+            'completar_gasto': gestionar and bloqueo_gasto is None,
+            'registrar_compra': gestionar and 'add_purchase' in codigos and permisos['compra']['bloqueo'] is None,
+            'vincular': {t: gestionar and permisos[t]['subir'] for t in DOCUMENTOS},
+            'descartar': gestionar, 'editar_nota': gestionar or REGISTRAR in codigos,
+            'bloqueos': {'gasto': bloqueo_gasto, 'compra': permisos['compra']['bloqueo'], 'pago': permisos['pago']['bloqueo']},
+        }
+    return request._fpa_capacidades_capturas
+
+
 def capacidades(request, captura=None):
-    """Qué puede hacer el rol activo (con `captura`, ya cruzado con su estado y su autor)."""
-    codigos = _codigos(request)
-    gestionar = GESTIONAR in codigos
-    bloqueo_gasto = _bloqueo_gasto(request)
-    permisos = {t: sv.permisos(request, t) for t in DOCUMENTOS}
-    datos = {
-        'ver': VER in codigos, 'ver_todas': ve_todas(request), 'registrar': REGISTRAR in codigos, 'gestionar': gestionar,
-        'completar_gasto': gestionar and bloqueo_gasto is None,
-        'registrar_compra': gestionar and 'add_purchase' in codigos and permisos['compra']['bloqueo'] is None,
-        'vincular': {t: gestionar and permisos[t]['subir'] for t in DOCUMENTOS},
-        'descartar': gestionar, 'editar_nota': gestionar or REGISTRAR in codigos,
-        'bloqueos': {'gasto': bloqueo_gasto, 'compra': permisos['compra']['bloqueo'], 'pago': permisos['pago']['bloqueo']},
-    }
+    """Qué puede hacer el rol activo (con `captura`, ya cruzado con su estado y su autor). Devuelve siempre una copia."""
+    base = _capacidades_del_rol(request)
+    datos = {**base, 'vincular': dict(base['vincular']), 'bloqueos': dict(base['bloqueos'])}
+    codigos, gestionar = _codigos(request), base['gestionar']
     if captura is not None:
         pendiente = captura.estado == 'pendiente'
         propia = captura.creado_por_id == getattr(request.user, 'pk', None)
@@ -153,7 +162,7 @@ def listar(request, estado='pendiente'):
         consulta = consulta.filter(estado=estado)
     elif estado not in ESTADOS_FILTRO:
         consulta = consulta.filter(estado='pendiente')
-    return list(consulta.order_by('-creado_en', '-id')[:MAX_LISTA])
+    return list(consulta.prefetch_related('adjuntos').order_by('-creado_en', '-id')[:MAX_LISTA])
 
 
 def obtener_visible(request, pk):
