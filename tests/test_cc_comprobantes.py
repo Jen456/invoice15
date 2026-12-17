@@ -10,14 +10,16 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
+from core.comprobantes import guias as sg
 from core.comprobantes.models import GuiaRemision
 from core.pos import emision
 from core.pos.models import Client, SaleDetail
+from core.tenancy.context import company_context
 from core.tenancy.models import ROLE_ACCOUNTANT, ROLE_OWNER
 from tests import helpers
 from tests.test_emision_sri import (comprador, dueno, empresa, leer, p12, producto, sri, vender, venta_de,  # noqa: F401
                                     web)
-from tests.test_guias import factura, formulario, numeracion  # noqa: F401
+from tests.test_guias import RUC_TRANSPORTISTA, factura, formulario, numeracion  # noqa: F401
 
 pytestmark = pytest.mark.django_db
 GUIAS = '/comprobantes/guias/'
@@ -75,6 +77,21 @@ class TestReenvioYCausa:
         helpers.iniciar_sesion(client, helpers.crear_usuario('dueno.ajena.cc', otra, ROLE_OWNER), empresa=otra)
         assert client.post(GUIAS, {'action': 'send_email', 'id': guia.pk}).status_code == 404 and not mail.outbox
         assert list(client.get(GUIAS, {'q': guia.voucher_number_full}).context['guias']) == []
+
+
+class TestTransportista:
+
+    def test_la_nueva_guia_trae_el_transportista_de_la_ultima_autorizada(self, web, empresa, factura, numeracion, sri):  # noqa: F811
+        inicial = web.get(f'{GUIAS}nueva/{factura.pk}/').context['form'].initial
+        assert 'transportista_identificacion' not in inicial
+        emitir_guia(web, factura, sri, cantidad='1')
+        inicial = web.get(f'{GUIAS}nueva/{factura.pk}/').context['form'].initial
+        assert (inicial['transportista_tipo_identificacion'], inicial['transportista_identificacion'], inicial['placa']) == (
+            '04', RUC_TRANSPORTISTA, 'GBA-1234')
+        assert inicial['transportista_razon_social'] == "TRANSPORTES D'LA COSTA"
+        otra = helpers.crear_empresa('AJENA TRANSPORTE', plan='ilimitado')
+        with company_context(otra):
+            assert sg.transportista_anterior() == {}
 
 
 class TestFiltros:

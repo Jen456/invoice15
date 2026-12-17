@@ -71,6 +71,16 @@ Clave: (a) ya existe y funciona, no se toca; (b) brecha de backend, se hace ahor
 ### Notas de crédito y débito
 - Listado de notas de crédito sin consultas por fila (ver Mediciones) y con `causa_error`.
 
+### Retenciones y liquidaciones
+- La retención sobre una compra (sin liquidación autorizada) sugiere los códigos de la última retención autorizada y no
+  anulada al mismo proveedor, en su fila vigente hoy; sin IVA en el sustento no sugiere la de IVA
+  (`retenciones.codigos_de_la_ultima`). Aviso «Códigos sugeridos de la retención …» en el formulario. Solo valores
+  iniciales: el cálculo, la vigencia y la huella no cambian.
+
+### Guías de remisión
+- La guía nueva trae el transportista (tipo, identificación, razón social) y la placa de la última guía autorizada de la
+  empresa (`guias.transportista_anterior`); se pueden cambiar y se validan igual.
+
 ## Contratos nuevos para Codex
 
 1. Listados de retenciones, liquidaciones, notas de débito y guías — `GET /comprobantes/{retenciones|liquidaciones|notas-debito|guias}/`

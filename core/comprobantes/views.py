@@ -206,7 +206,13 @@ class RetencionCrearView(GroupPermissionMixin, TemplateView):
         liq = sl.liquidacion_vigente(compra)
         if liq is None or liq.status not in emision.AUTORIZADOS:
             ini, self.avisos_sustento = compras.datos_sustento_retencion(compra)
-            return ini, [], None
+            # Códigos de la última retención autorizada a este proveedor, como sugerencia que se revisa antes de emitir.
+            sugeridas, anterior = sv.codigos_de_la_ultima(compra, ini)
+            if anterior is not None:
+                self.avisos_sustento = (*self.avisos_sustento, {
+                    'codigo': 'codigos_sugeridos', 'texto': f'Códigos sugeridos de la retención {anterior.voucher_number_full}, la '
+                                                            'última autorizada a este proveedor: revísalos antes de calcular.'})
+            return ini, sugeridas, None
         grupos = liq.impuestos_por_tarifa()
         gravadas = [(t, b) for t, b, _ in grupos if t > 0]
         inicial = {'cod_doc_sustento': '03', 'num_doc_sustento': liq.voucher_number_full, 'aut_doc_sustento': liq.access_code,
@@ -416,8 +422,10 @@ class GuiaCrearView(GroupPermissionMixin, TemplateView):
         context.update({
             'title': 'Emitir guía de remisión', 'venta': venta, 'impedimento': impedimento,
             'anteriores': GuiaRemision.objects.filter(sale=venta).order_by('-id'),
+            # Transportista y placa de la última guía autorizada de la empresa: valores iniciales que se pueden cambiar.
             'form': kwargs.get('form') or GuiaForm(initial={'fecha_inicio': hoy, 'fecha_fin': hoy, 'dir_partida': partida,
-                                                            'direccion': venta.client.address or '', 'motivo': 'Venta'}),
+                                                            'direccion': venta.client.address or '', 'motivo': 'Venta',
+                                                            **sg.transportista_anterior()}),
             'lineas': lineas, 'filas': filas, 'resumen': kwargs.get('resumen'),
         })
         return context
