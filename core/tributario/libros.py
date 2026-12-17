@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
 
-from django.db.models import Q
+from django.db.models import Prefetch, Q
 
 from core.pos.choices import NOMBRE_TARIFA_IVA, PORCENTAJE_IVA
 
@@ -109,7 +109,7 @@ def _cliente(venta):
 def libro_ventas(inicio):
     """Facturas (01), notas de crédito (04) y notas de débito (05) autorizadas en producción, por fecha de emisión."""
     from core.comprobantes.models import NotaDebito
-    from core.pos.models import CreditNote, Sale
+    from core.pos.models import CreditNote, CreditNoteDetail, Sale, SaleDetail, impuestos_por_tarifa
     libro = Libro('ventas', inicio)
     mes = _en_mes(inicio, 'emission_date', 'date_joined')
 
@@ -122,7 +122,10 @@ def libro_ventas(inicio):
 
     facturas = Sale.objects.select_related('client__user', 'receipt').filter(receipt__voucher_type='01')
     excluir(facturas, 'facturas')
-    for venta in facturas.filter(mes, environment_type=PRODUCCION, status__in=AUTORIZADOS).order_by('emission_date', 'date_joined', 'id'):
+    # Las líneas de todos los comprobantes en una consulta (no una por comprobante); mismo cálculo que impuestos_por_tarifa().
+    lineas = Prefetch('saledetail_set', queryset=SaleDetail.objects.select_related('product'))
+    for venta in (facturas.filter(mes, environment_type=PRODUCCION, status__in=AUTORIZADOS).prefetch_related(lineas)
+                  .order_by('emission_date', 'date_joined', 'id')):
         anulada = venta.anulado_sri_fecha is not None
         fila = {'id': venta.pk, 'tipo': 'factura', 'tipo_nombre': 'Factura', 'numero': venta.voucher_number_full,
                 'fecha': _fecha(venta.emission_date, venta.date_joined), 'clave_acceso': venta.access_code or '', **_cliente(venta),
@@ -130,17 +133,19 @@ def libro_ventas(inicio):
                 'documento_modificado': '', 'estado': 'anulado' if anulada else 'autorizado',
                 'estado_nombre': 'Anulado en el SRI' if anulada else 'Autorizado', 'cuenta': not anulada,
                 'total': _d(venta.total), 'url': f'/pos/sale/admin/print/a4/{venta.pk}/'}
-        libro.filas.append(_fila_tarifas(fila, venta.impuestos_por_tarifa()))
+        libro.filas.append(_fila_tarifas(fila, impuestos_por_tarifa(venta.saledetail_set.all())))
     notas = CreditNote.objects.select_related('sale__client__user', 'receipt')
     excluir(notas, 'notas_credito')
-    for nota in notas.filter(mes, environment_type=PRODUCCION, status__in=AUTORIZADOS).order_by('emission_date', 'date_joined', 'id'):
+    lineas = Prefetch('creditnotedetail_set', queryset=CreditNoteDetail.objects.select_related('product'))
+    for nota in (notas.filter(mes, environment_type=PRODUCCION, status__in=AUTORIZADOS).prefetch_related(lineas)
+                 .order_by('emission_date', 'date_joined', 'id')):
         anulada = nota.anulado_sri_fecha is not None
         fila = {'id': nota.pk, 'tipo': 'nota_credito', 'tipo_nombre': 'Nota de crédito', 'numero': nota.voucher_number_full,
                 'fecha': _fecha(nota.emission_date, nota.date_joined), 'clave_acceso': nota.access_code or '', **_cliente(nota.sale),
                 'condicion': '', 'forma_pago': '', 'documento_modificado': nota.sale.voucher_number_full,
                 'estado': 'anulado' if anulada else 'autorizado', 'estado_nombre': 'Anulado en el SRI' if anulada else 'Autorizado',
                 'cuenta': not anulada, 'total': _d(nota.total), 'url': '/pos/credit/note/admin/'}
-        libro.filas.append(_fila_tarifas(fila, nota.impuestos_por_tarifa(), signo=-1))
+        libro.filas.append(_fila_tarifas(fila, impuestos_por_tarifa(nota.creditnotedetail_set.all()), signo=-1))
     debitos = NotaDebito.objects.select_related('sale')
     excluir(debitos, 'notas_debito')
     for nota in debitos.filter(mes, environment_type=PRODUCCION, status__in=AUTORIZADOS).order_by('emission_date', 'date_joined', 'id'):
@@ -215,7 +220,7 @@ def _filas_retencion(libro, comprobante, detalles, comun, cuenta):
 
 def libro_retenciones_efectuadas(inicio):
     """Comprobantes de retención emitidos por la empresa (autorizados en producción), una fila por impuesto retenido."""
-    from core.comprobantes.models import Retencion
+    from core.comprobantes.models import Retencion, RetencionDetalle
     libro = Libro('retenciones_efectuadas', inicio)
     mes = _en_mes(inicio, 'emission_date', 'date_joined')
     todas = Retencion.objects.filter(mes)
@@ -223,7 +228,8 @@ def libro_retenciones_efectuadas(inicio):
     pruebas, sin_autorizar = fuera.exclude(environment_type=PRODUCCION).count(), fuera.filter(environment_type=PRODUCCION).count()
     if pruebas or sin_autorizar:
         libro.excluidos['retenciones'] = {'pruebas': pruebas, 'sin_autorizar': sin_autorizar}
-    for retencion in (todas.filter(environment_type=PRODUCCION, status__in=AUTORIZADOS).prefetch_related('detalles')
+    detalles = Prefetch('detalles', queryset=RetencionDetalle.objects.order_by('impuesto', 'id'))
+    for retencion in (todas.filter(environment_type=PRODUCCION, status__in=AUTORIZADOS).prefetch_related(detalles)
                       .order_by('emission_date', 'date_joined', 'id')):
         anulada = retencion.anulado_sri_fecha is not None
         comun = {'id': retencion.pk, 'numero': retencion.voucher_number_full, 'fecha': _fecha(retencion.emission_date, retencion.date_joined),
@@ -231,19 +237,20 @@ def libro_retenciones_efectuadas(inicio):
                  'documento_sustento': f'{retencion.cod_doc_sustento} {retencion.num_doc_sustento}'.strip(),
                  'fecha_sustento': _fecha(retencion.fecha_doc_sustento), 'estado': 'anulado' if anulada else 'autorizado',
                  'estado_nombre': 'Anulado en el SRI' if anulada else 'Autorizado', 'url': '/comprobantes/retenciones/'}
-        _filas_retencion(libro, retencion, retencion.detalles.all().order_by('impuesto', 'id'), comun, not anulada)
+        _filas_retencion(libro, retencion, retencion.detalles.all(), comun, not anulada)
     return libro
 
 
 def libro_retenciones_recibidas(inicio):
     """Retenciones que te hicieron tus clientes (registradas, de producción), por su fecha de emisión."""
-    from core.comprobantes.models import RetencionRecibida
+    from core.comprobantes.models import RetencionRecibida, RetencionRecibidaDetalle
     libro = Libro('retenciones_recibidas', inicio)
     todas = RetencionRecibida.objects.select_related('venta').filter(_en_mes(inicio, 'fecha_emision'))
     pruebas = todas.exclude(ambiente=PRODUCCION).count()
     if pruebas:
         libro.excluidos['retenciones_recibidas'] = {'pruebas': pruebas, 'sin_autorizar': 0}
-    for retencion in todas.filter(ambiente=PRODUCCION).prefetch_related('detalles').order_by('fecha_emision', 'id'):
+    detalles = Prefetch('detalles', queryset=RetencionRecibidaDetalle.objects.order_by('impuesto', 'id'))
+    for retencion in todas.filter(ambiente=PRODUCCION).prefetch_related(detalles).order_by('fecha_emision', 'id'):
         anulada = retencion.estado == 'anulada' or retencion.anulado_sri_fecha is not None
         comun = {'id': retencion.pk, 'numero': retencion.numero, 'fecha': _fecha(retencion.fecha_emision),
                  'clave_acceso': retencion.clave_acceso or retencion.autorizacion, 'identificacion': retencion.emisor_identificacion,
@@ -252,7 +259,7 @@ def libro_retenciones_recibidas(inicio):
                  'fecha_sustento': _fecha(retencion.fecha_doc_sustento), 'verificacion': retencion.get_verificacion_display(),
                  'estado': 'anulado' if anulada else 'registrado', 'estado_nombre': 'Anulada' if anulada else 'Registrada',
                  'url': f'/comprobantes/retenciones-recibidas/{retencion.pk}/'}
-        _filas_retencion(libro, retencion, retencion.detalles.all().order_by('impuesto', 'id'), comun, not anulada)
+        _filas_retencion(libro, retencion, retencion.detalles.all(), comun, not anulada)
     return libro
 
 
