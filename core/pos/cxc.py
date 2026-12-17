@@ -391,6 +391,49 @@ def aplicar_nota_debito(nota_id, desde='pendiente'):
         return 'aplicada'
 
 
+# ------------------------------------------------------------------ vencimientos (cuentas por cobrar y por pagar)
+
+# (id, nombre, días vencidos desde, hasta): «por vencer» incluye las que vencen hoy.
+TRAMOS = (('por_vencer', 'Por vencer', None, 0), ('1_30', 'Vencidas de 1 a 30 días', 1, 30),
+          ('31_60', 'Vencidas de 31 a 60 días', 31, 60), ('61_90', 'Vencidas de 61 a 90 días', 61, 90),
+          ('mas_90', 'Vencidas hace más de 90 días', 91, None))
+
+
+def dias_vencido(cuenta, hoy=None):
+    """Días que lleva vencida una cuenta con saldo (0 si no vence aún o ya no tiene saldo). Sin consultas."""
+    hoy = hoy or timezone.localdate()
+    return max((hoy - cuenta.end_date).days, 0) if Decimal(cuenta.saldo) > 0 else 0
+
+
+def resumen_vencimientos(queryset, hoy=None):
+    """Cuentas con saldo (CtasCollect o DebtsPay de la empresa activa) por antigüedad del vencimiento, en UNA consulta
+    agregada sobre el saldo guardado (índices cxc_/cxp_vence_con_saldo); nada se recalcula documento por documento.
+    {'fecha_corte', 'tramos': [{'id', 'nombre', 'cuentas', 'saldo'}], 'total': {'cuentas', 'saldo'}}; importes como texto."""
+    from datetime import timedelta
+
+    from django.db.models import Count, Q
+    hoy = hoy or timezone.localdate()
+    dinero = DecimalField(max_digits=14, decimal_places=2)
+    agregados = {}
+    for clave, _, desde, hasta in TRAMOS:
+        filtro = Q(end_date__gte=hoy) if desde is None else Q(end_date__lte=hoy - timedelta(days=desde))
+        if desde is not None and hasta is not None:
+            filtro &= Q(end_date__gte=hoy - timedelta(days=hasta))
+        agregados[f'{clave}__n'] = Count('pk', filter=filtro)
+        agregados[f'{clave}__s'] = Coalesce(Sum('saldo', filter=filtro), Value(Decimal('0')), output_field=dinero)
+    fila = queryset.filter(saldo__gt=0).order_by().aggregate(**agregados)
+    tramos = [{'id': clave, 'nombre': nombre, 'cuentas': fila[f'{clave}__n'], 'saldo': _texto(fila[f'{clave}__s'])}
+              for clave, nombre, _, _ in TRAMOS]
+    return {'fecha_corte': hoy.isoformat(), 'tramos': tramos,
+            'total': {'cuentas': sum(t['cuentas'] for t in tramos),
+                      'saldo': _texto(sum(Decimal(fila[f'{clave}__s']) for clave, *_ in TRAMOS))}}
+
+
+def vencimientos(hoy=None):
+    """Resumen de vencimientos de las cuentas por cobrar de la empresa activa (acción `vencimientos` del listado)."""
+    return resumen_vencimientos(_modelos()[0].objects.all(), hoy)
+
+
 def pendientes(company=None):
     """NC y ND autorizadas, sin anular, cuyo ajuste quedó pendiente (un receptor falló o la petición murió)."""
     _, _, CreditNote, NotaDebito = _modelos()

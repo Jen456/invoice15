@@ -2,15 +2,18 @@
 referencia, abonos por retención y nota de crédito, y borrados que exigen delete_debts_pay (403 sin él) y quedan
 auditados. Las reglas están en core.pos.cuentas_por_pagar."""
 import json
+import uuid
 
 from django.db import transaction
 from django.db.models import Q
 from django.http import Http404, HttpResponse
 from django.urls import reverse_lazy
+from django.utils import timezone
 from django.views.generic import CreateView, DeleteView, FormView
 
 from core.adjuntos import registro as adjuntos
 from core.pos import cuentas_por_pagar
+from core.pos.cxc import dias_vencido
 from core.pos.forms import DebtsPay, PaymentsDebtsPay, PaymentsDebtsPayForm
 from core.reports.forms import ReportForm
 from core.security.mixins import GroupPermissionMixin
@@ -56,7 +59,10 @@ class DebtsPayListView(GroupPermissionMixin, FormView):
                 end_date = request.POST.get('end_date', '')
                 if len(start_date) and len(end_date):
                     queryset = queryset.filter(date_joined__range=[start_date, end_date])
-                data = [deuda.toJSON() for deuda in queryset.order_by('id')]
+                hoy = timezone.localdate()
+                data = [{**deuda.toJSON(), 'dias_vencido': dias_vencido(deuda, hoy)} for deuda in queryset.order_by('id')]
+            elif action == 'vencimientos':   # resumen por antigüedad, agregado en la base (cierre comercial)
+                data = cuentas_por_pagar.vencimientos()
             elif action == 'search_pays':
                 deuda = DebtsPay.objects.select_related('purchase__provider').filter(pk=request.POST.get('id') or 0).first()
                 data = movimientos(request, deuda) if deuda else {'error': 'La cuenta por pagar no existe.'}
@@ -111,8 +117,9 @@ class DebtsPayCreateView(GroupPermissionMixin, CreateView):
                     pago = cuentas_por_pagar.registrar_pago(
                         deuda_id, request.user, fecha=request.POST.get('date_joined'), valor=request.POST.get('valor'),
                         medio_pago=request.POST.get('medio_pago'), referencia=request.POST.get('referencia', ''),
-                        descripcion=request.POST.get('description', ''))
-                    adjuntos.adjuntar_al_registrar(request, 'pago', pago)
+                        descripcion=request.POST.get('description', ''), clave=request.POST.get('clave', ''))
+                    if not pago.repetido:   # un reintento con la misma clave no registra ni adjunta nada más
+                        adjuntos.adjuntar_al_registrar(request, 'pago', pago)
             else:
                 data['error'] = 'No ha seleccionado ninguna opción'
         except Exception as e:
@@ -124,6 +131,7 @@ class DebtsPayCreateView(GroupPermissionMixin, CreateView):
         context['title'] = 'Nuevo registro de un Pago'
         context['list_url'] = self.success_url
         context['action'] = 'add'
+        context['clave_envio'] = uuid.uuid4().hex   # idempotencia del pago (cuentas_por_pagar.registrar_pago)
         context.update(adjuntos.contexto())
         return context
 

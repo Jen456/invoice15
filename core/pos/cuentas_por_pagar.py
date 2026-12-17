@@ -55,11 +55,36 @@ def _fecha(valor):
         raise ErrorPago('Escribe la fecha del pago (AAAA-MM-DD).')
 
 
-def registrar_pago(deuda_id, usuario, *, fecha, valor, medio_pago, referencia='', descripcion='', cuenta=None):
-    """Registra un pago de la cuenta por pagar (bloqueada) y recalcula su saldo. Firma paralela a cxc.registrar_cobro."""
+def _clave(valor):
+    """Clave del envío (la genera el formulario): 8 a 40 letras, números, «-» o «_»; vacía = sin idempotencia."""
+    valor = (valor or '').strip()
+    if not valor:
+        return None
+    if not 8 <= len(valor) <= 40 or not all(c.isascii() and (c.isalnum() or c in '-_') for c in valor):
+        raise ErrorPago('La clave del envío no es válida: actualiza la página.')
+    return valor
+
+
+def _repetido(clave, deuda_id):
+    """Pago ya registrado con esa clave (la deuda está bloqueada: un reintento a la vez espera y lo encuentra)."""
+    from core.pos.models import PaymentsDebtsPay
+    pago = PaymentsDebtsPay.objects.filter(clave=clave).first() if clave else None
+    if pago is not None and pago.debts_pay_id != deuda_id:
+        raise ErrorPago('Esa clave de envío ya se usó en otro pago: actualiza la página.')
+    if pago is not None:
+        pago.repetido = True
+    return pago
+
+
+def registrar_pago(deuda_id, usuario, *, fecha, valor, medio_pago, referencia='', descripcion='', cuenta=None, clave=None):
+    """Registra un pago de la cuenta por pagar (bloqueada) y recalcula su saldo. Firma paralela a cxc.registrar_cobro.
+
+    `clave` (opcional) hace idempotente el registro: con una clave ya usada en esta cuenta devuelve ese pago, sin crear
+    otro, con `pago.repetido = True` (doble clic o reintento del formulario)."""
     from core.pos.models import DebtsPay, PaymentsDebtsPay
     if cuenta is not None:
         raise ErrorPago('Las cuentas bancarias llegan en la Etapa 3.')
+    clave = _clave(clave)
     valor = _valor(valor)
     medio_pago = (medio_pago or '').strip()
     if not medio_pago:
@@ -78,6 +103,9 @@ def registrar_pago(deuda_id, usuario, *, fecha, valor, medio_pago, referencia=''
         deuda = DebtsPay.objects.select_for_update(of=('self',)).filter(pk=deuda_id).first()
         if deuda is None:
             raise ErrorPago('La cuenta por pagar no existe.')
+        repetido = _repetido(clave, deuda.pk)
+        if repetido is not None:
+            return repetido
         if fecha < deuda.date_joined:
             raise ErrorPago(f'La fecha del pago no puede ser anterior a la de la cuenta por pagar ({deuda.date_joined:%d/%m/%Y}).')
         saldo = deuda.recalcular(guardar=False)
@@ -86,9 +114,10 @@ def registrar_pago(deuda_id, usuario, *, fecha, valor, medio_pago, referencia=''
         pago = PaymentsDebtsPay(debts_pay=deuda, date_joined=fecha, valor=valor, medio_pago=medio_pago, referencia=referencia,
                                 description=(descripcion or '').strip()[:500],
                                 registrado_por=usuario if getattr(usuario, 'pk', None) else None,
-                                registrado_en=timezone.now())
+                                registrado_en=timezone.now(), clave=clave)
         pago.save()
         deuda.recalcular()
+    pago.repetido = False
     return pago
 
 
@@ -136,6 +165,14 @@ def eliminar_deuda(request, deuda_id):
         _auditar(request, 'debt_delete', deuda.company, deuda=deuda.pk, compra=deuda.purchase_id, debt=Decimal(deuda.debt),
                  saldo=Decimal(deuda.saldo))
         deuda.delete()
+
+
+def vencimientos(hoy=None):
+    """Resumen de vencimientos de las cuentas por pagar de la empresa activa (acción `vencimientos` del listado), con el
+    mismo cálculo agregado de las cuentas por cobrar (cxc.resumen_vencimientos). Un saldo a favor (negativo) no cuenta."""
+    from core.pos.cxc import resumen_vencimientos
+    from core.pos.models import DebtsPay
+    return resumen_vencimientos(DebtsPay.objects.all(), hoy)
 
 
 def recalcular_de_compra(compra_id, company_id):

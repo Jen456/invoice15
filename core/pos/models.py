@@ -1560,6 +1560,8 @@ class CtasCollect(TenantModel):
         verbose_name = 'Cuenta por cobrar'
         verbose_name_plural = 'Cuentas por cobrar'
         default_permissions = ()
+        # Vencimientos (cxc.vencimientos y la revisión del mes): solo las cuentas con saldo, por fecha.
+        indexes = [models.Index(fields=['company', 'end_date'], condition=models.Q(saldo__gt=0), name='cxc_vence_con_saldo')]
         permissions = (
             ('view_ctas_collect', 'Can view Cuenta por cobrar'),
             ('add_ctas_collect', 'Can add Cuenta por cobrar'),
@@ -1706,6 +1708,8 @@ class DebtsPay(TenantModel):
         verbose_name = 'Cuenta por pagar'
         verbose_name_plural = 'Cuentas por pagar'
         default_permissions = ()
+        # Vencimientos (cuentas_por_pagar.vencimientos y la revisión del mes): solo las cuentas con saldo, por fecha.
+        indexes = [models.Index(fields=['company', 'end_date'], condition=models.Q(saldo__gt=0), name='cxp_vence_con_saldo')]
         permissions = (
             ('view_debts_pay', 'Can view Cuenta por pagar'),
             ('add_debts_pay', 'Can add Cuenta por pagar'),
@@ -1725,6 +1729,9 @@ class PaymentsDebtsPay(TenantModel):
     registrado_por = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name='+', editable=False,
                                        verbose_name='Registrado por')
     registrado_en = models.DateTimeField(null=True, blank=True, editable=False, verbose_name='Registrado el')
+    # Clave del envío (idempotencia, como el respaldo del cobro): un doble clic o un reintento no registra el pago dos
+    # veces. Nula en los pagos anteriores y en los que se registran sin formulario.
+    clave = models.CharField(max_length=40, null=True, blank=True, editable=False, verbose_name='Clave del envío (idempotencia)')
 
     def __str__(self):
         return f'Pago {self.pk} de la cuenta {self.debts_pay_id}'
@@ -1749,6 +1756,8 @@ class PaymentsDebtsPay(TenantModel):
         verbose_name_plural = 'Det. Cuentas por pagar'
         default_permissions = ()
         ordering = ('id',)
+        constraints = [models.UniqueConstraint(fields=['company', 'clave'], condition=models.Q(clave__isnull=False),
+                                               name='pago_cxp_clave_unica')]
 
 
 class TypeExpense(TenantModel):
@@ -2121,13 +2130,15 @@ class CreditNote(TenantModel):
             self.receipt.registrar_usado(self.voucher_number)
 
     def delete(self, using=None, keep_parents=False):
-        try:
+        # Todo o nada y con la nota bloqueada: un borrado doble (doble clic) no resta el stock dos veces y un fallo a mitad
+        # no deja la nota borrada con parte de la devolución sin revertir (antes: sin transacción y con except: pass).
+        with transaction.atomic():
+            if not list(CreditNote.all_companies.select_for_update(of=('self',)).filter(pk=self.pk).values_list('pk', flat=True)):
+                return   # otra petición ya la borró
             for i in self.creditnotedetail_set.filter(product__inventoried=True):
                 Product.all_companies.filter(pk=i.product_id).update(stock=models.F('stock') - i.cant)   # sin pisar otra venta
                 i.delete()
-        except:
-            pass
-        super(CreditNote, self).delete()
+            super(CreditNote, self).delete()
 
     class Meta:
         verbose_name = 'Nota de Credito'
