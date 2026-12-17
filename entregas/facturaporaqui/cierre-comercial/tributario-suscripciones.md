@@ -47,15 +47,69 @@ a = ya existe y funciona (no se toca); b = brecha de backend acotada (se hace); 
 
 ## Hecho
 
-(se completa a medida que se cierra cada punto)
+### Tributario
+- Conciliación documental en la revisión del mes (`core/tributario/revision.py`, `conciliacion`, `ve_importados`): nueva
+  categoría `conciliacion` «Comprobantes importados fuera de los libros». Cruza los importados de producción del mes (sin
+  descartados ni rechazados por el SRI) con los libros: recibido sin compra, retención recibida sin registrar, factura
+  emitida en otro sistema sin venta (`revisar`); misma compra o venta registrada pero sin vincular (`informativo`); compra
+  vinculada con total distinto (`revisar`). Lo que sigue pendiente en la bandeja de Importación es `informativo` (no se
+  cuenta dos veces en el inicio contable). Solo con el permiso `view_documentoimportado` y el plan que abre /importacion/.
+- Borradores 104/103 provisionales (`formularios.py`): `provisional` y `motivos_provisional` (comprobantes sin autorizar,
+  compras por completar o sin tarifa y, en el 104, importados fuera de los libros); línea «PROVISIONAL: …» en la fila 2 del
+  XLSX. Ningún casillero cambia (prueba que compara los casilleros con y sin el indicador).
+- ATS: `provisional` cuando quedan compras fuera por datos incompletos (`ats.py`).
+- Rendimiento de los libros (`libros.py`): líneas de facturas y notas de crédito y detalles de retenciones precargados
+  (mismo `impuestos_por_tarifa`, mismo orden). Ver Mediciones.
+
+### Suscripciones
+- `solicitar_factura` (`servicios.py`): una sola vez por pago, con el pago bloqueado. Mismos datos → `sin_cambios` (sin
+  evento ni correo); corrección antes de emitir → evento `factura_corregida` con los datos anteriores y aviso «(datos
+  corregidos)»; con `invoice_number` → `emitida`, no se cambian los datos con que se emitió. La vista muestra el mensaje
+  de cada caso y audita solo lo registrado.
+- `activar_manual`: con la empresa bloqueada, la misma empresa + plan + nota en los últimos `MINUTOS_PAGO_PENDIENTE` no
+  crea otro pago ni otro período (`ReglaPlan`); otro comprobante sí, encadenado sin perder días.
+
+### Landing
+- Sin cambios (ver lectura inicial).
 
 ## Contratos nuevos para Codex
 
+- `GET /tributario/api/revision/?mes=AAAA-MM` (permiso `view_revision`, sin cambios): `por_categoria.conciliacion`
+  `{nombre, revisar, informativo}` y observaciones con `categoria: "conciliacion"`, `codigo` ∈ `recibido_sin_compra |
+  recibido_sin_vincular | emitido_sin_venta | emitido_sin_vincular | retencion_sin_registrar | importe_distinto`,
+  `documento: {tipo: "importado", id, numero, url: "/importacion/documentos/<id>/"}`, `fecha`, `importe`. La pantalla ya
+  itera las categorías (ancla `#fp-rev-conciliacion`). Igual en `/tributario/api/empresas/` (`por_categoria`).
+- `GET /tributario/api/formularios/?formulario=104|103&mes=` añade `provisional` (bool) y `motivos_provisional`
+  `[{codigo: sin_autorizar|compras_incompletas|compras_sin_tarifa|importados_fuera, texto}]`. Sugerido: un aviso
+  destacado sobre la hoja cuando `provisional`.
+- `GET /tributario/api/ats/?mes=` añade `provisional` (bool; el motivo ya está en `advertencias`, `compras_excluidas`).
+- `POST /suscripcion/pago/<uuid>/` (sin cambios de forma): mensaje `info` «Ya registramos tu solicitud…» si no cambió nada
+  y `error` «…ya fue emitida…» si `pago.invoice_number`. Sugerido en `suscripciones/pago.html`: con `pago.invoice_number`
+  no mostrar el formulario ni «envíalos de nuevo».
+
 ## Mediciones
+
+Número de consultas, datos ficticios, SQLite (`tests/test_cc_tributario.py`, ver salida con `-s`):
+
+| Qué | Antes | Después |
+|---|---|---|
+| Libro de ventas, 2 / 6 comprobantes | 11 / 15 | 10 / 10 |
+| Libro de retenciones recibidas, 2 / 6 | 5 / 9 | 3 / 3 |
+| Borrador del 104, 2 / 6 facturas con retención | 20 / 28 | 17 / 17 |
+| Conciliación documental, 6 importados | — | ≤ 3 (fijo) |
 
 ## Pendiente real
 
-- Formulario 101 (preparación): depende de estados financieros y del motor contable; reglas no validadas.
-- Landing: captación real de solicitudes (decisión de destino, privacidad y consentimiento).
+- Formulario 101 (preparación): sale de los estados financieros y del motor contable (`capacidades.py:359` lo declara en
+  construcción); reglas no validadas. No se construye.
+- Estados Preparado / Validado / Presentado con evidencia de presentación por formulario y período (manual v12): hoy solo
+  queda la exportación con su huella (`ExportacionLibro`). Falta decidir quién valida y qué evidencia se guarda.
+- Formularios y anexos de Supercias: módulo inexistente; depende de definir qué obligaciones aplican por tipo de entidad.
+- Landing: captación real de solicitudes (destino, aviso de privacidad, consentimiento y antiabuso; `landing/README.md`).
 
 ## Pruebas
+
+Nuevas: `tests/test_cc_suscripciones.py`, `tests/test_cc_conciliacion.py`, `tests/test_cc_tributario.py` y
+`tests/test_zzz_cc_suscripciones_pg.py` (concurrencia en PostgreSQL; `zzz` porque usa transacciones reales que vacían la
+base, como las demás de concurrencia). Ajustada: `tests/test_inicio_contable.py` (el inicio suma la nueva categoría:
+la retención importada aprobada y sin registrar de su fixture).
