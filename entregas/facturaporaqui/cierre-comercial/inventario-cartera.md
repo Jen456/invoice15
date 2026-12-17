@@ -121,7 +121,10 @@ Bitácora breve. Decisiones: (a) ya existe y funciona, no se toca; (b) brecha de
   test_pagina_cartera (159); test_kardex, test_compras_completas, test_compras_antiguas, test_frontend_cobros_puntos,
   test_respaldo_cobros, test_capturas, test_cartera_inicial, test_apertura_auxiliares, test_pagina_auxiliares,
   test_reportes_declarables (324).
-- PostgreSQL: las dos nuevas (21 pruebas) sin fallos.
+- PostgreSQL: las dos nuevas (22 pruebas: 19 + 3) sin fallos.
+- Tras la revisión: SQLite sin fallos en test_cc_inventario_cartera, test_cuentas_por_pagar, test_cxc_abonos,
+  test_adjuntos, test_pagina_cartera, test_suscripciones y test_kardex (226); PostgreSQL sin fallos en las dos nuevas
+  (22); `check` y `makemigrations --check` sin cambios.
 - `manage.py check` y `makemigrations --check`: sin cambios pendientes. Migración nueva: `pos/0039_cc_cartera`
   (depende de `pos/0038_identidad_establecimiento`).
 - Archivo compartido tocado: `core/pos/models.py` (CreditNote.delete, campo y única de PaymentsDebtsPay, índices de
