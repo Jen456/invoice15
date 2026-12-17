@@ -261,7 +261,7 @@ def _hoja(request):
     formulario = request.GET.get('formulario') if request.GET.get('formulario') in ('104', '103') else '104'
     inicio, valido = mes_de(request.GET.get('mes'))
     try:
-        return formulario, inicio, valido, formularios.hoja(formulario, inicio), ''
+        return formulario, inicio, valido, formularios.hoja(formulario, inicio, request.company, request), ''
     except formularios.SinVigencia as e:
         return formulario, inicio, valido, None, str(e)
 

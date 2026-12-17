@@ -38,6 +38,8 @@ IVA_EFECTUADAS = {Decimal('10'): '721', Decimal('20'): '723', Decimal('30'): '72
                   Decimal('100'): '731'}
 GRAVADAS_NO_5 = ('4', '2', '3', '10', '8')
 LETRAS_CONFIRMADAS = {'303A': '3030'}
+DATOS_POR_COMPLETAR = ('compras_incompletas', 'compras_sin_tarifa')   # avisos de los libros que hacen provisional la hoja
+IMPORTADOS_FUERA = ('recibido_sin_compra', 'emitido_sin_venta', 'retencion_sin_registrar')   # revision.conciliacion → 104
 
 
 class SinVigencia(ValueError):
@@ -54,6 +56,7 @@ class Hoja:
         self.formulario, self.inicio = formulario, inicio
         self.casilleros = OrderedDict()
         self.por_confirmar, self.no_calculados, self.advertencias = [], [], []
+        self.provisional = []   # [{codigo, texto}]: faltan datos del mes; los casilleros pueden cambiar cuando se completen
 
     def sumar(self, casillero, descripcion, valor, documento=None, fuente=None):
         c = self.casilleros.setdefault(casillero, {'casillero': casillero, 'descripcion': descripcion, 'valor': CERO, 'confirmado': True,
@@ -78,7 +81,17 @@ class Hoja:
         return {'formulario': self.formulario, 'mes': f'{self.inicio:%Y-%m}', 'aviso': AVISO,
                 'casilleros': [d(c) for c in sorted(self.casilleros.values(), key=lambda c: (len(c['casillero']), c['casillero']))],
                 'por_confirmar': [d(p) for p in self.por_confirmar], 'no_calculados': self.no_calculados,
-                'advertencias': self.advertencias, 'vigente_desde': VIGENCIAS[self.formulario].isoformat()}
+                'advertencias': self.advertencias, 'vigente_desde': VIGENCIAS[self.formulario].isoformat(),
+                'provisional': bool(self.provisional), 'motivos_provisional': self.provisional}
+
+    def datos_incompletos(self, libro):
+        """Marca la hoja como provisional por los comprobantes del libro que siguen sin autorizar y por sus avisos de datos
+        por completar (no cambia ningún casillero)."""
+        sin_autorizar = sum(e['sin_autorizar'] for e in (libro.excluidos or {}).values())
+        if sin_autorizar:
+            self.provisional.append({'codigo': 'sin_autorizar', 'texto': f'{sin_autorizar} comprobantes de «{libro.nombre}» siguen sin '
+                                     'autorizar en el SRI: no están en el borrador.'})
+        self.provisional += [a for a in libro.advertencias if a['codigo'] in DATOS_POR_COMPLETAR]
 
 
 def _vigencia(formulario, inicio):
@@ -166,6 +179,8 @@ def hoja_104(inicio):
         hoja.advertencias.append({'codigo': 'excluidos', 'texto': f'Fuera del borrador ({exclusion[0]}): {exclusion[1]["pruebas"]} en '
                                   f'pruebas y {exclusion[1]["sin_autorizar"]} sin autorizar.'})
     hoja.advertencias += compras.advertencias
+    for libro in (ventas, compras):
+        hoja.datos_incompletos(libro)
     return hoja
 
 
@@ -215,11 +230,21 @@ def hoja_103(inicio):
         hoja.advertencias.append({'codigo': 'totales_parciales', 'texto': 'Los casilleros 349, 399 y 499 no incluyen lo que está '
                                   '«por confirmar»: súmalo cuando el contador le asigne su casillero.'})
     hoja.no_calculados = ['498 pagos al exterior (no se registran retenciones al exterior)', '890/902/903/904 pago, intereses y multas']
+    hoja.datos_incompletos(efectuadas)
     return hoja
 
 
-def hoja(formulario, inicio):
-    return (hoja_104 if formulario == '104' else hoja_103)(inicio)
+def hoja(formulario, inicio, company=None, request=None):
+    """Borrador del mes. Con `company`, el 104 también queda provisional por los comprobantes importados del mes que no
+    están en los libros (revision.conciliacion, con el mismo permiso y plan que /importacion/)."""
+    h = (hoja_104 if formulario == '104' else hoja_103)(inicio)
+    if formulario == '104' and company is not None:
+        from core.tributario import revision
+        fuera = [o for o in revision.conciliacion(inicio, company, request) if o['codigo'] in IMPORTADOS_FUERA and o['nivel'] == 'revisar']
+        if fuera:
+            h.provisional.append({'codigo': 'importados_fuera', 'texto': f'{len(fuera)} comprobantes importados del mes no están en los '
+                                  'libros (compras, ventas o retenciones recibidas): revísalos en «Revisión del mes».'})
+    return h
 
 
 def a_xlsx(h):
@@ -234,6 +259,8 @@ def a_xlsx(h):
     hoja_c = wb.active
     hoja_c.title = f'Borrador {h.formulario}'
     _escribir(hoja_c, 1, 1, datos['aviso'], 'texto')
+    if datos['provisional']:
+        _escribir(hoja_c, 2, 1, 'PROVISIONAL: ' + ' '.join(m['texto'] for m in datos['motivos_provisional']), 'texto')
     for col, titulo in enumerate(('Casillero', 'Descripción', 'Valor', 'Criterio', 'Fuente'), start=1):
         _escribir(hoja_c, 3, col, titulo, 'texto')
     fila = 4
