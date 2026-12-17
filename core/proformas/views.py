@@ -135,6 +135,7 @@ class BusquedasMixin:
     """Buscadores del editor: productos (incluidos los sin stock: el stock solo se informa) y clientes de la empresa."""
 
     def buscar(self, request, accion):
+        from core.pos import listados
         from core.pos.models import Client, Product
         datos = request.POST
         if accion == 'search_product':
@@ -142,7 +143,7 @@ class BusquedasMixin:
                 excluir = [i for i in (sv._entero(x) for x in json.loads(datos.get('ids') or '[]')) if i is not None]
             except (TypeError, ValueError):
                 excluir = []
-            productos = Product.objects.select_related('category').exclude(id__in=excluir).order_by('name')
+            productos = listados.productos(Product.objects.exclude(id__in=excluir)).order_by('name')
             termino = datos.get('term', '').strip()[:sv.MAX_BUSQUEDA]
             if termino:
                 productos = productos.filter(Q(name__icontains=termino) | Q(code__icontains=termino))
@@ -153,7 +154,7 @@ class BusquedasMixin:
             return JsonResponse(dict(producto.toJSON(), value=producto.get_full_name()) if producto else {})
         if accion == 'search_client':
             termino = datos.get('term', '').strip()[:sv.MAX_BUSQUEDA]
-            clientes = Client.objects.select_related('user').filter(Q(user__names__icontains=termino) | Q(dni__icontains=termino))
+            clientes = listados.clientes(Client.objects.filter(Q(user__names__icontains=termino) | Q(dni__icontains=termino)))
             return JsonResponse([c.toJSON() for c in clientes.order_by('user__names')[:10]], safe=False)
         return None
 

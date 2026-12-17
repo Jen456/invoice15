@@ -244,6 +244,8 @@ class Product(TenantModel):
         return 'No inventariado'
 
     def get_price_promotion(self):
+        if hasattr(self, 'precio_promocion_precargado'):   # listados: core/pos/listados.py lo trae en la misma consulta
+            return 0.00 if self.precio_promocion_precargado is None else self.precio_promocion_precargado
         promotions = self.promotionsdetail_set.filter(promotion__state=True).first()
         if promotions:
             return promotions.price_final

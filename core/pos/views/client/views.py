@@ -9,7 +9,7 @@ from django.views.generic import CreateView, UpdateView, DeleteView, TemplateVie
 from config import settings
 from core.pos.forms import ClientForm, Client, ClientUserForm
 from core.pos.utilities.sri import SRI
-from core.pos import clientes_compartidos
+from core.pos import clientes_compartidos, listados
 from core.pos.clientes import usuario_de_cliente
 from core.security.mixins import GroupModuleMixin, GroupPermissionMixin
 
@@ -24,7 +24,7 @@ class ClientListView(GroupPermissionMixin, TemplateView):
         try:
             if action == 'search':
                 data = []
-                for i in Client.objects.filter():
+                for i in listados.clientes(Client.objects.filter()):
                     data.append(i.toJSON())
             else:
                 data['error'] = 'No ha seleccionado ninguna opción'

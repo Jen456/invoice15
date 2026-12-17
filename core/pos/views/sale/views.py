@@ -20,7 +20,7 @@ from core.pos.choices import MEDIOS_DE_PAGO, PAYMENT_METHOD
 from core.cobros import servicios as cobros
 from core.configuracion import puntos as pt
 from core.configuracion.servicios import requisitos_de_emision, secuencia_configurada
-from core.pos import emision, lineas_venta
+from core.pos import emision, lineas_venta, listados
 from core.pos import clientes_compartidos
 from core.pos.clientes import consumidor_final, unir_correos, usuario_de_cliente
 from core.pos.notas_credito import crear as crear_nota_credito, es_consumidor_final
@@ -57,7 +57,7 @@ class SaleListView(GroupPermissionMixin, FormView):
                 data = []
                 start_date = request.POST['start_date']
                 end_date = request.POST['end_date']
-                queryset = Sale.objects.select_related('receipt__emission_point__establishment')
+                queryset = listados.facturas(Sale.objects.all())
                 if len(start_date) and len(end_date):
                     queryset = queryset.filter(date_joined__range=[start_date, end_date])
                 if request.POST.get('punto'):   # filtro por punto de emisión (id de EmissionPoint)
@@ -308,6 +308,7 @@ class SaleCreateView(GroupPermissionMixin, CreateView):
                 data = []
                 term = request.POST['term']
                 queryset = Product.objects.filter(Q(stock__gt=0) | Q(inventoried=False)).exclude(id__in=ids).order_by('name')
+                queryset = listados.productos(queryset)
                 if len(term):
                     queryset = queryset.filter(Q(name__icontains=term) | Q(code__icontains=term))
                     queryset = queryset[:10]
@@ -330,7 +331,8 @@ class SaleCreateView(GroupPermissionMixin, CreateView):
             elif action == 'search_client':
                 data = []
                 term = request.POST['term']
-                for i in Client.objects.filter(Q(user__names__icontains=term) | Q(dni__icontains=term)).order_by('user__names')[0:10]:
+                encontrados = Client.objects.filter(Q(user__names__icontains=term) | Q(dni__icontains=term))
+                for i in listados.clientes(encontrados).order_by('user__names')[0:10]:
                     data.append(i.toJSON())
             elif action == 'search_voucher_number':
                 # Número del próximo documento del punto fijado al formulario (sin reservarlo) o lo que falta configurar.
