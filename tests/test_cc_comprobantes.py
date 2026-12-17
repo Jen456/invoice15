@@ -89,6 +89,9 @@ class TestTransportista:
         assert (inicial['transportista_tipo_identificacion'], inicial['transportista_identificacion'], inicial['placa']) == (
             '04', RUC_TRANSPORTISTA, 'GBA-1234')
         assert inicial['transportista_razon_social'] == "TRANSPORTES D'LA COSTA"
+        # Una guía anulada en el SRI no se usa como referencia.
+        leer(empresa, lambda: GuiaRemision.objects.update(anulado_sri_fecha=timezone.localdate()))
+        assert 'transportista_identificacion' not in web.get(f'{GUIAS}nueva/{factura.pk}/').context['form'].initial
         otra = helpers.crear_empresa('AJENA TRANSPORTE', plan='ilimitado')
         with company_context(otra):
             assert sg.transportista_anterior() == {}

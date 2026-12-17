@@ -64,9 +64,9 @@ def lineas_de_factura(venta):
 
 
 def transportista_anterior():
-    """Transportista y placa de la última guía autorizada de la empresa activa ({} si no hay): solo valores iniciales del
-    formulario, para no volver a escribirlos; las validaciones de calcular() no cambian."""
-    return (GuiaRemision.objects.filter(status__in=AUTORIZADOS).order_by('-id')
+    """Transportista y placa de la última guía autorizada y no anulada en el SRI de la empresa activa ({} si no hay):
+    solo valores iniciales del formulario, para no volver a escribirlos; las validaciones de calcular() no cambian."""
+    return (GuiaRemision.objects.filter(status__in=AUTORIZADOS, anulado_sri_fecha__isnull=True).order_by('-id')
             .values('transportista_tipo_identificacion', 'transportista_identificacion', 'transportista_razon_social', 'placa')
             .first()) or {}
 

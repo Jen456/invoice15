@@ -44,3 +44,17 @@ class TestCodigosSugeridos:
         helpers.crear_usuario('dueno.ajena.precarga', otra, ROLE_OWNER)
         with company_context(otra):
             assert sv.codigos_de_la_ultima(otra_compra, {'valor_iva': '7.50'}) == ([], None)
+
+
+class TestFiltroRetenciones:
+
+    def test_busca_el_sustento_como_lo_muestra_el_listado(self, web, compra, codigos, numeracion, sri):  # noqa: F811
+        """La retención guarda el sustento sin guiones y el listado lo muestra con ellos: las dos formas la encuentran."""
+        sri.respuestas_autorizacion = ['AUTORIZADO']
+        emitir(web, f'{LISTA}nueva/{compra.pk}/', formulario([(codigos['bienes'], '', '')]))
+
+        def numeros(q):
+            return [r.num_doc_sustento_formato for r in web.get(LISTA, {'q': q}).context['retenciones']]
+
+        assert numeros('001-001-000000123') == numeros('001001000000123') == ['001-001-000000123']
+        assert numeros('001-001-000000999') == [] and numeros('---') == []   # solo guiones no se vuelve «todo»

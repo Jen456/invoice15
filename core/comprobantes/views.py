@@ -88,6 +88,11 @@ class ComprobanteListView(GroupPermissionMixin, TemplateView):
             texto = Q()
             for campo in ('voucher_number_full', 'identificacion', 'razon_social') + self.campos_sustento:
                 texto |= Q(**{f'{campo}__icontains': filtros['q']})
+            sin_guiones = filtros['q'].replace('-', '')
+            if sin_guiones and sin_guiones != filtros['q']:
+                # La retención guarda el sustento sin guiones (15 dígitos) y el listado lo muestra con ellos.
+                for campo in self.campos_sustento:
+                    texto |= Q(**{f'{campo}__icontains': sin_guiones})
             qs = qs.filter(texto)
         if filtros['estado'] == 'con_error':
             qs = qs.filter(status__in=emision.CON_ERROR)
