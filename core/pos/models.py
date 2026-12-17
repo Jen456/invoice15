@@ -547,7 +547,8 @@ class Purchase(TenantModel):
                                    name='compra_v2_con_totales'),
         ]
         indexes = [models.Index(fields=['company', 'datos_incompletos'], name='compra_incompleta'),
-                   models.Index(fields=['company', 'fecha_emision'], name='compra_fecha_emision')]
+                   models.Index(fields=['company', 'fecha_emision'], name='compra_fecha_emision'),
+                   models.Index(fields=['company', 'date_joined'], name='compra_registro')]   # listado por fechas de registro
         verbose_name = 'Compra'
         verbose_name_plural = 'Compras'
         default_permissions = ()
@@ -1398,7 +1399,9 @@ class Sale(TenantModel):
         verbose_name = 'Venta'
         verbose_name_plural = 'Ventas'
         constraints = [models.UniqueConstraint(fields=['receipt', 'voucher_number'], name='venta_numero_unico_por_secuencia')]
-        indexes = [models.Index(fields=['company', 'emission_date'], name='venta_emision')]
+        # venta_registro: listados por rango de fechas de registro (cierre-comercial/optimizacion.md).
+        indexes = [models.Index(fields=['company', 'emission_date'], name='venta_emision'),
+                   models.Index(fields=['company', 'date_joined'], name='venta_registro')]
         default_permissions = ()
         permissions = (
             ('view_sale', 'Can view Venta'),
@@ -1573,7 +1576,8 @@ class CtasCollect(TenantModel):
         verbose_name_plural = 'Cuentas por cobrar'
         default_permissions = ()
         # Vencimientos (cxc.vencimientos y la revisión del mes): solo las cuentas con saldo, por fecha.
-        indexes = [models.Index(fields=['company', 'end_date'], condition=models.Q(saldo__gt=0), name='cxc_vence_con_saldo')]
+        indexes = [models.Index(fields=['company', 'end_date'], condition=models.Q(saldo__gt=0), name='cxc_vence_con_saldo'),
+                   models.Index(fields=['company', 'date_joined'], name='cxc_registro')]   # listado por fechas
         permissions = (
             ('view_ctas_collect', 'Can view Cuenta por cobrar'),
             ('add_ctas_collect', 'Can add Cuenta por cobrar'),

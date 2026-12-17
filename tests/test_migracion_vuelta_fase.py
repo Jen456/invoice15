@@ -123,8 +123,9 @@ def test_vuelta_documentada_y_otra_ida_sobre_una_instalacion_con_menu(tmp_path):
             # permisos del asiento) caen con `contabilidad zero`, y tenancy 0016 (acciones de los asientos, sobre 0015), con
             # la vuelta a tenancy 0006. 68 con eso.
             # Cierre comercial: pos 0039 (clave del pago a proveedores e índices de vencimientos con saldo, sobre pos 0038)
-            # cae con la vuelta a pos 0019. 69 en total.
-            assert len(pendientes(env)) == 69
+            # cae con la vuelta a pos 0019. 69 con eso.
+            # Rendimiento del cierre comercial: pos 0040 (índices de fecha de registro, sobre pos 0039) cae también. 70 en total.
+            assert len(pendientes(env)) == 70
             sin_fase = estado(env)
             assert not NUEVOS & {m[0] for m in sin_fase['modulos']}
             assert not any(c.startswith('change_anulado_sri_') for _, codigos in sin_fase['roles'].values() for c in codigos)
@@ -162,7 +163,7 @@ def test_vuelta_del_diseno_y_otra_pasada_por_configuracion_0003(tmp_path):
         # ella 0014 (acciones del plan de cuentas), 0015 (las del libro y la apertura) y 0016 (las de los asientos manuales),
         # que van encima. Los precios con IVA (pos 0036-0037) van sobre pos 0035: la vuelta a pos 0034 los deshace
         # (proformas 0005 no depende de pos). La identidad por establecimiento (pos 0038) va sobre pos 0037: también se
-        # deshace, y con ella la cartera del cierre comercial (pos 0039, sobre pos 0038). El módulo «Numeración» (configuracion 0007) va sobre configuracion 0006: cae con la vuelta a
+        # deshace, y con ella la cartera del cierre comercial (pos 0039, sobre pos 0038) y sus índices de fecha (pos 0040). El módulo «Numeración» (configuracion 0007) va sobre configuracion 0006: cae con la vuelta a
         # configuracion 0003.
         # Las migraciones del plan de cuentas, de su importación y del bloque 2 (contabilidad 0004-0016) no dependen de
         # nada del diseño (cuelgan de pos 0034, no de 0035): sus tablas no se tocan en esta vuelta.
@@ -170,7 +171,7 @@ def test_vuelta_del_diseno_y_otra_pasada_por_configuracion_0003(tmp_path):
                       'configuracion.0006_personalizacion_factura', 'configuracion.0007_modulo_numeracion',
                       'pos.0035_sale_ride_diseno', 'pos.0036_precios_con_iva',
                       'pos.0037_precio_con_iva_del_catalogo', 'pos.0038_identidad_establecimiento',
-                      'pos.0039_cc_cartera',
+                      'pos.0039_cc_cartera', 'pos.0040_cc_indices_fechas',
                       'tenancy.0012_accion_diseno_factura', 'tenancy.0013_acciones_borrador_factura',
                       'tenancy.0014_acciones_plan_cuentas', 'tenancy.0015_acciones_apertura',
                       'tenancy.0016_acciones_asientos']
