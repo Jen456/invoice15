@@ -521,8 +521,15 @@ def sin_construir():
     return construccion.acciones_sin_construir()
 
 
+# Lo que una sustituta en preparación impide sobre la vigente (dependientes.sustitucion_en_curso; la ruta responde 409
+# `sustitucion_en_curso`): no se anuncia.
+CON_SUSTITUTA_EN_CURSO = ('sustituir', 'ajustar', 'reversar')
+
+
 def capacidades_de(request, apertura, vigente=None):
-    """`{accion: bool}` = permiso ∧ estado ∧ licencia (con el plan vencido, todo falso: solo consulta)."""
+    """`{accion: bool}` = permiso ∧ estado ∧ licencia (con el plan vencido, todo falso: solo consulta). Con una sustituta
+    de la vigente en preparación, `sustituir`, `ajustar` y `reversar` quedan en falso (una consulta, solo si alguna de
+    las tres iba a salir verdadera)."""
     solo_consulta = cap.licencia(request)['solo_consulta']
     pendientes = sin_construir()
     resultado = {}
@@ -530,6 +537,9 @@ def capacidades_de(request, apertura, vigente=None):
         objeto = apertura if sobre == 'apertura' else vigente
         resultado[accion] = (accion not in pendientes and not solo_consulta and objeto is not None
                              and objeto.estado in estados and cap.tiene(request, permiso))
+    if (any(resultado[accion] for accion in CON_SUSTITUTA_EN_CURSO)
+            and Apertura.objects.filter(sustituye=vigente, estado__in=EN_PREPARACION).exists()):
+        resultado.update(dict.fromkeys(CON_SUSTITUTA_EN_CURSO, False))
     return resultado
 
 
@@ -1185,11 +1195,13 @@ NOTA_REVISION_MAX = 500
 # `cuenta_no_aplica` (el ámbito que se declaró «no aplica» tiene una cuenta de ese detalle en la apertura: la cuenta cambió
 # de auxiliar después de mapear; va donde mapear lo comprueba, tras la cuenta inactiva) ni `importe_total_excedido` (el
 # total no cabe en un asiento: confirmar fallaría en diario.contabilizar; va junto al otro bloqueo de los totales).
+# `producto_no_inventariado` (inventario inicial con `reiniciar_kardex`: un producto del detalle ya no es inventariado o
+# no es de la empresa) va detrás de `saldo_inicial_posterior`, el otro bloqueo del kardex.
 ORDEN_BLOQUEOS = ('sin_lineas', 'sin_saldos_con_lineas', 'cuenta_sin_mapear', 'cuenta_de_grupo', 'cuenta_inactiva',
                   'cuenta_no_aplica', 'importe_pendiente', 'cuenta_sin_clase', 'apertura_desbalanceada',
                   'importe_total_excedido', 'auxiliar_no_concilia', 'auxiliar_duplica_operativo', 'vinculo_roto',
-                  'auxiliar_incompleto', 'saldo_inicial_posterior', 'resultado_sin_declarar', 'resultado_duplicado',
-                  'rango_solapado', 'periodo_cerrado', 'fecha_corte_futura')
+                  'auxiliar_incompleto', 'saldo_inicial_posterior', 'producto_no_inventariado', 'resultado_sin_declarar',
+                  'resultado_duplicado', 'rango_solapado', 'periodo_cerrado', 'fecha_corte_futura')
 # Los reportes que validar describe (C6-A §6: «cobertura por reporte»), con lo que necesitan de la apertura.
 REPORTES = (
     ('estado_situacion', 'La apertura confirmada y los movimientos posteriores al corte contabilizados.'),

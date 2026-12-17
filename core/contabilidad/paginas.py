@@ -54,7 +54,7 @@ class Pagina:
     ruta: str          # bajo /contabilidad/, sin `api/`, `exportar/` ni `descargar/` (así, cerrada, redirige con su aviso)
     titulo: str
     modulo: str        # URL del módulo del menú del que cuelga (core/security/menu.py, MODULOS_DEL_RECORRIDO)
-    permiso: object    # codename, o tupla si basta uno, para abrirla
+    permiso: object    # codename, tupla si basta uno o cap.TODOS(...) si hacen falta todos, para abrirla
     funciones: tuple   # funciones del contrato de capacidades que la página recibe resueltas; la primera es la suya
     paquete: str       # quién rellena su plantilla y su JavaScript
 
@@ -83,7 +83,8 @@ PAGINAS = (
     Pagina('apertura', 'apertura/', 'Apertura contable', APERTURA, 'view_apertura',
            ('apertura', 'cartera_inicial', 'historico', 'plan_cuentas'), 'U2'),
     Pagina('cartera', 'apertura/cartera/', 'Cartera inicial', APERTURA, 'view_apertura', ('cartera_inicial', 'apertura'), 'U4'),
-    Pagina('historico', 'apertura/historico/', 'Documentos anteriores al corte', APERTURA, 'view_apertura',
+    Pagina('historico', 'apertura/historico/', 'Documentos anteriores al corte', APERTURA,
+           cap.TODOS('view_apertura', 'view_documentoimportado'),
            ('historico', 'apertura'), 'U6'),
     Pagina('diario', 'diario/', 'Libro diario', DIARIO, 'view_asiento', ('diario_mayor', 'asientos_manuales'), 'U3'),
     Pagina('asiento', 'diario/<int:pk>/', 'Asiento', DIARIO, 'view_asiento', ('diario_mayor', 'asientos_manuales'), 'U3'),

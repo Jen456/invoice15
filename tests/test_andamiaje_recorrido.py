@@ -224,13 +224,16 @@ class TestCapacidades:
     def test_las_dos_caras_de_cada_funcion_del_recorrido(self):
         del_recorrido = {f.pendiente.codigo: f for f in capacidades.FUNCIONES if isinstance(f, capacidades.DelRecorrido)}
         assert list(del_recorrido) == ['cartera_inicial', 'historico', 'asientos_manuales'] == list(construccion.DE_FUNCIONES)
-        existentes = set(Permission.objects.filter(content_type__app_label='contabilidad').values_list('codename', flat=True))
+        # `historico` pide además el de la importación (documentos anteriores al corte: capacidades.TODOS).
+        existentes = set(Permission.objects.filter(content_type__app_label__in=('contabilidad', 'importacion'))
+                         .values_list('codename', flat=True))
         esperado = {
             'cartera_inicial': ('/contabilidad/api/apertura/cartera/', '',
                                 {'ver': 'view_apertura', 'cobrar': 'add_aplicacionauxiliar',
                                  'anular': 'change_aplicacionauxiliar'}),
             'historico': ('/contabilidad/api/apertura/historico/', 'ilimitado',
-                          {'ver': 'view_apertura', 'destinar': 'add_apertura'}),
+                          {'ver': capacidades.TODOS('view_apertura', 'view_documentoimportado'),
+                           'destinar': capacidades.TODOS('add_apertura', 'view_documentoimportado')}),
             'asientos_manuales': ('/contabilidad/api/asientos/', '',
                                   {'ver': 'view_asiento', 'registrar': 'add_asiento', 'confirmar': 'change_asiento',
                                    'reversar': 'change_reverso_asiento'}),
@@ -241,7 +244,7 @@ class TestCapacidades:
             assert pendiente.que_falta and 'en construcción' in pendiente.que_falta and not pendiente.decision
             assert (disponible.construccion, disponible.que_falta, disponible.decision) == ('disponible', '', '')
             assert (disponible.ruta, disponible.licencia, disponible.permisos) == esperado[codigo], codigo
-            assert set(disponible.permisos.values()) <= existentes, codigo
+            assert {c for p in disponible.permisos.values() for c in ([p] if isinstance(p, str) else p)} <= existentes, codigo
             assert pendiente.nombre == disponible.nombre and pendiente.ambito == disponible.ambito == 'contabilidad'
             # Se lee como la cara que toca, sin que quien recorre FUNCIONES las distinga.
             vigente = disponible if construccion.construido(codigo) else pendiente
