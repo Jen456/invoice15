@@ -57,15 +57,45 @@ Clave: (a) ya existe y funciona, no se toca; (b) brecha de backend, se hace ahor
 
 ## Hecho
 
-(se completa a medida que se cierra cada punto)
+### Comprobantes electrónicos
+- Reenvío por correo de retenciones, liquidaciones, notas de débito y guías autorizadas desde su listado (acción
+  `send_email`), igual que facturas y notas de crédito. `emision.reenviar_correo`: no toca el SRI ni el comprobante; solo
+  pasa a «enviada por correo» si el correo sale; rechaza lo no autorizado y lo anulado en el SRI. El destinatario sale de
+  `emision._destinatario`, el mismo que usa el correo automático tras autorizar (antes inline en `_despues_de_autorizar`).
+- Causa del error en los listados: los devueltos, no autorizados o con secuencial ya registrado muestran el texto del
+  último error del SRI (`emision.ultimos_errores`, una consulta para todo el listado), en los cuatro listados adicionales
+  (`<small class="fp-causa-error">`) y en el JSON del listado de notas de crédito (`causa_error`).
+- Filtros en el servidor de los listados adicionales (texto, estado, fechas), sin cambiar el tope de 200 filas, y sin
+  leer el XML firmado (`defer('xml_signed')`).
+
+### Notas de crédito y débito
+- Listado de notas de crédito sin consultas por fila (ver Mediciones) y con `causa_error`.
 
 ## Contratos nuevos para Codex
 
-(se completa)
+1. Listados de retenciones, liquidaciones, notas de débito y guías — `GET /comprobantes/{retenciones|liquidaciones|notas-debito|guias}/`
+   - Parámetros opcionales: `q` (texto en número, identificación, razón social y documento sustento: `num_doc_sustento` en
+     retenciones y guías, `num_doc_modificado` en notas de débito), `estado` (un código de `INVOICE_STATUS`, o `con_error`
+     = devuelto/no autorizado/secuencial ya registrado, o `anulado_sri`), `desde` y `hasta` (AAAA-MM-DD, sobre la fecha
+     de registro). Lo inválido se ignora sin error. Siguen los 200 más recientes que cumplen los filtros.
+   - Contexto nuevo: `filtros` (`q`, `estado`, `desde`, `hasta` ya validados, fechas como `date`) y `estados_filtro`
+     (diccionario código → etiqueta para el selector). Cada fila trae `causa_error` (texto; vacío si no hay error).
+   - Permiso: el de ver de cada listado (sin cambios). Falta solo el formulario de filtros (Codex).
+2. Reenviar por correo — `POST` al mismo listado con `action=send_email`, `id=<pk>` y CSRF.
+   - Permiso: el de emitir del tipo (`add_retencion`, `add_liquidacioncompra`, `add_notadebito`, `add_guiaremision`);
+     sin él: mensaje «Tu perfil no puede realizar esta acción.». Un id de otra empresa: 404.
+   - Respuesta: redirección al listado con mensaje de éxito («… reenviada por correo.»; si el destinatario no recibe
+     correos, el aviso de entregar el RIDE impreso) o de error (no autorizado, anulado en el SRI, falla de envío).
+   - Enganche mínimo ya puesto: botón «Reenviar por correo» en las filas autorizadas y no anuladas; el estilo es de Codex.
+3. Listado de notas de crédito — `POST /pos/credit/note/admin/` `action=search`: cada fila trae además `causa_error`.
 
 ## Mediciones
 
-(se completa)
+- Listado de notas de crédito (`action=search`, SQLite, datos ficticios, `tests/test_cc_comprobantes.py::TestListadoNotasCredito`):
+  antes 20 consultas con 1 nota y 46 con 3 (13 por nota: factura, empresas, cliente, usuario, numeración, vendedor y
+  grupos de cada usuario); después 9 consultas con 1 y con 3 (`select_related` + `prefetch_related` de los grupos).
+- Listados adicionales: la causa del error no agrega consultas por fila (misma cifra con 1 y 3 guías devueltas,
+  `TestFiltros::test_la_causa_no_agrega_consultas_por_fila`); además no se lee el XML firmado de las 200 filas.
 
 ## Pendiente real
 

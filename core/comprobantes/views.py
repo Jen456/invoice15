@@ -1,10 +1,14 @@
 """Comprobantes adicionales emitidos desde Compras (retención 07, liquidación de compra 03): emisión y listado."""
+import re
+
 from django.contrib import messages
 from django.db import transaction
+from django.db.models import Q
 from django.http import HttpResponseRedirect
 from django.shortcuts import get_object_or_404
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.dateparse import parse_date
 from django.views.generic import TemplateView
 
 from core.comprobantes import guias as sg
@@ -16,7 +20,7 @@ from core.comprobantes.forms import (DocumentoSustentoForm, GuiaForm, LineasGuia
                                      LineasRetencionFormSet, LiquidacionForm, MotivosNotaDebitoFormSet, NotaDebitoForm)
 from core.comprobantes.models import CodigoRetencion, GuiaRemision, LiquidacionCompra, NotaDebito, Retencion
 from core.pos import compras, emision
-from core.pos.choices import RETENTION_AGENT
+from core.pos.choices import INVOICE_STATUS, RETENTION_AGENT
 from core.security.mixins import GroupPermissionMixin
 from core.security.session import get_group
 
@@ -24,8 +28,21 @@ URL_LISTA = 'comprobantes_retenciones'
 URL_LIQUIDACIONES = 'comprobantes_liquidaciones'
 URL_NOTAS_DEBITO = 'comprobantes_notas_debito'
 URL_GUIAS = 'comprobantes_guias'
+FECHA = re.compile(r'\d{4}-\d{2}-\d{2}')
+# Estado del filtro: uno de INVOICE_STATUS o los grupos «con_error» (devuelto, no autorizado, secuencial ya registrado) y
+# «anulado_sri» (marcados como anulados en el SRI).
+ESTADOS_FILTRO = {**dict(INVOICE_STATUS), 'con_error': 'Con error del SRI', 'anulado_sri': 'Anulado en el SRI'}
 MENSAJE_SIN_RETENCION = ('La compra #{numero} es una {tipo} del proveedor ({codigo}): sobre ella no se emite comprobante de '
                          'retención. No se emitió nada.')
+
+
+def fecha_get(valor):
+    """Fecha AAAA-MM-DD de un parámetro GET; None si falta o no es una fecha válida (el filtro se ignora)."""
+    valor = (valor or '').strip()
+    try:
+        return parse_date(valor) if FECHA.fullmatch(valor) else None
+    except ValueError:
+        return None
 
 
 def tiene_permiso(request, codigo):
@@ -45,6 +62,7 @@ class ComprobanteListView(GroupPermissionMixin, TemplateView):
     """Listado con reenvío al SRI y borrado de los no enviados. Las subclases fijan modelo, permisos y textos."""
     model = None
     relacionados = ('purchase',)
+    campos_sustento = ('num_doc_sustento',)   # documento relacionado que también busca el filtro de texto
     nombre = ''            # «Retención», «Liquidación», «Nota de débito»: todos femeninos
     contexto = ''          # nombre de la lista en la plantilla
     titulo = ''
@@ -53,10 +71,45 @@ class ComprobanteListView(GroupPermissionMixin, TemplateView):
     def permiso(self, accion):
         return f'{accion}_{self.model._meta.model_name}'
 
+    def filtros(self):
+        """Filtros del listado por GET (contrato en entregas/facturaporaqui/cierre-comercial/comprobantes.md): texto
+        (número, identificación, razón social o documento sustento), estado y rango de fechas de registro."""
+        g = self.request.GET
+        desde, hasta = (fecha_get(g.get(k)) for k in ('desde', 'hasta'))
+        estado = (g.get('estado') or '').strip()
+        return {'q': ' '.join((g.get('q') or '').split())[:60], 'estado': estado if estado in ESTADOS_FILTRO else '',
+                'desde': desde, 'hasta': hasta}
+
+    def comprobantes(self, filtros):
+        """Los 200 últimos que cumplen los filtros, sin el XML firmado (no se muestra) y con la causa del último error de
+        los devueltos o no autorizados (emision.ultimos_errores, una consulta para todo el listado)."""
+        qs = self.model.objects.select_related(*self.relacionados).defer('xml_signed')
+        if filtros['q']:
+            texto = Q()
+            for campo in ('voucher_number_full', 'identificacion', 'razon_social') + self.campos_sustento:
+                texto |= Q(**{f'{campo}__icontains': filtros['q']})
+            qs = qs.filter(texto)
+        if filtros['estado'] == 'con_error':
+            qs = qs.filter(status__in=emision.CON_ERROR)
+        elif filtros['estado'] == 'anulado_sri':
+            qs = qs.filter(anulado_sri_fecha__isnull=False)
+        elif filtros['estado']:
+            qs = qs.filter(status=filtros['estado'])
+        if filtros['desde']:
+            qs = qs.filter(date_joined__gte=filtros['desde'])
+        if filtros['hasta']:
+            qs = qs.filter(date_joined__lte=filtros['hasta'])
+        lista = list(qs.order_by('-id')[:200])
+        causas = emision.ultimos_errores(lista)
+        for c in lista:
+            c.causa_error = causas.get(c.pk, '')
+        return lista
+
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-        context.update({'title': self.titulo,
-                        self.contexto: self.model.objects.select_related(*self.relacionados).order_by('-id')[:200],
+        filtros = self.filtros()
+        context.update({'title': self.titulo, 'filtros': filtros, 'estados_filtro': ESTADOS_FILTRO,
+                        self.contexto: self.comprobantes(filtros),
                         'puede_emitir': tiene_permiso(self.request, self.permiso('add')),
                         'puede_eliminar': tiene_permiso(self.request, self.permiso('delete'))})
         # Etapa 2 (O2): enlace «Marcar como anulada en el SRI» (core/comprobantes/vistas_anulados.py).
@@ -69,6 +122,14 @@ class ComprobanteListView(GroupPermissionMixin, TemplateView):
         try:
             if accion == 'generate_invoice' and tiene_permiso(request, self.permiso('add')):
                 avisar_resultado(request, comprobante, comprobante.generate_electronic_invoice(), self.nombre)
+            elif accion == 'send_email' and tiene_permiso(request, self.permiso('add')):
+                # Reenvío explícito por correo de un comprobante autorizado: no toca el SRI (emision.reenviar_correo).
+                resultado = emision.reenviar_correo(comprobante)
+                if resultado.get('resp'):
+                    messages.success(request, resultado.get('mensaje') or
+                                     f'{self.nombre} {comprobante.voucher_number_full} reenviada por correo.')
+                else:
+                    messages.error(request, resultado.get('error') or 'No se pudo reenviar el correo.')
             elif accion == 'delete' and tiene_permiso(request, self.permiso('delete')):
                 with transaction.atomic():
                     # El estado se decide sobre la fila bloqueada: un envío al SRI en curso (emision._ejecutar la bloquea) termina
@@ -97,6 +158,7 @@ class RetencionListView(ComprobanteListView):
 class LiquidacionListView(ComprobanteListView):
     template_name = 'comprobantes/liquidacion/list.html'
     permission_required = 'view_liquidacioncompra'
+    campos_sustento = ()
     model, nombre, contexto, titulo, url_lista = (LiquidacionCompra, 'Liquidación', 'liquidaciones', 'Liquidaciones de compra',
                                                   URL_LIQUIDACIONES)
 
@@ -105,6 +167,7 @@ class NotaDebitoListView(ComprobanteListView):
     template_name = 'comprobantes/notadebito/list.html'
     permission_required = 'view_notadebito'
     relacionados = ('sale',)
+    campos_sustento = ('num_doc_modificado',)
     model, nombre, contexto, titulo, url_lista = NotaDebito, 'Nota de débito', 'notas', 'Notas de débito', URL_NOTAS_DEBITO
 
 

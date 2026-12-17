@@ -31,13 +31,20 @@ class CreditNoteListView(GroupPermissionMixin, FormView):
                 data = []
                 start_date = request.POST['start_date']
                 end_date = request.POST['end_date']
-                queryset = CreditNote.objects.select_related('receipt__emission_point__establishment')
+                # Todo lo que lee toJSON (la nota, su factura con empresa, cliente, numeración y vendedor, y el abono a la
+                # CxC) en la misma consulta: antes eran 13 consultas por nota (bitácora cierre-comercial/comprobantes.md).
+                queryset = CreditNote.objects.select_related(
+                    'receipt__emission_point__establishment', 'company', 'abono_cxc', 'sale__company', 'sale__client__user',
+                    'sale__receipt__emission_point__establishment', 'sale__employee').defer('xml_signed', 'sale__xml_signed').prefetch_related(
+                    'sale__client__user__groups', 'sale__employee__groups')
                 if len(start_date) and len(end_date):
                     queryset = queryset.filter(date_joined__range=[start_date, end_date])
                 if request.POST.get('punto'):   # filtro por punto de emisión (id de EmissionPoint)
                     queryset = queryset.filter(receipt__emission_point_id=request.POST['punto'])
-                for i in queryset:
-                    data.append(i.toJSON())
+                notas = list(queryset)
+                causas = emision.ultimos_errores(notas)   # causa del último error de las devueltas o no autorizadas
+                for i in notas:
+                    data.append({**i.toJSON(), 'causa_error': causas.get(i.pk, '')})
             elif action == 'search_detail_products':
                 data = []
                 for i in CreditNoteDetail.objects.filter(credit_note_id=request.POST['id']):
