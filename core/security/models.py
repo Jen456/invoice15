@@ -74,13 +74,11 @@ class ModuleType(models.Model):
         return 'fa fa-times'
 
     def get_session_modules(self):
-        queryset = []
         request = get_current_request()
         group = get_group(request) if request is not None else None
-        if group is not None:
-            module_ids = list(group.groupmodule_set.filter(module__module_type=self).values_list('module_id', flat=True))
-            queryset = Module.objects.filter(id__in=module_ids).exclude(url__in=urls_ocultas(request)).order_by('orden', 'name')
-        return queryset
+        if group is None:
+            return []
+        return menu_del_rol(request, group)['por_tipo'].get(self.pk, [])
 
     class Meta:
         verbose_name = 'Tipo de Módulo'
@@ -268,17 +266,37 @@ def _con_complemento(request, company):
     return complemento_habilitado(company)
 
 
+def menu_del_rol(request, group):
+    """Menú del rol (barra lateral, cabecera y tablero): {'tipos': grupos del menú, 'por_tipo': {id del grupo: módulos},
+    'sueltos': módulos sin grupo}, sin los módulos ocultos para la empresa (urls_ocultas) y en el orden de siempre
+    (orden, nombre). Se arma con dos consultas y una vez por petición: antes cada grupo del menú hacía dos consultas más
+    y las plantillas piden la lista varias veces (unas 30 consultas por página)."""
+    clave = (group.pk, getattr(getattr(request, 'company', None), 'pk', None))
+    memo = getattr(request, '_fpa_menu', None)
+    if memo is not None and memo[0] == clave:
+        return memo[1]
+    ocultas = set(urls_ocultas(request))
+    modulos = [m for m in Module.objects.filter(id__in=group.groupmodule_set.values('module_id')).order_by('orden', 'name')
+               if m.url not in ocultas]
+    por_tipo, sueltos = {}, []
+    for modulo in modulos:
+        if modulo.module_type_id is None:
+            sueltos.append(modulo)
+        else:
+            por_tipo.setdefault(modulo.module_type_id, []).append(modulo)
+    tipos = list(ModuleType.objects.filter(id__in=list(por_tipo)).order_by('orden', 'name')) if por_tipo else []
+    menu = {'tipos': tipos, 'por_tipo': por_tipo, 'sueltos': sueltos}
+    if request is not None:
+        request._fpa_menu = (clave, menu)
+    return menu
+
+
 def get_session_module_types(self):
-    ocultas = urls_ocultas(get_current_request())
-    ids = list(self.groupmodule_set.exclude(module__url__in=ocultas).values_list('module__module_type_id', flat=True).distinct())
-    return ModuleType.objects.filter(id__in=ids).order_by('orden', 'name')
+    return menu_del_rol(get_current_request(), self)['tipos']
 
 
 def get_session_modules(self):
-    ocultas = urls_ocultas(get_current_request())
-    ids = list(self.groupmodule_set.filter(module__module_type__isnull=True).exclude(module__url__in=ocultas)
-               .values_list('module_id', flat=True).distinct())
-    return Module.objects.filter(id__in=ids).order_by('orden', 'name')
+    return menu_del_rol(get_current_request(), self)['sueltos']
 
 
 Group.add_to_class('get_session_module_types', get_session_module_types)

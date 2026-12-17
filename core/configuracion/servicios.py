@@ -176,23 +176,24 @@ def requisitos_de_emision(company, tipo, electronica, punto=None):
         paso = next((n for n, _ in PASOS if setup is None or not paso_completo(company, setup, n)), 5)
         faltan.append({'codigo': 'configuracion', 'paso': paso, 'url': f'{URL}paso/{paso}/',
                        'mensaje': f'Para emitir {nombre} completa la configuración de facturación (paso {paso}).'})
-    elif secuencia_configurada(company, tipo, punto) is None and _numeracion_piloto(company):
-        punto_texto = (punto if punto is not None else punto_predeterminado(company))
-        donde = f' del punto {punto_texto.full_code}' if punto_texto is not None else ''
-        faltan.append({'codigo': 'secuencia', 'paso': 'numeracion', 'url': URL_NUMERACION,
-                       'mensaje': (f'Configura y confirma la numeración de {nombre}{donde} para el ambiente {ambiente} '
-                                   'en «Numeración».')})
-    elif secuencia_configurada(company, tipo, punto) is None and punto is not None and not punto.is_default:
-        faltan.append({'codigo': 'secuencia', 'paso': 'puntos', 'url': URL_PUNTOS,
-                       'mensaje': (f'Configura y confirma la numeración de {nombre} del punto {punto.full_code} para el '
-                                   f'ambiente {ambiente} en «Locales y puntos de emisión».')})
-    elif secuencia_configurada(company, tipo, punto) is None and tipo in dict(OTROS_DOCUMENTOS):
-        faltan.append({'codigo': 'secuencia', 'paso': 'otros', 'url': URL_OTROS,
-                       'mensaje': (f'Configura la numeración de {nombre} para el ambiente {ambiente} '
-                                   'en «Configuración de facturación → Otros comprobantes».')})
-    elif secuencia_configurada(company, tipo, punto) is None:
-        faltan.append({'codigo': 'secuencia', 'paso': 3, 'url': f'{URL}paso/3/',
-                       'mensaje': f'Configura y confirma la numeración de {nombre} para el ambiente {ambiente} (paso 3).'})
+    elif secuencia_configurada(company, tipo, punto) is None:   # se lee una vez; cada rama dice dónde se configura
+        if _numeracion_piloto(company):
+            punto_texto = (punto if punto is not None else punto_predeterminado(company))
+            donde = f' del punto {punto_texto.full_code}' if punto_texto is not None else ''
+            faltan.append({'codigo': 'secuencia', 'paso': 'numeracion', 'url': URL_NUMERACION,
+                           'mensaje': (f'Configura y confirma la numeración de {nombre}{donde} para el ambiente {ambiente} '
+                                       'en «Numeración».')})
+        elif punto is not None and not punto.is_default:
+            faltan.append({'codigo': 'secuencia', 'paso': 'puntos', 'url': URL_PUNTOS,
+                           'mensaje': (f'Configura y confirma la numeración de {nombre} del punto {punto.full_code} para el '
+                                       f'ambiente {ambiente} en «Locales y puntos de emisión».')})
+        elif tipo in dict(OTROS_DOCUMENTOS):
+            faltan.append({'codigo': 'secuencia', 'paso': 'otros', 'url': URL_OTROS,
+                           'mensaje': (f'Configura la numeración de {nombre} para el ambiente {ambiente} '
+                                       'en «Configuración de facturación → Otros comprobantes».')})
+        else:
+            faltan.append({'codigo': 'secuencia', 'paso': 3, 'url': f'{URL}paso/3/',
+                           'mensaje': f'Configura y confirma la numeración de {nombre} para el ambiente {ambiente} (paso 3).'})
     if electronica and not (company.electronic_signature and company.electronic_signature_key):
         faltan.append({'codigo': 'firma', 'paso': 4, 'url': f'{URL}paso/4/',
                        'mensaje': 'Para emitir comprobantes electrónicos sube tu firma electrónica (.p12) y su clave (paso 4).'})
