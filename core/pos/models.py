@@ -928,6 +928,17 @@ class Receipt(TenantModel):
             name='secuencia_unica_por_ambiente_punto_y_tipo')]
 
 
+def json_de(objeto, memo=None):
+    """toJSON() de una relación (empresa, cliente, numeración, vendedor). Con `memo` (un dict por respuesta) se calcula una
+    vez por objeto y las filas comparten el mismo dict: el JSON que sale es idéntico (listados de miles de filas)."""
+    if memo is None:
+        return objeto.toJSON()
+    clave = (type(objeto), objeto.pk)
+    if clave not in memo:
+        memo[clave] = objeto.toJSON()
+    return memo[clave]
+
+
 # Campos de la emisión en dos fases que no se envían al navegador en toJSON().
 EXCLUIR_DEL_JSON = ('xml_signed', 'signed_at', 'sri_sent_at', 'emission_date')
 # Marca «Anulado en el SRI» (O2): toJSON entrega solo {'fecha'}; motivo, usuario e instante no salen al navegador.
@@ -1300,16 +1311,17 @@ class Sale(TenantModel):
     def is_invoice(self):
         return self.receipt.voucher_type == VOUCHER_TYPE[0][0]
 
-    def toJSON(self):
+    def toJSON(self, memo=None):
         # El XML firmado no viaja al navegador (pesa y no hace falta); las fechas nuevas van como texto.
+        # memo: ver json_de (listados de miles de facturas).
         item = model_to_dict(self, exclude=EXCLUIR_DEL_JSON + ANULADO_SRI_PRIVADO)
         # Solo la fecha: el listado del portal del cliente usa este mismo toJSON (ni motivo ni usuario).
         item['anulado_sri'] = {'fecha': self.anulado_sri_fecha.strftime('%Y-%m-%d')} if self.anulado_sri_fecha else None
         item['emission_date'] = self.emission_date.strftime('%Y-%m-%d') if self.emission_date else ''
-        item['company'] = self.company.toJSON()
-        item['client'] = self.client.toJSON()
-        item['receipt'] = self.receipt.toJSON()
-        item['employee'] = self.employee.toJSON()
+        item['company'] = json_de(self.company, memo)
+        item['client'] = json_de(self.client, memo)
+        item['receipt'] = json_de(self.receipt, memo)
+        item['employee'] = json_de(self.employee, memo)
         item['payment_type'] = {'id': self.payment_type, 'name': self.get_payment_type_display()}
         item['condicion_pago'] = item['payment_type']   # contado / crédito (alias legible; el valor histórico no cambia)
         item['medio_cobro'] = {'id': self.medio_cobro, 'name': self.get_medio_cobro_display()} if self.medio_cobro else None
@@ -1543,9 +1555,9 @@ class CtasCollect(TenantModel):
             saldo = self.saldo_actual()
         return 'pagada' if saldo <= 0 else 'pendiente'
 
-    def toJSON(self):
+    def toJSON(self, memo=None):
         item = model_to_dict(self)
-        item['sale'] = self.sale.toJSON()
+        item['sale'] = self.sale.toJSON(memo)
         item['date_joined'] = self.date_joined.strftime('%Y-%m-%d')
         item['end_date'] = self.end_date.strftime('%Y-%m-%d')
         item['debt'] = float(self.debt)
@@ -2063,16 +2075,16 @@ class CreditNote(TenantModel):
                                      ('Observacion', f'NOTA_CREDITO # {self.voucher_number}')])
         return '<?xml version="1.0" encoding="UTF-8"?>' + ElementTree.tostring(root, encoding='unicode'), access_key
 
-    def toJSON(self):
+    def toJSON(self, memo=None):
         item = model_to_dict(self, exclude=EXCLUIR_DEL_JSON + ANULADO_SRI_PRIVADO + ('abono_cxc',))
         item['emission_date'] = self.emission_date.strftime('%Y-%m-%d') if self.emission_date else ''
         item['anulado_sri'] = {'fecha': self.anulado_sri_fecha.strftime('%Y-%m-%d')} if self.anulado_sri_fecha else None
         item['cxc_ajuste'] = {'id': self.cxc_ajuste, 'name': self.get_cxc_ajuste_display()}
         item['excedente_cxc'] = f'{self.excedente_cxc():.2f}'
         item['date_joined'] = self.date_joined.strftime('%Y-%m-%d')
-        item['sale'] = self.sale.toJSON()
-        item['company'] = self.company.toJSON()
-        item['receipt'] = self.receipt.toJSON()
+        item['sale'] = self.sale.toJSON(memo)
+        item['company'] = json_de(self.company, memo)
+        item['receipt'] = json_de(self.receipt, memo)
         item['date_joined'] = self.date_joined.strftime('%Y-%m-%d')
         item['subtotal_12'] = float(self.subtotal_12)
         item['subtotal_0'] = float(self.subtotal_0)

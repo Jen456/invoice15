@@ -23,6 +23,7 @@ from django.db.models import DecimalField, Exists, OuterRef, Subquery, Sum, Valu
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 
+from core.pos import listados
 from core.pos.choices import MEDIOS_DE_PAGO
 
 CENTAVO = Decimal('0.01')
@@ -90,17 +91,25 @@ def listado(desde=None, hasta=None):
     CtasCollect, PaymentsCtaCollect, _, NotaDebito = _modelos()
     nota = NotaDebito.all_companies.filter(cuenta_por_cobrar=OuterRef('pk'))
     vigentes = PaymentsCtaCollect.all_companies.filter(ctas_collect=OuterRef('pk'), anulado_en__isnull=True)
-    suma = vigentes.order_by().values('ctas_collect').annotate(total=Sum('valor')).values('total')[:1]
+    # Solo la factura va en el JOIN; sus relaciones se precargan compartidas (core/pos/listados.py). Con los JOIN a cliente,
+    # usuario y vendedor, el planificador estimaba 3 filas en el reporte por alcance y elegía bucles anidados (68 s).
     queryset = (CtasCollect.objects
-                .select_related('sale__company', 'sale__client__user', 'sale__receipt__emission_point__establishment', 'sale__employee')
-                .prefetch_related('sale__client__user__groups', 'sale__employee__groups')
+                .select_related('sale').defer('sale__xml_signed')
+                .prefetch_related(*listados.relaciones_factura('sale__'))
                 .annotate(nd_id=Subquery(nota.values('pk')[:1]), nd_numero=Subquery(nota.values('voucher_number_full')[:1]),
                           tiene_anulacion=Exists(vigentes.filter(tipo='anulacion')),
-                          abonado=Coalesce(Subquery(suma), Value(Decimal('0')),
-                                           output_field=DecimalField(max_digits=12, decimal_places=2))))
+                          abonado=abonado_vigente()))
     if desde and hasta:
         queryset = queryset.filter(date_joined__range=[desde, hasta])
     return queryset.order_by('id')
+
+
+def abonado_vigente():
+    """Expresión: suma de los abonos vigentes (sin anular) de la CxC de la fila, 0 si no tiene; lo que resta saldo_actual()."""
+    PaymentsCtaCollect = _modelos()[1]
+    vigentes = PaymentsCtaCollect.all_companies.filter(ctas_collect=OuterRef('pk'), anulado_en__isnull=True)
+    suma = vigentes.order_by().values('ctas_collect').annotate(total=Sum('valor')).values('total')[:1]
+    return Coalesce(Subquery(suma), Value(Decimal('0')), output_field=DecimalField(max_digits=12, decimal_places=2))
 
 
 def abonos(cxc_id):

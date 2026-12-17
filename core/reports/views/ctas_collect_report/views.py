@@ -3,7 +3,7 @@ import json
 from django.http import HttpResponse
 from django.views.generic import FormView
 
-from core.pos import consultas
+from core.pos import consultas, listados
 from core.reports import provisional
 from core.reports.forms import ReportForm
 from core.security.mixins import GroupModuleMixin
@@ -23,8 +23,10 @@ class CtasCollectReportView(GroupModuleMixin, FormView):
                 start_date = request.POST['start_date']
                 end_date = request.POST['end_date']
                 alcance = request.POST.get('alcance') or 'declarables'
-                for i in consultas.cuentas_por_cobrar(alcance, start_date or None, end_date or None):
-                    item = i.toJSON()
+                cuentas, memo = consultas.cuentas_por_cobrar(alcance, start_date or None, end_date or None), {}
+                paginado = listados.pagina(request, cuentas)   # opcional: {'filas', 'paginacion'}
+                for i in (paginado[0] if paginado is not None else cuentas):
+                    item = i.toJSON(memo)
                     fecha = getattr(i, 'fecha_efectiva', None)
                     if fecha is None:   # alcance 'todos': la de la nota de débito es la fecha de su CxC
                         venta = i.sale
@@ -32,6 +34,8 @@ class CtasCollectReportView(GroupModuleMixin, FormView):
                                                                 or venta.date_joined)
                     item['fecha_emision_efectiva'] = fecha.strftime('%Y-%m-%d')
                     data.append(item)
+                if paginado is not None:
+                    data = {'filas': data, 'paginacion': paginado[1]}
             elif action == 'avisos':
                 # Cierre comercial: por qué el resultado con estos filtros es provisional (core/reports/provisional.py).
                 data = provisional.avisos_de_peticion(request)

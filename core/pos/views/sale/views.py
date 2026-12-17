@@ -62,8 +62,13 @@ class SaleListView(GroupPermissionMixin, FormView):
                     queryset = queryset.filter(date_joined__range=[start_date, end_date])
                 if request.POST.get('punto'):   # filtro por punto de emisión (id de EmissionPoint)
                     queryset = queryset.filter(receipt__emission_point_id=request.POST['punto'])
-                for i in queryset:
-                    data.append(i.toJSON())
+                memo = {}   # empresa, cliente, numeración y vendedor: su JSON una vez por objeto (models.json_de)
+                paginado = listados.pagina(request, queryset)
+                if paginado is not None:   # paginación opcional: {'filas', 'paginacion'}; sin `pagina`, la lista de siempre
+                    data = {'filas': [i.toJSON(memo) for i in paginado[0]], 'paginacion': paginado[1]}
+                else:
+                    for i in queryset:
+                        data.append(i.toJSON(memo))
             elif action == 'search_detail_products':
                 data = []
                 for i in SaleDetail.objects.filter(sale_id=request.POST['id']):

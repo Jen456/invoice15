@@ -4,7 +4,7 @@ from django.core.exceptions import ValidationError
 from django.http import HttpResponse, JsonResponse
 from django.views.generic import FormView
 
-from core.pos import consultas
+from core.pos import consultas, listados
 from core.pos.choices import ENVIRONMENT_TYPE, INVOICE_STATUS
 from core.pos.models import Sale
 from core.reports import exportar, provisional
@@ -26,15 +26,18 @@ class SaleReportView(GroupModuleMixin, FormView):
                 start_date = request.POST['start_date']
                 end_date = request.POST['end_date']
                 alcance = request.POST.get('alcance') or 'declarables'
-                queryset = consultas.ventas(alcance, start_date or None, end_date or None)
-                # grupos del cliente y del empleado precargados: User.toJSON los lee (antes 4 consultas por fila)
-                for i in queryset.select_related('company', 'client__user', 'receipt__emission_point__establishment', 'employee') \
-                        .prefetch_related('client__user__groups', 'employee__groups'):
-                    item = i.toJSON()
+                # relaciones de Sale.toJSON precargadas y compartidas, su JSON una vez por objeto (core/pos/listados.py)
+                queryset = listados.facturas(consultas.ventas(alcance, start_date or None, end_date or None))
+                memo = {}
+                paginado = listados.pagina(request, queryset)   # opcional: {'filas', 'paginacion'}
+                for i in (paginado[0] if paginado is not None else queryset):
+                    item = i.toJSON(memo)
                     fecha = getattr(i, 'fecha_efectiva', None) or i.emission_date or i.authorization_date or i.date_joined
                     item['fecha_emision_efectiva'] = fecha.strftime('%Y-%m-%d')
                     item['fecha_emision_origen'] = consultas.origen_fecha(i)
                     data.append(item)
+                if paginado is not None:
+                    data = {'filas': data, 'paginacion': paginado[1]}
             elif action == 'avisos':
                 # Cierre comercial: por qué el resultado con estos filtros es provisional (core/reports/provisional.py).
                 data = provisional.avisos_de_peticion(request)

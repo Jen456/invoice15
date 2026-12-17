@@ -8,7 +8,7 @@ from django.urls import reverse_lazy
 from django.utils import timezone
 from django.views.generic import DeleteView, CreateView, FormView
 
-from core.pos import cxc
+from core.pos import cxc, listados
 from core.pos.forms import PaymentsCtaCollectForm, CtasCollect
 from core.reports.forms import ReportForm
 from core.security.mixins import GroupPermissionMixin
@@ -31,9 +31,13 @@ class CtasCollectListView(GroupPermissionMixin, FormView):
         try:
             if action == 'search':
                 start_date, end_date = request.POST.get('start_date', ''), request.POST.get('end_date', '')
-                hoy = timezone.localdate()
-                data = [{**i.toJSON(), 'dias_vencido': cxc.dias_vencido(i, hoy)}
-                        for i in cxc.listado(start_date or None, end_date or None)]
+                hoy, memo = timezone.localdate(), {}   # memo: JSON de empresa, cliente… una vez por objeto
+                cuentas = cxc.listado(start_date or None, end_date or None)
+                paginado = listados.pagina(request, cuentas)   # opcional: {'filas', 'paginacion'}
+                data = [{**i.toJSON(memo), 'dias_vencido': cxc.dias_vencido(i, hoy)}
+                        for i in (paginado[0] if paginado is not None else cuentas)]
+                if paginado is not None:
+                    data = {'filas': data, 'paginacion': paginado[1]}
             elif action == 'vencimientos':   # resumen por antigüedad, agregado en la base (cierre comercial)
                 data = cxc.vencimientos()
             elif action == 'search_pays':
