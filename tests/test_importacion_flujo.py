@@ -371,15 +371,15 @@ class TestMenu:
 
     def test_grupos_nombres_y_orden(self):
         assert list(ModuleType.objects.order_by('orden').values_list('name', flat=True)) == [
-            'Comprobantes Electrónicos', 'Cotizaciones', 'Clientes y promociones', 'Compras y gastos', 'Importación de documentos',
+            'Comprobantes emitidos', 'Clientes y promociones', 'Compras y gastos', 'Importación de documentos',
             'Bodega', 'Administrativo', 'Tributario', 'Contabilidad', 'Reportes', 'Configuración', 'Seguridad']
         m = Module.objects.get(url='/proformas/')
-        assert m.module_type.name == 'Cotizaciones' and m.orden == 1 and m.name == 'Proformas'
+        assert m.module_type.name == 'Comprobantes emitidos' and m.orden == 1 and m.name == 'Cotizaciones'
         assert Module.objects.get(url='/pos/sale/admin/').name == 'Facturas emitidas'   # misma URL
         compras = Module.objects.filter(module_type__name='Compras y gastos').order_by('orden').values_list('name', flat=True)
         assert list(compras)[:3] == ['Compras registradas', 'Documentos recibidos', 'Proveedores']
         guias = Module.objects.get(url='/comprobantes/guias/')                            # implementada: aparece en su lugar
-        assert guias.module_type.name == 'Comprobantes Electrónicos' and guias.orden == 5 and guias.name == 'Guías de remisión'
+        assert guias.module_type.name == 'Comprobantes emitidos' and guias.orden == 6 and guias.name == 'Guías de remisión'
         assert Module.objects.get(url='/importacion/reglas/').module_type.name == 'Configuración'
 
     def test_modulos_por_rol(self, empresa):

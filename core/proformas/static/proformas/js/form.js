@@ -30,11 +30,11 @@ var fpForm = {
     },
     agregar: function (producto) {
         if (fpForm.ids().indexOf(producto.id) !== -1) {
-            message_error('Ese producto ya está en la proforma: cambia la cantidad de su línea.');
+            message_error('Ese producto ya está en la cotización: cambia la cantidad de su línea.');
             return;
         }
         if (fpForm.lineas.length >= fpForm.config.max_lineas) {
-            message_error('Una proforma admite hasta ' + fpForm.config.max_lineas + ' líneas.');
+            message_error('Una cotización admite hasta ' + fpForm.config.max_lineas + ' líneas.');
             return;
         }
         fpForm.lineas.push(fpForm.desdeProducto(producto));
@@ -76,7 +76,7 @@ var fpForm = {
                 $('<small class="fp-desc-tarifa">').text('IVA ' + l.nombre_tarifa + (l.inventariado ? ' · stock ' + l.stock : '')),
                 $('<small class="fp-desc-producto">').text('Producto: ' + l.nombre).prop('hidden', fpLineas.descripcion.normalizar(l.descripcion) === l.nombre),
                 $('<small class="fp-desc-aviso" aria-live="polite">').attr('id', idDesc + '-aviso'));
-            fila.append(fpForm.celda('Descripción en la proforma', 'fp-col-desc').append(descripcion, pie));
+            fila.append(fpForm.celda('Descripción en la cotización', 'fp-col-desc').append(descripcion, pie));
             fila.append(fpForm.celda('Cantidad', 'fp-col-cant').append($('<div class="fp-num">').append(
                 fpForm.entrada('cant', l.cant, {type: 'number', inputmode: 'numeric', min: 1, max: 999999, step: 1}, 'Cantidad de la línea ' + n))));
             fila.append(fpForm.celda('P. unitario con IVA', 'fp-col-precio').append($('<div class="fp-num fp-dinero">').append(
@@ -181,7 +181,7 @@ var fpForm = {
                 if (datos.campos) {
                     fpForm.mostrarErrores(datos);
                 } else {
-                    message_error(datos.error || 'No se pudo guardar la proforma.');
+                    message_error(datos.error || 'No se pudo guardar la cotización.');
                 }
             },
             complete: function () { $.LoadingOverlay('hide'); }

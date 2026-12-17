@@ -512,7 +512,7 @@ var sale = {
             if ($('.btnAddClient').length) {
                 $('#myModalClient').modal('show');
             } else {   // sin add_client el alta no se ofrece
-                message_error('La proforma es para un prospecto: elige un cliente registrado antes de emitir.');
+                message_error('La cotización es para un prospecto: elige un cliente registrado antes de emitir.');
             }
         }
     }
@@ -1018,7 +1018,7 @@ $(function () {
     });
     $('.fp-descartar-borrador').on('click', function () {
         dialog_action({
-            'content': 'Se borrará la factura en borrador (no se envió nada al SRI). La proforma queda como está. ¿Continuar?',
+            'content': 'Se borrará la factura en borrador (no se envió nada al SRI). La cotización queda como está. ¿Continuar?',
             'success': function () {
                 sale.enviarBorrador('descartar_borrador', function (r) { location.href = r.url; });
             },

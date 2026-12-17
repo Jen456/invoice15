@@ -1857,3 +1857,33 @@ Verificación: cuatro recorridos completos en vistas previas locales con datos f
 (04/11/2026, 19:40 en Ecuador); en el dominio, 14 de 14 de estos ajustes en los estáticos y pantallas servidos.
 Pendiente de Codex: «Nuevo registro» por permiso, error de punto junto a su selector y el mensaje al guardar desde una
 pestaña de otra empresa.
+
+## 14/12/2026 — Cotizaciones dentro de «Comprobantes emitidos» (Claude) — rama `fase/cotizaciones-en-comprobantes`, SIN publicar
+
+Rama aparte desde `73c2523` (lo publicado). No se ha fusionado ni desplegado: espera la revisión de Codex y la decisión de
+la propietaria. Detalle de contratos y pendientes en HANDOFF (sección del 14/12/2026).
+
+- **Menú** (`core/security/menu.py`, migración `proformas/0006`): el grupo «Comprobantes Electrónicos» pasa a llamarse
+  «Comprobantes emitidos» y «Cotizaciones» es su primera opción (misma URL `/proformas/`, mismo módulo y permisos). El
+  grupo «Cotizaciones» de una sola opción desaparece. La migración tiene vuelta atrás.
+- **Denominación**: en pantallas, avisos y mensajes dice «cotización» donde decía «proforma». No cambian el prefijo
+  `PRO-`, el PDF ni el correo (pendiente de decisión).
+- **Convertir en factura**: sin cambios en el flujo (crea un borrador con los datos de la cotización; la factura solo nace
+  con «Emitir factura»). Lo nuevo: si la cotización ya tiene factura, el servidor responde 409 con `codigo: ya_facturada`
+  y `url`, y la pantalla muestra «No se creó otra factura» con el botón «Ver la cotización» (`acciones.js`).
+- **Vínculo**: el listado de cotizaciones enlaza la factura (`a.fp-factura-vinculada`, `list.js`).
+- **Otras pantallas tocadas**: rótulo superior «Comprobantes emitidos» en retenciones, notas de débito, guías y
+  liquidaciones (`list.html` de cada una).
+
+Verificación (14/12/2026, datos ficticios, SRI simulado):
+- Suite completa en SQLite: 2.156 aprobadas, 60 omitidas (las propias de PostgreSQL), 0 fallos.
+- PostgreSQL, flujos afectados (cotizaciones, borrador, conversión, concurrencia, migraciones de menú e importación): 228
+  aprobadas, 0 fallos.
+- `manage.py check` sin incidencias; `makemigrations --check` sin cambios pendientes.
+- Navegador (vista previa local, escritorio 1440 px y móvil 390 px): 55 comprobaciones aprobadas y 0 errores de consola;
+  27 capturas reales en `capturas/cotizaciones-20261214/` (`LEEME.md` explica cada una; las dos marcas «mismo total» de
+  `resultado.json` fueron un defecto del guion, ya corregido, no de la aplicación).
+
+Para Codex (visual, sin tocar contratos): botón de confirmación morado de SweetAlert en el aviso nuevo; tabla de líneas
+con desplazamiento horizontal en móvil; a 1440 px las columnas «Factura» y «Acciones» del listado quedan tras el control de
+fila.

@@ -152,7 +152,7 @@ class TestConvertir:
         html = web.get(r.json()['url']).content.decode()           # abrir el borrador tampoco emite
         assert 'Guardar borrador' in html and 'Descartar borrador' in html and 'Emitir factura' in html
         assert f'name="borrador_id" value="{b.pk}"' in html and f'name="proforma_id" value="{aceptada.pk}"' in html
-        assert f'Facturando la proforma {aceptada.numero_completo} (total USD 75.24)' in html
+        assert f'Facturando la cotización {aceptada.numero_completo} (total USD 75.24)' in html
         assert 'data-tarifa-editable="1"' in html                  # el propietario puede revisar el IVA de cada línea
         assert llamadas == [] and sri.urls == [] and sri.recepciones == []
         assert ventas(empresa) == 0 and antes == (stock(empresa), secuencia(empresa), cupo(empresa))
@@ -371,7 +371,8 @@ class TestUnaSolaFactura:
         assert 'Ya facturada' in html and f'href="{VENTAS}print/a4/{venta.pk}/"' in html
         esperado = M['ya_facturada'].format(numero=aceptada.numero_completo, factura='001-002-000000271')
         r = convertir(web, aceptada)
-        assert r.status_code == 409 and r.json() == {'error': esperado}
+        assert r.status_code == 409
+        assert r.json() == {'error': esperado, 'codigo': 'ya_facturada', 'url': f'{LISTA}ver/{aceptada.pk}/'}
         assert emitir(web, datos, comprador) == {'error': esperado}   # doble clic en «Emitir factura»
         assert ventas(empresa) == 1 and secuencia(empresa) == 271 and len(sri.recepciones) == 1
         r = web.get(url)

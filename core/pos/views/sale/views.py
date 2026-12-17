@@ -398,7 +398,7 @@ class SaleCreateView(GroupPermissionMixin, CreateView):
         context.update(pt.contexto_formulario(self.request, VOUCHER_TYPE[0][0]))
         precarga = getattr(self, 'precarga', None)
         if precarga:
-            context['title'] = f"Facturar la proforma {precarga['proforma']['numero']}"
+            context['title'] = f"Facturar la cotización {precarga['proforma']['numero']}"
             context['proforma_precarga'] = precarga
             context['proforma_facturar'] = precarga['proforma']
             context['proforma_avisos'] = precarga['avisos']

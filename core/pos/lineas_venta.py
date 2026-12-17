@@ -36,7 +36,7 @@ from core.proformas.servicios import (CENTAVO, LINEAS, MAX_CANTIDAD, MAX_IMPORTE
 SIN_LINEAS = 'Agrega al menos un producto.'
 PANTALLA_CAMBIO = precios_iva.PANTALLA_CAMBIO
 PRECIO_SIN_PERMISO = ('El precio de {nombre} no coincide con el del catálogo ({catalogo}) y tu perfil no puede cambiarlo: quita la '
-                      'línea y vuelve a agregarla, o factura desde una proforma.')
+                      'línea y vuelve a agregarla, o factura desde una cotización.')
 SIN_STOCK = 'No hay stock suficiente de {nombre}: quedan {stock}. Revisa la cantidad.'
 PERMISO_PRECIO = 'change_product'
 TARIFA_INVALIDA = 'La tarifa de IVA no es válida: elige 15 %, 5 %, 0 %, exento o no objeto de IVA.'

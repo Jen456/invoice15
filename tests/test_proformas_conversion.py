@@ -133,8 +133,8 @@ class TestAbrir:
         html = r.content.decode()
         p = aceptada
         assert f'name="proforma_id" value="{p.pk}"' in html and 'Emitir factura' in html and 'Generar Venta' not in html
-        assert f'Facturar la proforma {p.numero_completo}' in html
-        assert f'Facturando la proforma {p.numero_completo} (total USD 75.24)' in html and 'Volver a la proforma' in html
+        assert f'Facturar la cotización {p.numero_completo}' in html
+        assert f'Facturando la cotización {p.numero_completo} (total USD 75.24)' in html and 'Volver a la cotización' in html
         assert 'var finalConsumer' not in html                       # no se preselecciona el consumidor final
         datos = r.context['proforma_precarga']
         incrustado = re.search(r'<script id="fp-proforma-precarga" type="application/json">(.*?)</script>', html, re.S)

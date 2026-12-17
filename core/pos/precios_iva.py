@@ -24,7 +24,7 @@ MAX_DESCRIPCION = 300
 
 # Textos para la usuaria (también en entregas/facturaporaqui/CONTRATO-PRECIOS-CON-IVA.md).
 PANTALLA_CAMBIO = 'La pantalla de venta cambió: recarga la página y vuelve a intentarlo.'
-PANTALLA_CAMBIO_PROFORMA = 'La pantalla de la proforma cambió: recarga la página y vuelve a intentarlo.'
+PANTALLA_CAMBIO_PROFORMA = 'La pantalla de la cotización cambió: recarga la página y vuelve a intentarlo.'
 DESCRIPCION_LARGA = 'La descripción admite hasta 300 caracteres.'
 DESCRIPCION_CONTROL = 'La descripción no admite saltos de línea, tabuladores ni otros caracteres de control.'
 DESCRIPCION_INVALIDA = 'La descripción debe ser un texto.'

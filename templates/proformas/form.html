@@ -13,7 +13,7 @@
 {% block form_fields %}
     {% if aviso_estado %}<div class="alert alert-warning" role="status">{{ aviso_estado }}</div>{% endif %}
     <div id="fp-errores" class="alert alert-danger d-none" role="alert" tabindex="-1"></div>
-    <p class="text-muted small">Proforma sin validez tributaria. Número: {% if proforma %}{{ proforma.numero }}{% else %}se asigna al guardar{% endif %}.</p>
+    <p class="text-muted small">Cotización sin validez tributaria. Número: {% if proforma %}{{ proforma.numero }}{% else %}se asigna al guardar{% endif %}.</p>
 
     <fieldset class="mb-2 fp-stage-group">
         <legend class="h6">1 · Cliente o prospecto</legend>
@@ -78,7 +78,7 @@
                 <option value="">Sin indicar</option>
                 {% for codigo, nombre in medios_pago %}<option value="{{ codigo }}">{{ nombre }}</option>{% endfor %}
             </select>
-            <small id="fp-medio-pago-ayuda" class="form-text text-muted">Así lo lee tu cliente en la proforma («Transferencia bancaria»).</small>
+            <small id="fp-medio-pago-ayuda" class="form-text text-muted">Así lo lee tu cliente en la cotización («Transferencia bancaria»).</small>
             <div class="invalid-feedback" data-campo="medio_pago_sugerido"></div>
         </div>
         <div class="form-group col-sm-6 col-lg-3">
@@ -96,7 +96,7 @@
             <input type="checkbox" id="fp-ocultar-vendedor" name="ocultar_vendedor" value="on" class="custom-control-input" aria-describedby="fp-ocultar-vendedor-ayuda">
             <label class="custom-control-label" for="fp-ocultar-vendedor">Ocultar el vendedor en el PDF</label>
         </div>
-        <small id="fp-ocultar-vendedor-ayuda" class="form-text text-muted">El PDF muestra solo la empresa emisora. Quién preparó la proforma queda registrado en el sistema.</small>
+        <small id="fp-ocultar-vendedor-ayuda" class="form-text text-muted">El PDF muestra solo la empresa emisora. Quién preparó la cotización queda registrado en el sistema.</small>
     </div>
 
     <div class="card p-3 fp-stage-group"><h2 class="h5">2 · Productos y condiciones</h2>
@@ -108,18 +108,18 @@
                     <button type="button" class="btn btn-primary" id="fp-abrir-busqueda"><i class="fas fa-search" aria-hidden="true"></i> Buscar productos</button>
                 </div>
             </div>
-            <small class="form-text text-muted">Incluye productos sin stock: en la proforma el stock solo se informa. Los precios incluyen IVA y se pueden negociar; el descuento es un porcentaje entero, igual que en la factura.</small>
+            <small class="form-text text-muted">Incluye productos sin stock: en la cotización el stock solo se informa. Los precios incluyen IVA y se pueden negociar; el descuento es un porcentaje entero, igual que en la factura.</small>
         </div>
         <div class="invalid-feedback d-block" data-campo="lineas"></div>
-        <p id="fp-orden-ayuda" class="fp-orden-ayuda"><span aria-hidden="true">⋮⋮</span> Arrastra el asa para cambiar el orden de las líneas, o enfócala y usa las flechas arriba y abajo. La proforma sale en este orden.</p>
+        <p id="fp-orden-ayuda" class="fp-orden-ayuda"><span aria-hidden="true">⋮⋮</span> Arrastra el asa para cambiar el orden de las líneas, o enfócala y usa las flechas arriba y abajo. La cotización sale en este orden.</p>
         <div class="table-responsive">
         <table class="table table-bordered table-sm fp-mobile-lines fp-proforma-lineas" id="tblLineas">
-            <caption class="sr-only">Líneas de la proforma, en el orden en que saldrán</caption>
+            <caption class="sr-only">Líneas de la cotización, en el orden en que saldrán</caption>
             <thead>
             <tr>
                 <th scope="col" class="fp-col-orden"><span class="sr-only">Orden</span></th>
                 <th scope="col" class="fp-col-codigo">Código</th>
-                <th scope="col" class="fp-col-desc">Descripción en la proforma</th>
+                <th scope="col" class="fp-col-desc">Descripción en la cotización</th>
                 <th scope="col" class="fp-col-cant">Cantidad</th>
                 <th scope="col" class="fp-col-precio">P. unitario con IVA (USD)</th>
                 <th scope="col" class="fp-col-dscto">Descuento</th>

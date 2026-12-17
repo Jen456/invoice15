@@ -132,7 +132,7 @@ def test_cuatro_conversiones_simultaneas_una_sola_factura():
     exitos = [v for r, v in resultados if r == 'ok']
     fallos = [v for r, v in resultados if r == 'error']
     assert len(exitos) == 1 and len(fallos) == 3, resultados
-    assert all(f == f'La proforma {p.numero_completo} ya se facturó con la factura 001-002-000000271.' for f in fallos)
+    assert all(f == f'La cotización {p.numero_completo} ya se facturó con la factura 001-002-000000271.' for f in fallos)
     with company_context(empresa):
         assert Sale.objects.count() == 1 and Sale.objects.get().pk == exitos[0]
         assert Receipt.objects.get(pk=receipt.pk).sequence == 271           # los que fallaron no gastaron número
@@ -203,13 +203,13 @@ def test_anular_y_facturar_a_la_vez_gana_el_primero(primero):
     with company_context(empresa):
         actual = Proforma.objects.get(pk=p.pk)
         if primero == 'anular':                 # no hay venta ni número gastado
-            assert resultados == {'anular': 'ok', 'facturar': f'La proforma {p.numero_completo} está anulada: solo se '
-                                                              'facturan las proformas enviadas y vigentes, o las aceptadas.'}
+            assert resultados == {'anular': 'ok', 'facturar': f'La cotización {p.numero_completo} está anulada: solo se '
+                                                              'facturan las cotizaciones enviadas y vigentes, o las aceptadas.'}
             assert (actual.estado, actual.venta_id) == ('anulada', None)
             assert Sale.objects.count() == 0 and Receipt.objects.get(pk=receipt.pk).sequence == 270
         else:                                   # la proforma facturada ya no se anula
             assert resultados == {'facturar': 'ok',
-                                  'anular': f'La proforma {p.numero_completo} está facturada: no se puede anular.'}
+                                  'anular': f'La cotización {p.numero_completo} está facturada: no se puede anular.'}
             assert (actual.estado, actual.venta_id) == ('facturada', Sale.objects.get().pk)
             assert Receipt.objects.get(pk=receipt.pk).sequence == 271
 

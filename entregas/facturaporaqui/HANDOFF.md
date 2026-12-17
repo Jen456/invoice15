@@ -1,5 +1,30 @@
 # Handoff compartido — frontend
 
+## Cotizaciones dentro de «Comprobantes emitidos», rama `fase/cotizaciones-en-comprobantes` sin publicar (Claude, 14/12/2026)
+
+Encargo de la propietaria sobre el manual completo (14/12/2026). Parte de `plataforma` `73c2523`. **No publicar ni fusionar: la propietaria y Codex revisan y deciden.** Capturas reales: [capturas/cotizaciones-20261214/](capturas/cotizaciones-20261214/LEEME.md).
+
+- **Menú** (`core/security/menu.py`): el grupo «Comprobantes Electrónicos» pasa a llamarse **«Comprobantes emitidos»** (mismo id, icono y orden 10) y su primera opción es **«Cotizaciones»** (`/proformas/`, antes «Proformas» en un grupo propio «Cotizaciones», que desaparece). Orden: Cotizaciones 1, Facturas emitidas 2, Notas de crédito 3, Retenciones emitidas 4, Notas de débito 5, Guías de remisión 6, Liquidaciones de compra 7, Errores de comprobantes 8. El módulo conserva id, URL, permisos y roles.
+- **Migración `proformas/0006_cotizaciones_en_comprobantes`** (solo menú; `organizar_menu` + `sync_roles`; reversible: la vuelta restaura nombres, orden y el grupo «Cotizaciones»). No toca documentos. Detalle en [MIGRACIONES-PROFORMAS.md](MIGRACIONES-PROFORMAS.md) §6.
+- **Denominación visible:** «cotización» en lista, ficha, formulario, modales, avisos de la venta y mensajes del servidor (`servicios.MENSAJES`/`AVISOS`). **No cambian** rutas (`/proformas/…`), acciones, nombres de campo, clases `fp-proforma-*`, códigos de mensaje, códigos de auditoría ni permisos (`*_proforma`).
+- **Conversión repetida de una cotización ya facturada:** `POST /proformas/ action=convertir` sigue respondiendo 409, ahora `{"error": "La cotización PRO-… ya se facturó con la factura …", "codigo": "ya_facturada", "url": "/proformas/ver/<pk>/"}`. `acciones.js` muestra «No se creó otra factura» y lleva a la cotización, donde está el enlace a la factura. Los demás rechazos siguen siendo `{"error": …}`.
+- **Listado:** la columna «Factura» enlaza la factura (`a.fp-factura-vinculada`, `venta.url_factura`).
+- **Sin cambios de comportamiento:** convertir crea o reabre un único borrador; «Emitir factura» sigue siendo la única acción que envía al SRI; cálculos, numeración `PRO-`, permisos por empresa y auditoría, iguales.
+- **Pruebas:** `tests/test_cotizaciones_en_comprobantes.py` (nuevo) y las de proformas y menú actualizadas. Resultados en RESULTADOS-FRONTEND.md.
+
+### Pendiente de decisión de la propietaria (no se tocó)
+
+1. **Prefijo `PRO-`** de la numeración: ¿se conserva o las nuevas pasan a `COT-`? Cambiarlo afecta a documentos ya enviados a clientes.
+2. **PDF y correo** siguen titulados «PROFORMA» (y el asunto «Proforma {n} - {empresa}»); la factura lleva el campo adicional «Proforma» en el XML. Son textos que recibe el cliente o el SRI.
+3. **Estado desde el que se convierte:** hoy solo «Enviada» vigente o «Aceptada»; un «Borrador» no se convierte. El manual no lo precisa.
+4. **Orden y nombres exactos del grupo:** se conservó el orden que ya tenían las demás opciones; la figura del manual es una propuesta visual.
+5. **Guías de usuario** (`README.md`, `GUIA-USAR-FACTURA-COMO-BASE.md`, `manuales/`) aún nombran «Comprobantes Electrónicos» y «Proformas».
+
+### Para Codex
+
+- Pulido visual libre sobre lo anterior; conservar `data-accion`, `a.fp-factura-vinculada`, `.fp-proforma-aviso` y los textos que comprueban las pruebas (CONTRATO-PANTALLAS-PROFORMAS.md, apartado D y nota del 14/12/2026).
+- Visto en las capturas y **no** corregido (fuera del encargo): el aviso «No se creó otra factura» usa el botón por defecto de SweetAlert (morado, fuera de paleta); en móvil la tabla de líneas de la ficha se desplaza en horizontal dentro de su contenedor; el listado a 1440 px oculta «Factura» y «Acciones» tras el control de fila.
+
 ## Numeración en una pantalla e identidad por establecimiento (piloto), rama `fase/identidad-y-numeracion` sin publicar (Claude, 01/12/2026)
 
 Sustituye a «logo propio por punto de emisión» (rama `fase/logo-por-punto`, nunca publicada: su migración pos 0038 se reescribió). Decisiones de la propietaria del 01/12/2026. Encargo de pulido visual: [ENCARGO-CODEX-NUMERACION.md](ENCARGO-CODEX-NUMERACION.md). Los textos citados son exactos; los demás mensajes, en los diccionarios `MENSAJES` indicados (el JSON de estado los repite en `mensajes`).

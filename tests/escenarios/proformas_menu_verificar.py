@@ -1,4 +1,4 @@
-"""Estado del menú de Proformas (módulo, grupo «Cotizaciones», permisos por rol y resto del menú) para
+"""Estado del menú de /proformas/ (módulo, si queda el antiguo grupo «Cotizaciones», permisos por rol y resto del menú) para
 tests/test_migracion_proformas.py. Se ejecuta con `manage.py shell` e imprime RESULTADO=<json>."""
 import json
 

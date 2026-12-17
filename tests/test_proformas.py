@@ -275,7 +275,7 @@ class TestEstados:
         assert r.status_code == 200, r.content
         datos = r.json()
         assert datos['proforma']['estado']['guardado'] == final
-        assert datos['mensaje'] == f'La proforma {p.numero_completo} quedó {final}.'
+        assert datos['mensaje'] == f'La cotización {p.numero_completo} quedó {final}.'
         p = refrescar(empresa, p)
         campo = servicios.TRANSICIONES[action][3]
         assert getattr(p, campo) is not None
@@ -290,7 +290,7 @@ class TestEstados:
         p = crear_proforma(empresa, dueno, estado=inicial)
         r = accion(web, action, p)
         assert r.status_code == 409
-        assert r.json()['error'] == f'La proforma {p.numero_completo} está {inicial}: no se puede {servicios.VERBOS[action]}.'
+        assert r.json()['error'] == f'La cotización {p.numero_completo} está {inicial}: no se puede {servicios.VERBOS[action]}.'
         assert refrescar(empresa, p).estado == inicial
 
     def test_vencida_es_calculada_y_bloquea_enviar_aceptar_facturar(self, web, empresa, dueno, facturable):
@@ -302,7 +302,7 @@ class TestEstados:
         assert datos['estado'] == {'id': 'vencida', 'nombre': 'Vencida', 'guardado': 'enviada'}
         assert datos['dias_para_vencer'] == -1
         assert datos['acciones'] == ['ver', 'pdf', 'editar', 'duplicar', 'rechazar', 'anular']
-        texto = f'La proforma {p.numero_completo} venció el {ayer():%d/%m/%Y}. Cambia la fecha de validez antes de '
+        texto = f'La cotización {p.numero_completo} venció el {ayer():%d/%m/%Y}. Cambia la fecha de validez antes de '
         assert accion(web, 'aceptar', p).json()['error'] == texto + 'aceptar.'
         assert accion(web, 'enviar_correo', p, destinatarios='a@example.test').json()['error'] == texto + 'enviar por correo.'
         borrador = crear_proforma(empresa, dueno, valida_hasta=ayer(3))
@@ -344,13 +344,13 @@ class TestEstados:
                     url=f'{LISTA}update/{p.pk}/', action='edit')
         assert r.status_code == 200, r.content
         datos = r.json()
-        assert datos['mensaje'] == f'Proforma {p.numero_completo} guardada. Volvió a borrador: envíala de nuevo a tu cliente.'
+        assert datos['mensaje'] == f'Cotización {p.numero_completo} guardada. Volvió a borrador: envíala de nuevo a tu cliente.'
         assert datos['proforma']['estado']['guardado'] == 'borrador'
         assert [l['codigo'] for l in datos['proforma']['lineas']] == ['PEX', 'PNO', 'P0']   # orden recibido
         assert datos['proforma']['lineas'][0]['descripcion'] == 'Descripción negociada'
         assert datos['proforma']['numero'] == p.numero_completo and datos['proforma']['vendedor']['id'] == dueno.pk
         r = guardar(web, datos_ejemplo(productos), url=f'{LISTA}update/{p.pk}/', action='edit')
-        assert r.json()['mensaje'] == f'Proforma {p.numero_completo} guardada.'
+        assert r.json()['mensaje'] == f'Cotización {p.numero_completo} guardada.'
         assert leer(empresa, lambda: ProformaDetalle.objects.filter(proforma=p).count()) == 5
         html = web.get(f'{LISTA}update/{crear_proforma(empresa, dueno, estado="enviada").pk}/').content.decode()
         assert servicios.AVISO_EDITAR_ENVIADA in html
@@ -361,7 +361,7 @@ class TestEstados:
         assert r.status_code == 302 and r.url == f'{LISTA}ver/{p.pk}/'
         r = guardar(web, datos_ejemplo(productos), url=f'{LISTA}update/{p.pk}/', action='edit')
         assert r.status_code == 409
-        assert r.json()['error'] == (f'La proforma {p.numero_completo} está aceptada y ya no se puede editar. '
+        assert r.json()['error'] == (f'La cotización {p.numero_completo} está aceptada y ya no se puede editar. '
                                      'Puedes duplicarla.')
 
     def test_eliminar_solo_borrador_nunca_enviado(self, web, empresa, dueno, productos):
@@ -403,7 +403,7 @@ class TestDuplicar:
         assert r.status_code == 200, r.content
         datos = r.json()
         copia = datos['proforma']
-        assert datos['mensaje'] == f'Se creó la proforma PRO-000002, copia de {original.numero_completo}.'
+        assert datos['mensaje'] == f'Se creó la cotización PRO-000002, copia de {original.numero_completo}.'
         assert datos['url_editar'] == f'{LISTA}update/{copia["id"]}/' and datos['avisos'] == []
         hoy = timezone.localdate()
         assert copia['numero'] == 'PRO-000002' and copia['estado']['guardado'] == 'borrador'
@@ -516,7 +516,7 @@ class TestPdf:
         ajena = crear_proforma(empresa_b, helpers.crear_usuario('dueno.b.pdf', empresa_b, ROLE_OWNER))
         assert web.get(f'{LISTA}pdf/{ajena.pk}/').status_code == 404
         assert web.get(f'{LISTA}ver/{ajena.pk}/').status_code == 404
-        assert accion(web, 'search_detalle', ajena).json() == {'error': 'La proforma no existe.'}
+        assert accion(web, 'search_detalle', ajena).json() == {'error': 'La cotización no existe.'}
 
 
 # ---------------------------------------------------------------- correo
@@ -528,7 +528,7 @@ class TestCorreo:
         p = crear_proforma(empresa, dueno, datos_ejemplo(productos, condiciones=texto))
         r = accion(web, 'enviar_correo', p, destinatarios='compras@example.test; pagos@example.test', mensaje=texto)
         assert r.status_code == 200, r.content
-        assert r.json()['mensaje'] == f'Proforma {p.numero_completo} enviada a compras@example.test, pagos@example.test.'
+        assert r.json()['mensaje'] == f'Cotización {p.numero_completo} enviada a compras@example.test, pagos@example.test.'
         correo = mail.outbox[0]
         assert correo.subject == f'Proforma {p.numero_completo} - EMPRESA A'
         assert correo.to == ['compras@example.test', 'pagos@example.test'] and correo.reply_to == ['empresa@example.com']
@@ -580,7 +580,7 @@ class TestCorreo:
         p = crear_proforma(empresa, dueno)
         r = accion(web, 'enviar_correo', p)
         assert r.status_code == 502
-        assert r.json()['error'] == (f'No se pudo enviar la proforma {p.numero_completo} (ConnectionRefusedError: servidor de '
+        assert r.json()['error'] == (f'No se pudo enviar la cotización {p.numero_completo} (ConnectionRefusedError: servidor de '
                                      'correo ficticio caído). Revisa el correo de la empresa e inténtalo de nuevo.')
         p2 = refrescar(empresa, p)
         assert (p2.estado, p2.envios, p2.enviada_en) == ('borrador', 0, None)
@@ -612,7 +612,7 @@ class TestCorreo:
     def test_correo_sin_cambio_de_estado_no_avisa(self, web, empresa, dueno):
         p = crear_proforma(empresa, dueno)
         datos = accion(web, 'enviar_correo', p).json()
-        assert datos['aviso'] is False and datos['mensaje'] == f'Proforma {p.numero_completo} enviada a compras@example.test.'
+        assert datos['aviso'] is False and datos['mensaje'] == f'Cotización {p.numero_completo} enviada a compras@example.test.'
 
     def test_limite_de_envios_por_hora(self, web, empresa, empresa_b, dueno):
         p = crear_proforma(empresa, dueno)
@@ -659,7 +659,8 @@ def test_permisos_por_rol(client, empresa, dueno, rol, esperado):
 def test_menu_proformas_por_rol():
     modulo = Module.objects.get(url='/proformas/')
     assert (modulo.name, modulo.icon, modulo.module_type.name, modulo.module_type.icon, modulo.module_type.orden) == (
-        'Proformas', 'fas fa-file-contract', 'Cotizaciones', 'fas fa-file-alt', 15)
+        'Cotizaciones', 'fas fa-file-contract', 'Comprobantes emitidos', 'fas fa-calculator', 10)
+    assert modulo.orden == 1 and not ModuleType.objects.filter(name='Cotizaciones').exists()
     assert set(modulo.permissions.values_list('codename', flat=True)) == {
         'view_proforma', 'add_proforma', 'change_proforma', 'delete_proforma'}
 
@@ -684,7 +685,7 @@ class TestPlan:
         r = client.post(LISTA, {'action': 'search'})
         assert r.status_code == 403 and r.json()['plan'] == 'requerido'
         html = client.get('/pos/product/').content.decode()
-        assert re.search(r'Proformas<i class="fas fa-lock fpa-candado"', html)
+        assert re.search(r'Cotizaciones<i class="fas fa-lock fpa-candado"', html)
 
     def test_plan_vencido_solo_consulta(self, client):
         vencida = helpers.crear_empresa('VENCIDA', plan=None)

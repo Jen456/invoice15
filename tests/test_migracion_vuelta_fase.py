@@ -92,8 +92,9 @@ def test_vuelta_documentada_y_otra_ida_sobre_una_instalacion_con_menu(tmp_path):
             # factura» (primera entrega): proformas 0004 (borrador de factura) cae con `proformas zero` y tenancy 0013 (sus dos
             # acciones de auditoría, sobre 0012) con la vuelta a tenancy 0006. Precios con IVA: pos 0036-0037 (sobre pos 0035)
             # caen con la vuelta a pos 0019 y proformas 0005 con `proformas zero`. Identidad por establecimiento: pos 0038 (sobre pos 0037) cae
-            # con la vuelta a pos 0019. 49 en total.
-            assert len(pendientes(env)) == 49
+            # con la vuelta a pos 0019. Cotizaciones en «Comprobantes emitidos»: proformas 0006 (solo menú) cae con `proformas zero`.
+            # 50 en total.
+            assert len(pendientes(env)) == 50
             sin_fase = estado(env)
             assert not NUEVOS & {m[0] for m in sin_fase['modulos']}
             assert not any(c.startswith('change_anulado_sri_') for _, codigos in sin_fase['roles'].values() for c in codigos)
