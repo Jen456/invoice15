@@ -54,26 +54,27 @@ portado por U2). Referencia visual: `propuestas/fase-contable/{plan-cuentas,asie
 
 ## 1. Índice
 
-| N.º | Pantalla | URL | Pinta | Estado en `f3d3a91` | API (bajo `/contabilidad/api/`) |
+| N.º | Pantalla | URL | Pinta | Estado (cierre contable, ola 3 unida) | API (bajo `/contabilidad/api/`) |
 |---|---|---|---|---|---|
 | 2 | Inicio contable | `/contabilidad/inicio/` | U3 | construida | `inicio/`, `capacidades/` |
 | 3 | Plan de cuentas | `/contabilidad/cuentas/` | U1 | construida | `cuentas/`, `cuentas/<id>/`, `cuentas/clasificar/` |
 | 4 | Importar el plan | `/contabilidad/cuentas/importar/` | U1 | construida | `cuentas/importar/…` |
 | 5 | Asistente de apertura | `/contabilidad/apertura/` | U2 | construida, sin el panel de auxiliares ni el detalle nuevo de P2, P3, P7 y P8 (5, primera lista) | `apertura/…`, `apertura/guarda-importacion/` |
-| 6 | Detalle de la cuenta (auxiliares), dentro del asistente | `#fpAperturaAuxiliares` | U4 | **pendiente** (API de P1 y P2 hecha) | `apertura/<id>/auxiliares/`, `apertura/auxiliares/<id>/…`, `apertura/partidas/<id>/anular/`, `apertura/<id>/importar/` (`tipo=auxiliares`) |
-| 7 | Cartera inicial (cobros y pagos) | `/contabilidad/apertura/cartera/` | U4 | **pendiente** (API de P4 hecha y encendida) | `apertura/cartera/…` |
-| 8 | Documentos anteriores al corte | `/contabilidad/apertura/historico/` | U6 | **pendiente** (cobertura por mes de P3 y guarda de P7 hechas; destinar, de P11, sin construir) | `apertura/cobertura/`, `apertura/guarda-importacion/`, `apertura/historico/…` (P11) |
+| 6 | Detalle de la cuenta (auxiliares), dentro del asistente | `#fpAperturaAuxiliares` | U4 | construida funcional (U4, ola 3); diseño de Codex | `apertura/<id>/auxiliares/`, `apertura/auxiliares/<id>/…`, `apertura/partidas/<id>/anular/`, `apertura/<id>/importar/` (`tipo=auxiliares`) |
+| 7 | Cartera inicial (cobros y pagos) | `/contabilidad/apertura/cartera/` | U4 | construida funcional (U4, ola 3); diseño de Codex | `apertura/cartera/…` |
+| 8 | Documentos anteriores al corte | `/contabilidad/apertura/historico/` | U6 | construida funcional (U6 con P11, ola 3); diseño de Codex | `apertura/cobertura/`, `apertura/guarda-importacion/`, `apertura/historico/…` (P11) |
 | 9 | Libro diario | `/contabilidad/diario/` | U3 | construida | `diario/`, `integridad/`, `cuentas/` |
 | 10 | Ficha del asiento | `/contabilidad/diario/<id>/` | U3 | construida (reverso con P6) | `diario/<id>/`, `diario/<id>/reversar/` |
-| 11 | Libro mayor | `/contabilidad/mayor/` | U5 | **pendiente** (API de P5 hecha) | `mayor/` |
-| 12 | Balance de comprobación | `/contabilidad/balance/` | U5 | **pendiente** (API de P5 hecha) | `balance/` |
-| 13 | Borradores y asientos registrados | `/contabilidad/asientos/` | U5 | **pendiente** (API de P6 hecha y encendida) | `asientos/`, `asientos/<id>/` |
-| 14 | Asiento nuevo y edición del borrador | `/contabilidad/asientos/nuevo/` (`?expediente=<id>`) | U5 | **pendiente** (API de P6 hecha) | `asientos/manuales/…`, `asientos/<id>/confirmar/` |
+| 11 | Libro mayor | `/contabilidad/mayor/` | U5 | construida funcional (U5, ola 3); diseño de Codex | `mayor/` |
+| 12 | Balance de comprobación | `/contabilidad/balance/` | U5 | construida funcional (U5, ola 3); diseño de Codex | `balance/` |
+| 13 | Borradores y asientos registrados | `/contabilidad/asientos/` | U5 | construida funcional (U5, ola 3); diseño de Codex | `asientos/`, `asientos/<id>/` |
+| 14 | Asiento nuevo y edición del borrador | `/contabilidad/asientos/nuevo/` (`?expediente=<id>`) | U5 | construida funcional (U5, ola 3); diseño de Codex | `asientos/manuales/…`, `asientos/<id>/confirmar/` |
 | 15 | Kardex por producto | `/contabilidad/kardex/` | Codex (plantilla publicada) | cambio pendiente (P2) | `kardex/movimientos/…` |
 | 16 | Ficha de la compra importada | `/importacion/documentos/<id>/compra/` | P7 (excepción C11) | pintada; revisión de Codex | `importacion/api/documentos/<id>/compra/` |
 | 17 | Ficha de la retención recibida (07) | `/importacion/documentos/<id>/retencion-recibida/` | P7 (excepción C11) | pintada; revisión de Codex | (formulario de la página) |
 | 18 | Incorporar un lote | `/importacion/lotes/<id>/incorporar/` | P7 (excepción C11) | pintada; revisión de Codex | (plan del lote, `importacion-masiva.js`) |
 | 19 | Ficha del documento importado y bandejas | `/importacion/documentos/<id>/`, bandejas | Codex | **pendiente** (servidor y diseño) | — |
+| 20 | Corregir la apertura confirmada (Parte E) | dentro de `/contabilidad/apertura/` | Codex | **pendiente** (API de P12 hecha y encendida; sin pantalla, H8) | `apertura/<id>/impacto/`, `apertura/<id>/ajustes/`, `apertura/ajustes/<id>/reversar/`, `apertura/<id>/sustituir/`, `apertura/<id>/reversar/` |
 
 ## 2. Inicio contable — `/contabilidad/inicio/`
 
@@ -470,8 +471,8 @@ portado por U2). Referencia visual: `propuestas/fase-contable/{plan-cuentas,asie
   «{nuevo}» ({motivo o «sin motivo»}). La apertura conserva «{detalle_fijado}».»; «Se registró el saldo inicial de
   {productos} producto(s) en el kardex con fecha 01/01/2026 ({unidades} unidades, {valor}).» / «Con «solo conciliar» el
   kardex no cambió.»
-- **Falta:** corregir una apertura confirmada (sustituir, ajustar, reversar: P12, ola 3) no tiene pantalla (H8); sus
-  capacidades siguen en falso. «Lo que sigue» enlaza a documentos anteriores al corte solo cuando `historico` (P11) esté
+- **Falta:** corregir una apertura confirmada (sustituir, ajustar, reversar: P12, ola 3) no tiene pantalla (H8): entrada
+  20. «Lo que sigue» enlaza a documentos anteriores al corte solo cuando `historico` (P11) esté
   disponible.
 
 ### 5.6 Reconstrucción histórica
@@ -1167,3 +1168,34 @@ portado por U2). Referencia visual: `propuestas/fase-contable/{plan-cuentas,asie
   `historico.lectura_de_lote(company, documentos)` para una página entera (tres consultas).
 - **Falta (diseño):** dónde y cómo se ve la marca «Incluido en la apertura» / «Respalda la apertura» en la ficha y en las
   bandejas.
+
+## 20. Corregir la apertura confirmada (Parte E: impacto, ajuste y su reverso, sustituir, reversar) — dentro de `/contabilidad/apertura/`
+
+- **Pinta:** Codex. **Pendiente** (H8 de `mapas/critico.md`: sin página propia). Lo natural es una sección «Corregir la
+  apertura confirmada» en el asistente (`#fpApertura`, paso 5), que ya pinta la confirmada y su `historial`. Lista
+  completa con respuestas reales: `interfaz-pendiente/P12.md` (fuera del repositorio, en la carpeta del recorrido); aquí,
+  lo que hace falta para conectarla. Rutas bajo `/contabilidad/api/` con `?empresa=<id>` y `fp.leer` / `fp.enviar`.
+
+| Bloque | Endpoint | Permiso / capacidad | Envío → respuesta |
+|---|---|---|---|
+| Impacto (antes de cualquier acción) | `GET apertura/<id>/impacto/` | `view_apertura` | `aplicaciones[]`, `asientos_posteriores`, `primera_fecha`, `periodos_cerrados[]`, `ejercicio_del_corte_cerrado`, `ajustes_vigentes`, `ultimo_ajuste {id, numero, apertura_id, fecha}` o null, `movimientos_kardex`, `auxiliares_vigentes`, `vinculos_historicos`, `divergentes[]`, `dependientes`, `sustitucion_en_curso {id, estado, version, fecha_corte}` o null, `puede_ajustar`, `puede_sustituir`, `puede_reversar`, `motivos[] {codigo, texto, acciones}` |
+| Botones | — | `capacidades.ajustar`, `.sustituir`, `.reversar` de `GET apertura/` (rol, estado y licencia; desde el cierre, también en falso con una sustituta en preparación) **y** `impacto.puede_*` | mostrar cada botón con su capacidad; sin ella, el `texto` de `impacto.motivos[]` |
+| Ajuste | `POST apertura/<id>/ajustes/` | `change_confirmacion_apertura` | `{empresa, version, clave, motivo, fecha, lineas: [{cuenta_id, debe \| null, haber \| null, concepto?}], auxiliares?: {agregar: [...], anular: [ids]}, incompletos_aceptados?}` → 201 `ajuste`, `apertura {id, version}`, `auxiliares`, `conciliacion[]`, `divergentes[]`, `repetido` |
+| Reversar un ajuste (solo el último) | `POST apertura/ajustes/<ajuste>/reversar/` | `change_confirmacion_apertura` | `{empresa, clave, motivo, fecha?, version?}` → `ajuste` (`estado: reversado`, `asiento_reverso`), `auxiliares` |
+| Sustituir | `POST apertura/<id>/sustituir/` | `change_confirmacion_apertura` (con `copiar_respaldos: true`, además `add_apertura`) | `{empresa, clave, motivo, cambios?: {fecha_corte?}, copiar_respaldos?}` → 201 `apertura` (borrador con `sustituye`), `vigente` |
+| Reversar la apertura | `POST apertura/<id>/reversar/` | `change_confirmacion_apertura` | `{empresa, version, clave, motivo}` → `apertura` (`estado: reversada`, `asiento_reverso`, `anulados`) |
+
+- **Errores que la pantalla muestra (`r.texto`, y el dato que traen):** 400 `validacion` (`errores.lineas.<n>.<campo>`,
+  `errores.auxiliares.agregar.<n>.<campo>`, `errores.cambios.<campo>`), 400 `asiento_descuadrado` y `cambio_de_modalidad`
+  (sustituir solo cambia el corte: cambiar de modalidad es reversar y crear otra); 409 `sustitucion_en_curso
+  {sustituta}`, `apertura_existente`, `sin_asiento`, `auxiliar_no_concilia`, `auxiliar_incompleto {lineas, sobran?}`,
+  `auxiliar_con_aplicaciones {documentos}`, `auxiliar_duplica_operativo`, `apertura_con_ajustes {ajustes}`,
+  `periodo_cerrado`, `ejercicio_cerrado`, `anterior_al_corte`, `rango_solapado`, `ajuste_fuera_de_orden`,
+  `ajuste_de_otra_apertura`, `apertura_reversada`, `version`, `estado`, `clave_usada`. Ciclo de la `clave`: la misma en
+  cada reintento del mismo envío; nueva tras un éxito.
+- **Historial:** eventos nuevos `ajustada`, `ajuste_reversado`, `sustitucion_iniciada`, `sustituida`, `reversada`; en la
+  sustituta confirmada, `confirmada` trae `sustitucion {sustituida, asiento_reverso, auxiliares_anulados,
+  kardex_anulados, divergentes[]}`.
+- **Falta (diseño):** pintar `apertura.sustituye` («Sustituye a la apertura N») y `apertura.motivo` en el borrador de una
+  sustituta; enlazar cada expediente de `impacto.divergentes[]` con su documento en la cartera inicial (entrada 7).
+- **Falta (servidor):** nada.
