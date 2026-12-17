@@ -1,11 +1,76 @@
 {% extends 'contabilidad/_recorrido.html' %}{% load static %}
 {# Pantalla funcional «Balance de comprobación» del recorrido contable (paquete U5). El diseño lo hace Codex después: campos, rutas, #}
 {# capacidades y mensajes no cambian. Lo compartido (cliente común, CSRF, datos de la página, mensajes) viene de la base. #}
-{% block fp_js %}<script src="{% static 'contabilidad/js/balance.js' %}" defer></script>
+{# Los filtros se llaman como la consulta de GET /contabilidad/api/balance/ (desde, hasta, nivel, solo_con_saldo) y se #}
+{# leen también de la URL (?desde=&hasta=: así enlazan el diario, el mayor y el asistente de apertura). Las filas en orden #}
+{# de árbol, las columnas de la apertura (solo si alguna tiene importe), los totales, el cuadre y la provisionalidad con #}
+{# sus causas los pinta balance.js con lo que responde la API (P5). Cada cuenta de movimiento enlaza a su mayor en el #}
+{# mismo rango. La lógica sin DOM está en mayor_comun.js (window.FpMayor). #}
+{% block fp_css %}<link rel="stylesheet" href="{% static 'contabilidad/css/mayor.css' %}">{% endblock %}
+{% block fp_js %}<script src="{% static 'contabilidad/js/mayor_comun.js' %}" defer></script>
+<script src="{% static 'contabilidad/js/balance.js' %}" defer></script>
 {% endblock %}
-{% block fp_intro %}<p class="text-muted">Sumas y saldos de las cuentas en un rango de fechas.</p>{% endblock %}
+{% block fp_intro %}<p class="text-muted">Sumas y saldos de todas las cuentas en un rango de fechas: saldo anterior, movimientos del rango y saldo final, con su cuadre. Sin fechas, el mes en curso.</p>{% endblock %}
 {% block fp_contenido %}
   <div id="fpBalance" data-fp-pantalla="balance">
-    <p class="fp-work-empty" data-fp-esqueleto>Esta pantalla está en construcción.</p>
+    <section class="fp-work-section" aria-labelledby="fpBalanceFiltrosTitulo">
+      <h2 id="fpBalanceFiltrosTitulo">Qué rango ver</h2>
+      <form class="fp-work-form fp-balance-filtros" data-fp-filtros novalidate>
+        <div class="form-group">
+          <label for="fpBalanceDesde">Desde</label>
+          <input type="date" id="fpBalanceDesde" name="desde" class="form-control">
+        </div>
+        <div class="form-group">
+          <label for="fpBalanceHasta">Hasta</label>
+          <input type="date" id="fpBalanceHasta" name="hasta" class="form-control">
+        </div>
+        <div class="form-group">
+          <label for="fpBalanceNivel">Nivel de detalle</label>
+          <select id="fpBalanceNivel" name="nivel" class="form-control" aria-describedby="fpBalanceNivelAyuda">
+            <option value="">Todas las cuentas</option>
+          </select>
+          <small id="fpBalanceNivelAyuda" class="form-text text-muted">1 = solo los grupos principales. Los totales suman siempre todas las cuentas de movimiento.</small>
+        </div>
+        <div class="form-group">
+          <div class="form-check">
+            <input type="checkbox" id="fpBalanceSoloConSaldo" name="solo_con_saldo" value="1" class="form-check-input">
+            <label for="fpBalanceSoloConSaldo" class="form-check-label">Solo las cuentas con saldo o movimientos</label>
+          </div>
+        </div>
+        <div class="fp-work-actions fp-work-wide">
+          <button type="submit" class="btn btn-primary">Ver el balance</button>
+          <button type="button" class="btn btn-outline-secondary" data-fp-mes-actual>Mes en curso</button>
+        </div>
+      </form>
+    </section>
+
+    <div class="alert alert-warning" data-fp-provisional role="status" hidden></div>
+
+    <section class="fp-work-section" aria-labelledby="fpBalanceTablaTitulo">
+      <h2 id="fpBalanceTablaTitulo" tabindex="-1">Balance de comprobación</h2>
+      <p class="text-muted" data-fp-resumen role="status" aria-live="polite"></p>
+      <p class="fp-work-empty" data-fp-cargando role="status">Cargando el balance…</p>
+      <div class="fp-work-empty" data-fp-vacio hidden></div>
+      <div class="table-responsive" data-fp-tabla hidden>
+        <table class="table fp-work-cards fp-balance-tabla">
+          <caption class="sr-only" data-fp-leyenda>Balance de comprobación</caption>
+          <thead>
+            <tr>
+              <th scope="col">Cuenta</th>
+              <th scope="col" class="text-right">Saldo anterior</th>
+              <th scope="col" class="text-right" data-columna="apertura">Apertura debe</th>
+              <th scope="col" class="text-right" data-columna="apertura">Apertura haber</th>
+              <th scope="col" class="text-right">Debe</th>
+              <th scope="col" class="text-right">Haber</th>
+              <th scope="col" class="text-right">Saldo deudor</th>
+              <th scope="col" class="text-right">Saldo acreedor</th>
+            </tr>
+          </thead>
+          <tbody data-fp-filas></tbody>
+          <tfoot data-fp-pie></tfoot>
+        </table>
+      </div>
+      <div class="alert" data-fp-cuadre role="status" hidden></div>
+    </section>
   </div>
 {% endblock %}

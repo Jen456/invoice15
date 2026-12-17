@@ -1,11 +1,135 @@
 {% extends 'contabilidad/_recorrido.html' %}{% load static %}
 {# Pantalla funcional «Nuevo asiento» del recorrido contable (paquete U5). El diseño lo hace Codex después: campos, rutas, #}
 {# capacidades y mensajes no cambian. Lo compartido (cliente común, CSRF, datos de la página, mensajes) viene de la base. #}
-{% block fp_js %}<script src="{% static 'contabilidad/js/asiento_nuevo.js' %}" defer></script>
+{# Sin parámetros, el alta de un asiento manual (POST /contabilidad/api/asientos/manuales/); con ?expediente=<id> (id de #}
+{# expediente), ese borrador para editarlo (PATCH …/manuales/<id>/), confirmarlo (POST asientos/<id>/confirmar/) o #}
+{# descartarlo (POST …/manuales/<id>/descartar/), o el asiento ya registrado para verlo y reversarlo (POST #}
+{# diario/<asiento>/reversar/). Los campos se llaman como el cuerpo de la API (tipo, fecha, concepto, motivo, referencia; #}
+{# cada línea en tbody[data-lista="lineas"] tr[data-fila="<n>"], n desde 0, con cuenta → cuenta_id, debe, haber, concepto, #}
+{# tercero_tipo, tercero_identificacion, tercero_nombre → tercero, y concepto_tributario): así un error `lineas.N.campo` #}
+{# del servidor va a su fila. Lo que se puede hacer sale de funciones.asientos_manuales.acciones y de las capacidades del #}
+{# expediente; lo arma asiento_nuevo.js con asientos_comun.js (window.FpAsientos) y, para el reverso, libro_comun.js. #}
+{% block fp_css %}<link rel="stylesheet" href="{% static 'contabilidad/css/asientos.css' %}">{% endblock %}
+{% block fp_js %}<script src="{% static 'contabilidad/js/libro_comun.js' %}" defer></script>
+<script src="{% static 'contabilidad/js/asientos_comun.js' %}" defer></script>
+<script src="{% static 'contabilidad/js/asiento_nuevo.js' %}" defer></script>
 {% endblock %}
-{% block fp_intro %}<p class="text-muted">Registra un asiento manual: se guarda como borrador y entra al libro al confirmarlo.</p>{% endblock %}
+{% block fp_intro %}<p class="text-muted">Registra un asiento manual: se guarda como borrador (aunque no cuadre) y entra al libro al confirmarlo. Un asiento confirmado no se edita: se corrige con un reverso.</p>{% endblock %}
 {% block fp_contenido %}
   <div id="fpAsientoNuevo" data-fp-pantalla="asiento_nuevo">
-    <p class="fp-work-empty" data-fp-esqueleto>Esta pantalla está en construcción.</p>
+    <p class="fp-work-empty" data-fp-cargando role="status">Cargando…</p>
+    <div class="alert alert-info" data-fp-sin-permiso role="status" hidden></div>
+
+    <section class="fp-work-section" data-fp-expediente hidden aria-labelledby="fpExpedienteTitulo">
+      <h2 id="fpExpedienteTitulo" tabindex="-1" data-fp-titulo>Asiento nuevo</h2>
+      <p class="fp-asiento-nuevo-etiquetas" data-fp-etiquetas></p>
+      <dl class="fp-asiento-nuevo-datos" data-fp-datos></dl>
+      <div class="alert alert-warning mb-0" data-fp-excepciones role="status" hidden></div>
+      <ol class="fp-work-list fp-asiento-nuevo-historial" data-fp-historial aria-label="Asientos del libro de este expediente" hidden></ol>
+      <nav class="fp-work-actions" data-fp-enlaces aria-label="Este asiento en los libros" hidden></nav>
+    </section>
+
+    <form class="fp-work-section fp-asiento-nuevo-borrador" data-fp-borrador hidden novalidate aria-labelledby="fpBorradorTitulo">
+      <h2 id="fpBorradorTitulo">Datos del asiento</h2>
+      <div class="fp-work-form">
+        <div class="form-group">
+          <label for="fpAsientoTipo">Tipo</label>
+          <select id="fpAsientoTipo" name="tipo" class="form-control">
+            <option value="manual">Manual</option>
+            <option value="ajuste">De ajuste</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label for="fpAsientoFecha">Fecha</label>
+          <input type="date" id="fpAsientoFecha" name="fecha" class="form-control" aria-describedby="fpAsientoFechaAyuda">
+          <small id="fpAsientoFechaAyuda" class="form-text text-muted">No futura y posterior al corte de la apertura: lo anterior al corte va en la apertura.</small>
+        </div>
+        <div class="form-group fp-work-wide">
+          <label for="fpAsientoConcepto">Concepto</label>
+          <input type="text" id="fpAsientoConcepto" name="concepto" class="form-control" maxlength="300" autocomplete="off">
+        </div>
+        <div class="form-group fp-work-wide">
+          <label for="fpAsientoMotivo">Motivo</label>
+          <textarea id="fpAsientoMotivo" name="motivo" class="form-control" rows="2" maxlength="300" aria-describedby="fpAsientoMotivoAyuda"></textarea>
+          <small id="fpAsientoMotivoAyuda" class="form-text text-muted">Por qué se registra a mano. Obligatorio, hasta 300 caracteres; queda en el asiento y en la auditoría.</small>
+        </div>
+        <div class="form-group fp-work-wide">
+          <label for="fpAsientoReferencia">Referencia del respaldo</label>
+          <input type="text" id="fpAsientoReferencia" name="referencia" class="form-control" maxlength="100" autocomplete="off" aria-describedby="fpAsientoReferenciaAyuda">
+          <small id="fpAsientoReferenciaAyuda" class="form-text text-muted">Número de acta, factura, transferencia u otro documento que respalda el asiento (hasta 100 caracteres). Sin referencia se guarda igual, marcado «Sin respaldo».</small>
+        </div>
+      </div>
+
+      <h3 class="h5 mt-4">Líneas</h3>
+      <div class="table-responsive" data-campo="lineas">
+        <table class="table fp-work-cards fp-asiento-nuevo-lineas">
+          <caption class="sr-only">Líneas del asiento: cada una con su cuenta y su importe al debe o al haber</caption>
+          <thead>
+            <tr>
+              <th scope="col">Cuenta</th>
+              <th scope="col" class="text-right">Debe</th>
+              <th scope="col" class="text-right">Haber</th>
+              <th scope="col">Concepto de la línea</th>
+              <th scope="col">Tercero y concepto tributario</th>
+              <th scope="col"><span class="sr-only">Quitar</span></th>
+            </tr>
+          </thead>
+          <tbody data-lista="lineas"></tbody>
+        </table>
+      </div>
+      <datalist id="fpAsientoCuentas"></datalist>
+      <p class="form-text text-muted mb-2" data-fp-ayuda-cuentas>Escribe el código o el nombre de la cuenta y elige una de las sugerencias (solo cuentas de movimiento activas). Cada línea lleva un importe al debe o al haber, no en los dos.</p>
+      <div class="fp-work-actions" data-fp-editar-lineas>
+        <button type="button" class="btn btn-outline-secondary" data-fp-agregar>Añadir una línea</button>
+      </div>
+      <dl class="fp-work-totals fp-asiento-nuevo-totales" data-fp-totales aria-live="polite"></dl>
+
+      <div class="fp-work-actions" data-fp-botones>
+        <button type="submit" class="btn btn-primary" data-fp-guardar>Guardar el borrador</button>
+        <button type="button" class="btn btn-success" data-fp-confirmar>Guardar y confirmar</button>
+        <button type="button" class="btn btn-outline-danger" data-fp-abrir-descarte aria-controls="fpAsientoDescarte" aria-expanded="false">Descartar el borrador</button>
+      </div>
+    </form>
+
+    <form class="fp-work-section fp-work-form" id="fpAsientoDescarte" data-fp-descarte hidden novalidate aria-labelledby="fpDescarteTitulo">
+      <h2 id="fpDescarteTitulo" class="fp-work-wide" tabindex="-1">Descartar el borrador</h2>
+      <p class="alert alert-warning fp-work-wide mb-0">El borrador deja de estar pendiente y no entra al libro. Queda en la lista como descartado, con su motivo.</p>
+      <div class="form-group fp-work-wide">
+        <label for="fpDescarteMotivo">Motivo</label>
+        <textarea id="fpDescarteMotivo" name="motivo" class="form-control" rows="2" maxlength="300"></textarea>
+      </div>
+      <div class="fp-work-actions fp-work-wide">
+        <button type="submit" class="btn btn-danger">Descartar</button>
+        <button type="button" class="btn btn-outline-secondary" data-fp-cancelar-descarte>Cancelar</button>
+      </div>
+    </form>
+
+    <section class="fp-work-section" data-fp-acciones hidden aria-labelledby="fpAccionesTitulo">
+      <h2 id="fpAccionesTitulo">Corregir este asiento</h2>
+      <div class="fp-work-actions">
+        <button type="button" class="btn btn-outline-secondary" data-fp-abrir-reverso aria-controls="fpAsientoReverso" aria-expanded="false">Reversar</button>
+      </div>
+      <form class="fp-work-form" id="fpAsientoReverso" data-fp-reverso hidden novalidate aria-labelledby="fpReversoTitulo">
+        <h3 id="fpReversoTitulo" class="fp-work-wide" tabindex="-1">Reversar el asiento</h3>
+        <p class="alert alert-warning fp-work-wide mb-0">El reverso es un asiento nuevo con los mismos importes cambiados de lado. El asiento original no se edita ni se borra, y el reverso no se puede deshacer.</p>
+        <div class="form-group fp-work-wide">
+          <label for="fpReversoMotivo">Motivo</label>
+          <textarea id="fpReversoMotivo" name="motivo" class="form-control" rows="2" maxlength="300"></textarea>
+        </div>
+        <div class="form-group">
+          <label for="fpReversoFecha">Fecha del reverso (opcional)</label>
+          <input type="date" id="fpReversoFecha" name="fecha" class="form-control" aria-describedby="fpReversoFechaAyuda">
+          <small id="fpReversoFechaAyuda" class="form-text text-muted">Sin fecha, la del asiento. Si su mes está cerrado, elige una de un mes abierto, no anterior al asiento ni futura.</small>
+        </div>
+        <div class="fp-work-actions fp-work-wide">
+          <button type="submit" class="btn btn-primary">Registrar el reverso</button>
+          <button type="button" class="btn btn-outline-secondary" data-fp-cancelar-reverso>Cancelar</button>
+        </div>
+      </form>
+    </section>
+
+    <nav class="fp-work-actions" aria-label="Más asientos">
+      <a class="btn btn-outline-secondary" data-fp-volver href="{{ pagina.paginas.asientos }}">Volver a los asientos manuales</a>
+    </nav>
   </div>
 {% endblock %}

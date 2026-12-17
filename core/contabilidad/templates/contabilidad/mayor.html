@@ -1,11 +1,91 @@
 {% extends 'contabilidad/_recorrido.html' %}{% load static %}
 {# Pantalla funcional «Libro mayor» del recorrido contable (paquete U5). El diseño lo hace Codex después: campos, rutas, #}
 {# capacidades y mensajes no cambian. Lo compartido (cliente común, CSRF, datos de la página, mensajes) viene de la base. #}
-{% block fp_js %}<script src="{% static 'contabilidad/js/mayor.js' %}" defer></script>
+{# Los filtros se llaman como la consulta de GET /contabilidad/api/mayor/ (cuenta, desde, hasta, tercero_tipo, #}
+{# tercero_identificacion) y se leen también de la URL (?cuenta=&desde=&hasta=: así enlazan el diario, la ficha del #}
+{# asiento, el asistente de apertura y el balance). El saldo anterior, los movimientos con su saldo corrido, los totales, #}
+{# el saldo final, la frase de la apertura (debe − haber), el aviso del tercero y la provisionalidad los pinta mayor.js #}
+{# con lo que responde la API (P5). La lógica sin DOM está en mayor_comun.js (window.FpMayor). #}
+{% block fp_css %}<link rel="stylesheet" href="{% static 'contabilidad/css/mayor.css' %}">{% endblock %}
+{% block fp_js %}<script src="{% static 'contabilidad/js/mayor_comun.js' %}" defer></script>
+<script src="{% static 'contabilidad/js/mayor.js' %}" defer></script>
 {% endblock %}
-{% block fp_intro %}<p class="text-muted">Los movimientos y el saldo de una cuenta en un rango de fechas.</p>{% endblock %}
+{% block fp_intro %}<p class="text-muted">Los movimientos de una cuenta en un rango de fechas, con su saldo anterior, su saldo después de cada movimiento y su saldo final. Sin fechas, el mes en curso.</p>{% endblock %}
 {% block fp_contenido %}
   <div id="fpMayor" data-fp-pantalla="mayor">
-    <p class="fp-work-empty" data-fp-esqueleto>Esta pantalla está en construcción.</p>
+    <section class="fp-work-section" aria-labelledby="fpMayorFiltrosTitulo">
+      <h2 id="fpMayorFiltrosTitulo">Qué cuenta ver</h2>
+      <form class="fp-work-form fp-mayor-filtros" data-fp-filtros novalidate>
+        <div class="form-group fp-work-wide" data-fp-campo-cuenta>
+          <label for="fpMayorCuenta">Cuenta</label>
+          <select id="fpMayorCuenta" name="cuenta" class="form-control" aria-describedby="fpMayorCuentaAyuda">
+            <option value="">Elige una cuenta de movimiento</option>
+          </select>
+          <small id="fpMayorCuentaAyuda" class="form-text text-muted">Solo las cuentas de movimiento; una desactivada con movimientos también se consulta.</small>
+        </div>
+        <div class="form-group">
+          <label for="fpMayorDesde">Desde</label>
+          <input type="date" id="fpMayorDesde" name="desde" class="form-control">
+        </div>
+        <div class="form-group">
+          <label for="fpMayorHasta">Hasta</label>
+          <input type="date" id="fpMayorHasta" name="hasta" class="form-control">
+        </div>
+        <div class="form-group">
+          <label for="fpMayorTerceroTipo">Solo de un tercero (opcional)</label>
+          <select id="fpMayorTerceroTipo" name="tercero_tipo" class="form-control" aria-describedby="fpMayorTerceroAyuda">
+            <option value="">Todos los movimientos</option>
+            <option value="cliente">Cliente</option>
+            <option value="proveedor">Proveedor</option>
+            <option value="otro">Otro</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label for="fpMayorTerceroIdentificacion">Identificación del tercero (opcional)</label>
+          <input type="text" id="fpMayorTerceroIdentificacion" name="tercero_identificacion" class="form-control" maxlength="20" autocomplete="off" aria-describedby="fpMayorTerceroAyuda">
+        </div>
+        <p id="fpMayorTerceroAyuda" class="form-text text-muted fp-work-wide mb-0">Con un tercero, solo sus líneas: el asiento de apertura no lleva tercero, así que el saldo inicial de cada cliente o proveedor no está aquí sino en la cartera inicial.</p>
+        <div class="fp-work-actions fp-work-wide">
+          <button type="submit" class="btn btn-primary">Ver el mayor</button>
+          <button type="button" class="btn btn-outline-secondary" data-fp-mes-actual>Mes en curso</button>
+        </div>
+      </form>
+    </section>
+
+    <nav class="fp-work-actions" data-fp-enlaces aria-label="Libros del mismo rango" hidden></nav>
+    <div class="alert alert-warning" data-fp-provisional role="status" hidden></div>
+
+    <section class="fp-work-section" aria-labelledby="fpMayorMovimientosTitulo">
+      <h2 id="fpMayorMovimientosTitulo" tabindex="-1" data-fp-titulo>Movimientos</h2>
+      <p class="text-muted" data-fp-resumen role="status" aria-live="polite"></p>
+      <p class="alert alert-info" data-fp-apertura role="note" hidden></p>
+      <div class="alert alert-info" data-fp-avisos role="note" hidden></div>
+      <p class="fp-work-empty" data-fp-elegir>Elige la cuenta (y, si quieres, el rango) para ver su mayor.</p>
+      <p class="fp-work-empty" data-fp-cargando role="status" hidden>Cargando el libro mayor…</p>
+      <div class="fp-work-empty" data-fp-vacio hidden></div>
+      <div class="table-responsive" data-fp-tabla hidden>
+        <table class="table fp-work-cards fp-mayor-tabla">
+          <caption class="sr-only" data-fp-leyenda>Movimientos de la cuenta</caption>
+          <thead>
+            <tr>
+              <th scope="col">Fecha</th>
+              <th scope="col">Asiento</th>
+              <th scope="col">Concepto</th>
+              <th scope="col">Tercero y documento</th>
+              <th scope="col" class="text-right">Debe</th>
+              <th scope="col" class="text-right">Haber</th>
+              <th scope="col" class="text-right">Saldo</th>
+            </tr>
+          </thead>
+          <tbody data-fp-movimientos></tbody>
+        </table>
+      </div>
+      <dl class="fp-work-totals fp-mayor-totales" data-fp-totales hidden></dl>
+      <nav class="fp-work-actions fp-mayor-paginas" data-fp-paginacion aria-label="Páginas del mayor" hidden>
+        <button type="button" class="btn btn-outline-secondary" data-fp-anterior>Página anterior</button>
+        <span data-fp-pagina></span>
+        <button type="button" class="btn btn-outline-secondary" data-fp-siguiente>Página siguiente</button>
+      </nav>
+    </section>
   </div>
 {% endblock %}
