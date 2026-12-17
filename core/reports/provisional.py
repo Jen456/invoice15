@@ -28,9 +28,9 @@ def motivos_ventas(desde=None, hasta=None):
                                 anulado_sri_fecha__isnull=True)
             .annotate(fecha_efectiva=consultas.fecha_efectiva(Sale)))
     pendientes, sin_fecha = Q(status__in=PENDIENTES_SRI), Q(status__in=ESTADOS_DECLARABLES_VENTA, emission_date__isnull=True)
-    if desde and hasta:
-        pendientes &= Q(date_joined__range=[desde, hasta])
-        sin_fecha &= Q(fecha_efectiva__range=[desde, hasta])
+    if desde and hasta:   # la misma fecha con la que el reporte las ubicará cuando se autoricen
+        periodo = Q(fecha_efectiva__range=[desde, hasta])
+        pendientes, sin_fecha = pendientes & periodo, sin_fecha & periodo
     conteo = base.order_by().aggregate(pendientes=Count('id', filter=pendientes), sin_fecha=Count('id', filter=sin_fecha))
     motivos = []
     if conteo['pendientes']:

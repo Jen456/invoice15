@@ -1,5 +1,7 @@
 """Reportes (cierre comercial, inicio-reportes): marca de resultado provisional (acción avisos), exportación CSV de
 ventas en flujo con permiso y aislamiento entre empresas, y consultas que no crecen con las filas. Datos ficticios."""
+from datetime import timedelta
+
 import pytest
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
@@ -60,6 +62,13 @@ class TestAvisos:
         assert [m['cantidad'] for m in datos['motivos']] == [1, 1]
         assert codigos(avisos(sesion, '/reports/ctas/collect/')) == ['pendientes_sri', 'fecha_incompleta']
 
+    def test_pendiente_por_su_fecha_de_emision(self, sesion, empresa, admin, cliente, producto):
+        # Registrada hace 40 días pero emitida hoy: al autorizarse caerá en el periodo de hoy, no en el de su registro.
+        hoy = timezone.localdate()
+        factura_autorizada(empresa, cliente, admin, producto, estado='in_process', fecha=hoy - timedelta(days=40),
+                           emitida=hoy)
+        assert codigos(avisos(sesion, '/reports/sale/')) == ['pendientes_sri']
+
     def test_alcance_no_declarable_y_alcance_invalido(self, sesion, empresa, admin, cliente, producto):
         factura_autorizada(empresa, cliente, admin, producto)
         assert codigos(avisos(sesion, '/reports/sale/', alcance='todos')) == ['alcance']
@@ -108,6 +117,7 @@ class TestExportarVentas:
         _, texto = descargar(sesion, alcance='todos')
         assert 'cli_reporte_b' not in texto and texto.count('\n') == 2      # encabezado y la venta propia
         assert descargar(sesion, alcance='otro')[0].status_code == 400
+        assert descargar(sesion, start_date='2026-13-40', end_date='2026-12-31')[0].status_code == 400
 
     def test_sin_permiso_del_reporte_no_descarga(self, client, empresa, admin, cliente, producto):
         factura_autorizada(empresa, cliente, admin, producto)

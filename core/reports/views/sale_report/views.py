@@ -1,5 +1,6 @@
 import json
 
+from django.core.exceptions import ValidationError
 from django.http import HttpResponse, JsonResponse
 from django.views.generic import FormView
 
@@ -56,6 +57,8 @@ class SaleReportView(GroupModuleMixin, FormView):
             queryset = consultas.ventas(alcance, desde, hasta)
         except ValueError as e:
             return JsonResponse({'error': str(e)}, status=400)
+        except ValidationError:   # fecha mal escrita: antes de abrir la descarga, no un error 500
+            return JsonResponse({'error': 'Fecha no válida.'}, status=400)
         campos = ('voucher_number_full', 'fecha_doc', 'emission_date', 'authorization_date', 'client__user__names',
                   'client__dni', 'subtotal_0', 'subtotal_12', 'total_dscto', 'total_iva', 'total', 'status',
                   'environment_type', 'access_code')

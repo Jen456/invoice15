@@ -144,6 +144,9 @@ def _alerta_firma(company, hoy):
     if vence is None or vence - hoy > timedelta(days=DIAS_AVISO_FIRMA):
         return None
     dias = (vence - hoy).days
+    if dias < 0:                       # venció mientras la fecha seguía en caché: ya no se puede emitir
+        return {'codigo': 'firma_no_utilizable', 'nivel': 'error', 'vence': vence.isoformat(), 'dias': dias,
+                'texto': f'La firma electrónica venció el {vence:%d/%m/%Y}: renuévala para seguir emitiendo.'}
     return {'codigo': 'firma_por_vencer', 'nivel': 'aviso', 'vence': vence.isoformat(), 'dias': dias,
             'texto': f'La firma electrónica vence el {vence:%d/%m/%Y}: renuévala antes para seguir emitiendo.'}
 

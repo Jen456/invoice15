@@ -1,7 +1,7 @@
 """Panel de inicio (cierre comercial, inicio-reportes): el gráfico solo suma ventas autorizadas en producción, el resumen
 (indicadores, pendientes y alertas) respeta los permisos del rol y la empresa activa, y las consultas no crecen con los
 datos. Datos ficticios."""
-from datetime import timedelta
+from datetime import date, timedelta
 from decimal import Decimal
 
 import pytest
@@ -10,7 +10,8 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
-from core.pos.models import Product
+from core.dashboard import resumen as panel
+from core.pos.models import CreditNote, Product, Receipt
 from core.tenancy.context import company_context
 from tests import ayuda_compras, helpers
 from tests.ayudas_ventas import factura_autorizada
@@ -55,6 +56,21 @@ class TestGrafico:
         assert respuesta.status_code == 200
         assert series['Ventas'][hoy.month - 1] == 23.0
         assert sum(series['Ventas']) == 23.0
+
+    def test_mes_agrupa_dias_distintos_y_resta_notas_de_credito(self, client, empresa, admin, cliente, producto):
+        anio = timezone.localdate().year
+        primera = factura_autorizada(empresa, cliente, admin, producto, fecha=date(anio, 1, 1))
+        factura_autorizada(empresa, cliente, admin, producto, fecha=date(anio, 1, 2))             # mismo mes, otro día
+        factura_autorizada(empresa, cliente, admin, producto, fecha=date(anio, 2, 3))
+        with company_context(empresa):
+            receipt = Receipt.objects.get_or_create(voucher_type='04', environment_type=2, establishment_code='001',
+                                                    issuing_point_code='002', defaults={'sequence': 0})[0]
+            CreditNote(sale=primera, receipt=receipt, voucher_number='000000077', voucher_number_full='001-002-000000077',
+                       environment_type=2, status='authorized', emission_date=date(anio, 1, 5),
+                       total=Decimal('11.50')).save()
+        helpers.iniciar_sesion(client, admin, empresa=empresa)
+        _, series = grafico(client, anio=str(anio))
+        assert series['Ventas'][:3] == [34.5, 23.0, 0.0]
 
     def test_filtro_de_anio(self, client, empresa, admin, cliente, producto):
         factura_autorizada(empresa, cliente, admin, producto)
@@ -163,6 +179,13 @@ class TestFirma:
         self._con_firma(empresa, dias_fin=365)
         helpers.iniciar_sesion(client, admin, empresa=empresa)
         assert not {'firma_por_vencer', 'firma_no_utilizable'} & set(self.alertas(client))
+
+    def test_vencida_con_la_fecha_en_cache(self, empresa):
+        # La fecha se leyó (y quedó en caché) cuando la firma aún valía; días después ya venció: es un error, no un aviso.
+        self._con_firma(empresa, dias_fin=10)
+        alertas = panel.resumen({'add_sale'}, empresa, hoy=timezone.localdate() + timedelta(days=15))['alertas']
+        assert [(a['codigo'], a['nivel']) for a in alertas] == [('firma_no_utilizable', 'error')]
+        assert -6 <= alertas[0]['dias'] <= -5 and 'venció' in alertas[0]['texto']
 
     def test_clave_que_no_abre(self, client, empresa, admin):
         self._con_firma(empresa, dias_fin=365, clave='equivocada')
