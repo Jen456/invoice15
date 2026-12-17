@@ -6,7 +6,7 @@ from decimal import Decimal
 from django.contrib import messages
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.contrib.auth.models import Group
-from django.db import IntegrityError, transaction
+from django.db import transaction
 from django.db.models import Q
 from django.http import HttpResponse, HttpResponseRedirect
 from django.urls import reverse_lazy
@@ -21,8 +21,8 @@ from core.cobros import servicios as cobros
 from core.configuracion import puntos as pt
 from core.configuracion.servicios import requisitos_de_emision, secuencia_configurada
 from core.pos import emision, lineas_venta, listados
-from core.pos import clientes, clientes_compartidos
-from core.pos.clientes import consumidor_final, unir_correos, usuario_de_cliente
+from core.pos import clientes
+from core.pos.clientes import consumidor_final, unir_correos
 from core.pos.notas_credito import crear as crear_nota_credito, es_consumidor_final
 from core.pos.utilities import printer
 from core.pos.utilities.access import can_print_voucher
@@ -352,44 +352,9 @@ class SaleCreateView(GroupPermissionMixin, CreateView):
                         faltan = requisitos_de_emision(company, request.POST['receipt'], electronica=False, punto=punto)
                         data['pending'] = faltan[0] if faltan else None
             elif action == 'validate_client':
-                data = {'valid': True}
-                pattern = request.POST['pattern']
-                parameter = request.POST['parameter'].strip()
-                queryset = Client.objects.all()
-                if pattern == 'dni':
-                    existente = clientes.con_identificacion(parameter)
-                    data['valid'] = existente is None
-                    if not data['valid']:
-                        data['message'] = CLIENTE_REPETIDO   # el validador del diálogo muestra el mensaje del servidor
-                        data.update(clientes.aviso_repetido(existente, fila=True))   # «usar el existente»
-                elif pattern == 'mobile':
-                    data['valid'] = not queryset.filter(mobile=parameter).exists()
-                elif pattern == 'email':
-                    data['valid'] = not queryset.filter(user__email=parameter).exists()
-            elif action == 'create_client':
-                grupo = get_group(request)
-                if grupo is None or not grupo.permissions.filter(codename='add_client').exists():
-                    raise ValueError('Tu perfil no puede crear clientes.')
-                form1 = ClientUserForm(self.request.POST, self.request.FILES)
-                form2 = ClientForm(request.POST)
-                if form1.is_valid() and form2.is_valid():
-                    try:
-                        with transaction.atomic():
-                            user = usuario_de_cliente(form1, form2.cleaned_data['dni'])
-                            form_client = form2.save(commit=False)
-                            form_client.user = user
-                            form_client.save()
-                            clientes_compartidos.propagar(form_client)
-                    except IntegrityError:   # misma identificación guardada en otra pestaña: mensaje junto al campo
-                        data['error'] = {'dni': [CLIENTE_REPETIDO]}
-                        data.update(clientes.aviso_repetido(clientes.con_identificacion(form2.cleaned_data['dni']), fila=True))
-                    else:
-                        data = Client.objects.get(pk=form_client.id).toJSON()
-                else:
-                    data['error'] = {**form1.errors, **form2.errors}   # los de los dos formularios a la vez
-                    if form2.repetido is not None:   # ya es cliente de la empresa: la pantalla ofrece usarlo
-                        data['error']['dni'] = [CLIENTE_REPETIDO]
-                        data.update(clientes.aviso_repetido(form2.repetido, fila=True))
+                data = clientes.validacion_remota(request.POST['pattern'], request.POST['parameter'], CLIENTE_REPETIDO)
+            elif action == 'create_client':   # la misma alta rápida que usa el editor de cotizaciones
+                data = clientes.alta_rapida(request, CLIENTE_REPETIDO)
             else:
                 data['error'] = 'No ha seleccionado ninguna opción'
         except Exception as e:
