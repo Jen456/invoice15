@@ -21,6 +21,7 @@ from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from django.db import transaction
 
 from core.login.identificacion import solo_digitos
+from core.pos import clientes_compartidos
 from core.pos.clientes import CONSUMIDOR_FINAL, correo_valido, separar_correos, unir_correos, validar_identificacion
 from core.pos.models import Category, Client, Product, Provider
 from core.tenancy.context import company_context
@@ -234,8 +235,10 @@ def importar_clientes(filas, informe):
                                names=nombre, email=correo or None, is_active=False)
                 usuario.set_unusable_password()
                 usuario.save()
-                Client(user=usuario, dni=numero, identification_type=tipo, mobile=telefono, extra_emails=adicionales,
-                       address=texto(fila.get('direccion'))[:500] or 'S/N', send_email_invoice=bool(correo)).save()
+                nuevo = Client(user=usuario, dni=numero, identification_type=tipo, mobile=telefono, extra_emails=adicionales,
+                               address=texto(fila.get('direccion'))[:500] or 'S/N', send_email_invoice=bool(correo))
+                nuevo.save()
+                clientes_compartidos.propagar(nuevo)
         except Exception as error:
             informe.omitir('cliente', fila, referencia, f'no se pudo guardar ({error.__class__.__name__}: {error})')
             continue

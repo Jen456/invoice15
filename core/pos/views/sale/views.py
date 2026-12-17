@@ -21,6 +21,7 @@ from core.cobros import servicios as cobros
 from core.configuracion import puntos as pt
 from core.configuracion.servicios import requisitos_de_emision, secuencia_configurada
 from core.pos import emision, lineas_venta
+from core.pos import clientes_compartidos
 from core.pos.clientes import consumidor_final, unir_correos, usuario_de_cliente
 from core.pos.notas_credito import crear as crear_nota_credito, es_consumidor_final
 from core.pos.utilities import printer
@@ -374,6 +375,7 @@ class SaleCreateView(GroupPermissionMixin, CreateView):
                             form_client = form2.save(commit=False)
                             form_client.user = user
                             form_client.save()
+                            clientes_compartidos.propagar(form_client)
                     except IntegrityError:   # misma identificación guardada en otra pestaña: mensaje junto al campo
                         data['error'] = {'dni': ['Ya existe un cliente con esta identificación. Puedes buscarlo aquí.']}
                     else:

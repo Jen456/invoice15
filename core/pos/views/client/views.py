@@ -9,6 +9,7 @@ from django.views.generic import CreateView, UpdateView, DeleteView, TemplateVie
 from config import settings
 from core.pos.forms import ClientForm, Client, ClientUserForm
 from core.pos.utilities.sri import SRI
+from core.pos import clientes_compartidos
 from core.pos.clientes import usuario_de_cliente
 from core.security.mixins import GroupModuleMixin, GroupPermissionMixin
 
@@ -64,6 +65,7 @@ class ClientCreateView(GroupPermissionMixin, CreateView):
                         form_client = form2.save(commit=False)
                         form_client.user = user
                         form_client.save()
+                        clientes_compartidos.propagar(form_client)
                     else:
                         if not form1.is_valid():
                             data['error'] = form1.errors
@@ -92,6 +94,7 @@ class ClientCreateView(GroupPermissionMixin, CreateView):
         context = super().get_context_data()
         context['title'] = 'Nuevo registro de un Cliente'
         context['list_url'] = self.success_url
+        context['ruc_del_directorio'] = len(clientes_compartidos.grupo_de(self.request.company))
         context['action'] = 'add'
         context['frmUser'] = self.get_form_user()
         return context
@@ -121,6 +124,7 @@ class ClientUpdateView(GroupPermissionMixin, UpdateView):
         try:
             if action == 'edit':
                 with transaction.atomic():
+                    dni_anterior = self.object.dni   # antes de validar: el formulario escribe sobre self.object
                     form1 = self.get_form_user()
                     form2 = self.get_form()
                     if form1.is_valid() and form2.is_valid():
@@ -129,6 +133,7 @@ class ClientUpdateView(GroupPermissionMixin, UpdateView):
                         form_client = form2.save(commit=False)
                         form_client.user = user
                         form_client.save()
+                        clientes_compartidos.propagar(form_client, dni_anterior=dni_anterior)
                     else:
                         if not form1.is_valid():
                             data['error'] = form1.errors
@@ -157,6 +162,7 @@ class ClientUpdateView(GroupPermissionMixin, UpdateView):
         context = super().get_context_data()
         context['title'] = 'Edición de un Cliente'
         context['list_url'] = self.success_url
+        context['ruc_del_directorio'] = len(clientes_compartidos.grupo_de(self.request.company))
         context['action'] = 'edit'
         context['frmUser'] = ClientUserForm(instance=self.object.user)
         return context
@@ -171,7 +177,11 @@ class ClientDeleteView(GroupPermissionMixin, DeleteView):
     def post(self, request, *args, **kwargs):
         data = {}
         try:
-            self.get_object().delete()
+            cliente = self.get_object()
+            empresa, dni = cliente.company, cliente.dni
+            with transaction.atomic():
+                cliente.delete()
+                clientes_compartidos.propagar_borrado(empresa, dni)
         except Exception as e:
             data['error'] = str(e)
         return HttpResponse(json.dumps(data), content_type='application/json')
