@@ -50,11 +50,12 @@ from tests.test_importacion_verificacion_sri import archivos_temporales, dueno, 
 
 pytestmark = pytest.mark.django_db
 
-# Producción (f2f4e92, desde el 17/11/2026): la última migración de cada app del proyecto.
+# Producción (73c2523, desde el 02/12/2026: identidad por establecimiento y Numeración sobre f2f4e92): la última migración
+# de cada app del proyecto.
 PUBLICADAS = {'adjuntos': '0006_modulo_capturas', 'cobros': '0003_permisos_cobros',
-              'comprobantes': '0023_modulo_retenciones_recibidas', 'configuracion': '0006_personalizacion_factura',
+              'comprobantes': '0023_modulo_retenciones_recibidas', 'configuracion': '0007_modulo_numeracion',
               'contabilidad': '0003_modulo_kardex', 'importacion': '0009_verificacion_sri_ultimo_intento',
-              'pos': '0037_precio_con_iva_del_catalogo', 'proformas': '0005_precios_con_iva', 'security': '0003_orden_menu',
+              'pos': '0038_identidad_establecimiento', 'proformas': '0005_precios_con_iva', 'security': '0003_orden_menu',
               'suscripciones': '0006_plan_multiempresa', 'tenancy': '0013_acciones_borrador_factura',
               'tributario': '0003_modulo_libros', 'user': '0002_celular_y_confirmacion_de_correo'}
 # Publicadas en f2f4e92 sobre e0f2902 (el PR #1 y los precios con IVA, sobre el PR #1): ya no son de esta entrega, pero sus
@@ -73,7 +74,9 @@ DEL_CORTE_1 = [('contabilidad', '0010_clases_de_cuenta'), ('contabilidad', '0011
                ('tenancy', '0015_acciones_apertura')]
 DEL_RECORRIDO = [('contabilidad', '0017_funciones_libro_search_path'), ('contabilidad', '0018_modulos_del_recorrido'),
                  ('tenancy', '0016_acciones_asientos')]
-DE_ESTA_ENTREGA = DEL_BLOQUE_1 + DEL_CORTE_1 + DEL_RECORRIDO   # 18: todas las que faltan publicar
+# Cierre comercial: «Cotizaciones» dentro de «Comprobantes emitidos» (solo datos del menú; no agrega columnas).
+DE_COTIZACIONES = [('proformas', '0006_cotizaciones_en_comprobantes')]
+DE_ESTA_ENTREGA = DEL_BLOQUE_1 + DEL_CORTE_1 + DEL_RECORRIDO + DE_COTIZACIONES   # 19: todas las que faltan publicar
 # Las de tablas que ya existían en e0f2902. clase y auxiliar de contabilidad_cuenta van en una tabla que nace en el bloque 1
 # (sin publicar): las vigila, con el bloque 1 como base, la prueba de los bloques 2 a 6 de más abajo.
 NO_NULAS_AGREGADAS = {('importacion_documentoimportado', 'ultima_consulta_mensaje'),

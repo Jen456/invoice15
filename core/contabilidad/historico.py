@@ -952,6 +952,9 @@ def _elegir_auxiliar(documento, apertura, pedido):
     return auxiliar, ('clave_acceso' if exacto else 'revisada')
 
 
+CAMPO_CON_VALOR = 'campo_con_valor'   # código con que auxiliares.completar_campos rechaza un campo ya escrito
+
+
 def _completar(request, auxiliar, documento, vinculo):
     """Los campos vacíos del documento de la cartera inicial con lo que trae el XML (P1: un evento por campo, con su
     origen; sube la versión de la apertura una vez si algo cambió). Nunca el saldo."""
@@ -963,7 +966,7 @@ def _completar(request, auxiliar, documento, vinculo):
         return auxiliares.completar_campos(request, auxiliar, campos, origen={
             'tipo': 'documento_importado', 'id': documento.pk, 'vinculo_id': vinculo.pk})
     except api.ErrorApi as e:
-        if e.codigo == 'campo_con_valor':   # lo que un envío simultáneo dejó escrito: es una contradicción
+        if e.codigo == CAMPO_CON_VALOR:   # lo que un envío simultáneo dejó escrito: es una contradicción
             raise api.ErrorApi('auxiliar_no_coincide', T['auxiliar_no_coincide'], 409, errores=e.errores,
                                auxiliar_id=auxiliar.pk) from None
         raise
