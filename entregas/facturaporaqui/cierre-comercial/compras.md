@@ -53,7 +53,9 @@ a = ya existe y funciona (no se toca) · b = brecha de backend, se hace ahora ·
   `_codigos`, cacheado en la petición) y las capacidades del rol se calculan una vez y se cruzan por fila
   (`core/adjuntos/capturas.py` `_capacidades_del_rol`/`capacidades`, que devuelve siempre una copia); el listado precarga
   los adjuntos de cada recibo. Mismo JSON que antes. Beneficia también a «Comprobantes de pago» del mes y a la API de
-  adjuntos por documento, que preguntan los mismos permisos.
+  adjuntos por documento, que preguntan los mismos permisos. Los recibos completados o vinculados (filtros `completada`,
+  `vinculada`, `todas`) leen sus documentos de una vez por tipo (`core/adjuntos/documentos.py` `obtener_varios`,
+  `capturas.documentos_de`); un documento que ya no existe o no es de la empresa sigue saliendo con `existe: false`.
 - Importación (lote de claves): `crear_lote_de_claves` inserta entradas y eventos por lotes dentro de una transacción
   (regla de `core/contabilidad/lotes.py`: empresa fijada en cada fila, referencias leídas con `objects`) y marca como
   `duplicado` al crear el lote, sin consultar al SRI, la clave que la empresa ya tenía importada con su XML: documento,
@@ -74,6 +76,7 @@ Arnés temporal (no se sube) con datos ficticios en SQLite, `CaptureQueriesConte
 |---|---|---|
 | Lote de 500 claves | 1.005 consultas, 497 ms | 17 consultas, 88-112 ms |
 | API de recibos por completar (40) | 171 consultas, 160 ms | 9 consultas, 26-56 ms |
+| Recibos vinculados a compras (40, `estado=todas`) | 49 consultas, 90 ms (ya sin el coste de permisos) | 10 consultas, 38 ms |
 | API de lotes (25 por página, 26 lotes) | 38 consultas | 14 consultas |
 | Página de lotes (26 lotes; tope 100) | 77 consultas | 51 consultas (el resto es la plantilla base) |
 | Plan de incorporación de 50 | 407 consultas, 483 ms | 357 consultas, 437 ms |
@@ -98,4 +101,10 @@ pero no el permiso del módulo (`core/security/views/files.py:41`). El nombre al
 aquí porque la regla general la comparten ventas y comprobantes.
 
 ## Pruebas
-(se completa al cerrar)
+- Nuevas: `tests/test_cc_compras.py` (consultas que no crecen con las filas en recibos, recibos vinculados, lote de claves y
+  listado de lotes; capacidades por fila sin alterar las del rol; el Vendedor solo ve lo suyo; aislamiento entre empresas
+  en recibos, documentos vinculados, claves ya importadas y lotes; permiso de la API de claves; resumen del listado igual al
+  del detalle). SQLite y PostgreSQL.
+- Vecinas en SQLite: test_capturas, test_adjuntos, test_importacion_masiva, test_importacion_flujo, test_guarda_importacion,
+  test_b0_contratos, test_recorridos_cierre, test_pestanas_envios_json, test_rutas y las del cierre (ver abajo).
+- PostgreSQL: test_cc_compras, test_zzz_importacion_masiva_concurrencia_pg, test_zz_capturas_concurrencia_pg.
