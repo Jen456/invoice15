@@ -4,6 +4,7 @@ from django.http import HttpResponse
 from django.views.generic import FormView
 
 from core.pos import consultas
+from core.reports import provisional
 from core.reports.forms import ReportForm
 from core.security.mixins import GroupModuleMixin
 
@@ -31,6 +32,9 @@ class CtasCollectReportView(GroupModuleMixin, FormView):
                                                                 or venta.date_joined)
                     item['fecha_emision_efectiva'] = fecha.strftime('%Y-%m-%d')
                     data.append(item)
+            elif action == 'avisos':
+                # Cierre comercial: por qué el resultado con estos filtros es provisional (core/reports/provisional.py).
+                data = provisional.avisos_de_peticion(request)
             else:
                 data['error'] = 'No ha seleccionado ninguna opción'
         except Exception as e:

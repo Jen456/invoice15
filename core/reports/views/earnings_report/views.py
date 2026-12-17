@@ -19,13 +19,14 @@ class EarningsReportView(GroupModuleMixin, FormView):
             if action == 'search_report':
                 data = []
                 product_id = json.loads(request.POST['product_id'])
-                queryset = Product.objects.all()
+                queryset = Product.objects.select_related('category')
                 if len(product_id):
                     queryset = queryset.filter(id__in=product_id)
+                # Solo lo que muestra el reporte: Product.toJSON consulta la promoción tres veces por producto.
                 for i in queryset:
-                    item = i.toJSON()
-                    item['benefit'] =float(i.get_benefit())
-                    data.append(item)
+                    data.append({'id': i.pk, 'name': i.name, 'code': i.code, 'full_name': i.get_full_name(),
+                                 'category': {'id': i.category_id, 'name': i.category.name},
+                                 'price': float(i.price), 'pvp': float(i.pvp), 'benefit': float(i.get_benefit())})
             elif action == 'search_graph':
                 product_id = json.loads(request.POST['product_id'])
                 queryset = Product.objects.all().order_by('name')

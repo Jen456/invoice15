@@ -8,6 +8,7 @@ from django.views.generic import FormView
 from core.pos import consultas
 from core.pos.compras import subtotal_con_signo
 from core.pos.models import Purchase, Sale, Expenses
+from core.reports import provisional
 from core.reports.forms import ReportForm
 from core.security.mixins import GroupModuleMixin
 
@@ -60,6 +61,9 @@ class ResultsReportView(GroupModuleMixin, FormView):
                 data.append({'name': 'Compras', 'y': purchase})
                 data.append({'name': 'Ventas', 'y': sale})
                 data.append({'name': 'Gastos', 'y': expenses})
+            elif action == 'avisos':
+                # Cierre comercial: por qué el resultado con estos filtros es provisional (core/reports/provisional.py).
+                data = provisional.avisos_de_peticion(request, compras=True)
             else:
                 data['error'] = 'No ha seleccionado ninguna opción'
         except Exception as e:
