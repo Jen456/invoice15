@@ -78,14 +78,14 @@ Clave: (a) ya existe y funciona, no se toca; (b) brecha de backend, se hace ahor
   iniciales: el cálculo, la vigencia y la huella no cambian.
 
 ### Guías de remisión
-- La guía nueva trae el transportista (tipo, identificación, razón social) y la placa de la última guía autorizada de la
-  empresa (`guias.transportista_anterior`); se pueden cambiar y se validan igual.
+- La guía nueva trae el transportista (tipo, identificación, razón social) y la placa de la última guía autorizada y no
+  anulada en el SRI de la empresa (`guias.transportista_anterior`); se pueden cambiar y se validan igual.
 
 ## Contratos nuevos para Codex
 
 1. Listados de retenciones, liquidaciones, notas de débito y guías — `GET /comprobantes/{retenciones|liquidaciones|notas-debito|guias}/`
    - Parámetros opcionales: `q` (texto en número, identificación, razón social y documento sustento: `num_doc_sustento` en
-     retenciones y guías, `num_doc_modificado` en notas de débito), `estado` (un código de `INVOICE_STATUS`, o `con_error`
+     retenciones y guías, `num_doc_modificado` en notas de débito; el sustento se encuentra con o sin guiones), `estado` (un código de `INVOICE_STATUS`, o `con_error`
      = devuelto/no autorizado/secuencial ya registrado, o `anulado_sri`), `desde` y `hasta` (AAAA-MM-DD, sobre la fecha
      de registro). Lo inválido se ignora sin error. Siguen los 200 más recientes que cumplen los filtros.
    - Contexto nuevo: `filtros` (`q`, `estado`, `desde`, `hasta` ya validados, fechas como `date`) y `estados_filtro`
@@ -128,8 +128,20 @@ Clave: (a) ya existe y funciona, no se toca; (b) brecha de backend, se hace ahor
 - Nuevas: `tests/test_cc_comprobantes.py` (reenvío por correo sin tocar el SRI; la devuelta no se reenvía y muestra la
   causa; permiso del contador y aislamiento con otra empresa; transportista precargado y aislado; filtros e inválidos;
   consultas constantes en el listado de guías y en el de notas de crédito) y `tests/test_cc_precarga.py` (códigos
-  sugeridos de la última retención al proveedor, con y sin IVA, aislados por empresa). SQLite y PostgreSQL: 9 pasan.
+  sugeridos de la última retención al proveedor, con y sin IVA, aislados por empresa; búsqueda del sustento con y sin
+  guiones). SQLite y PostgreSQL: 10 pasan.
 - Vecinas en SQLite, todas pasan: test_guias, test_notas_debito, test_liquidaciones, test_retenciones,
   test_retencion_sobre_compra, test_retencion_liquidacion_compras, test_emision_sri, test_cxc_notas, test_anulados_sri,
   test_precios_con_iva, test_precios_con_iva_union, test_factura_base, test_puntos_por_usuario, test_regenerar_ride.
 - `manage.py check` sin problemas; `makemigrations --check`: sin cambios (este paquete no añade migraciones).
+
+## Revisión
+
+- Corregido: el filtro de texto no encontraba una retención por su documento sustento tal como lo muestra el listado
+  (`001-001-000000123`), porque se guarda sin guiones; ahora se busca también la forma sin guiones en los campos de
+  sustento (`TestFiltroRetenciones`).
+- Corregido: la precarga del transportista podía tomar una guía anulada en el SRI; ahora solo autorizadas y no anuladas,
+  como la sugerencia de códigos de retención (`TestTransportista`).
+- Comprobado: la medición «antes» del listado de notas de crédito (20 consultas con 1 nota, 46 con 3) se repitió con la
+  vista de `fase/cierre-comercial`; el refactor de `_despues_de_autorizar` conserva el mismo destinatario y orden; no hay
+  cambios en XML, firma, envío al SRI, secuenciales, totales, motor contable ni pilotos.
