@@ -51,11 +51,13 @@ a = ya existe y funciona (no se toca); b = brecha de backend acotada (se hace); 
 - Conciliación documental en la revisión del mes (`core/tributario/revision.py`, `conciliacion`, `ve_importados`): nueva
   categoría `conciliacion` «Comprobantes importados fuera de los libros». Cruza los importados de producción del mes (sin
   descartados ni rechazados por el SRI) con los libros: recibido sin compra, retención recibida sin registrar, factura
-  emitida en otro sistema sin venta (`revisar`); misma compra o venta registrada pero sin vincular (`informativo`); compra
-  vinculada con total distinto (`revisar`). Lo que sigue pendiente en la bandeja de Importación es `informativo` (no se
+  emitida en otro sistema sin venta (`revisar`); misma compra (por número), venta o retención recibida (por clave de
+  acceso, también la registrada a mano) registrada pero sin vincular (`informativo`); compra vinculada con total distinto
+  (`revisar`). Lo que sigue pendiente en la bandeja de Importación es `informativo` (no se
   cuenta dos veces en el inicio contable). Solo con el permiso `view_documentoimportado` y el plan que abre /importacion/.
 - Borradores 104/103 provisionales (`formularios.py`): `provisional` y `motivos_provisional` (comprobantes sin autorizar,
-  compras por completar o sin tarifa y, en el 104, importados fuera de los libros); línea «PROVISIONAL: …» en la fila 2 del
+  compras por completar o sin tarifa y, en el 104, importados fuera de los libros, incluidos los que siguen pendientes en
+  la bandeja de Importación); línea «PROVISIONAL: …» en la fila 2 del
   XLSX. Ningún casillero cambia (prueba que compara los casilleros con y sin el indicador).
 - ATS: `provisional` cuando quedan compras fuera por datos incompletos (`ats.py`).
 - Rendimiento de los libros (`libros.py`): líneas de facturas y notas de crédito y detalles de retenciones precargados
@@ -76,7 +78,8 @@ a = ya existe y funciona (no se toca); b = brecha de backend acotada (se hace); 
 
 - `GET /tributario/api/revision/?mes=AAAA-MM` (permiso `view_revision`, sin cambios): `por_categoria.conciliacion`
   `{nombre, revisar, informativo}` y observaciones con `categoria: "conciliacion"`, `codigo` ∈ `recibido_sin_compra |
-  recibido_sin_vincular | emitido_sin_venta | emitido_sin_vincular | retencion_sin_registrar | importe_distinto`,
+  recibido_sin_vincular | emitido_sin_venta | emitido_sin_vincular | retencion_sin_registrar | retencion_sin_vincular |
+  importe_distinto` (los `*_sin_vincular` son siempre `informativo`),
   `documento: {tipo: "importado", id, numero, url: "/importacion/documentos/<id>/"}`, `fecha`, `importe`. La pantalla ya
   itera las categorías (ancla `#fp-rev-conciliacion`). Igual en `/tributario/api/empresas/` (`por_categoria`).
 - `GET /tributario/api/formularios/?formulario=104|103&mes=` añade `provisional` (bool) y `motivos_provisional`
@@ -96,7 +99,7 @@ Número de consultas, datos ficticios, SQLite (`tests/test_cc_tributario.py`, ve
 | Libro de ventas, 2 / 6 comprobantes | 11 / 15 | 10 / 10 |
 | Libro de retenciones recibidas, 2 / 6 | 5 / 9 | 3 / 3 |
 | Borrador del 104, 2 / 6 facturas con retención | 20 / 28 | 17 / 17 |
-| Conciliación documental, 6 importados | — | ≤ 3 (fijo) |
+| Conciliación documental, 6 importados | — | ≤ 3 (fijo); ≤ 4 si hay retenciones importadas sin vincular |
 
 ## Pendiente real
 
@@ -113,3 +116,20 @@ Nuevas: `tests/test_cc_suscripciones.py`, `tests/test_cc_conciliacion.py`, `test
 `tests/test_zzz_cc_suscripciones_pg.py` (concurrencia en PostgreSQL; `zzz` porque usa transacciones reales que vacían la
 base, como las demás de concurrencia). Ajustada: `tests/test_inicio_contable.py` (el inicio suma la nueva categoría:
 la retención importada aprobada y sin registrar de su fixture).
+
+## Revisión adversarial (corrección directa)
+
+- Corregido (importante): un 07 importado cuya retención se registró a mano en «Retenciones recibidas» con la misma clave
+  salía como `retencion_sin_registrar` para revisar y dejaba el 104 provisional, sin forma de resolverlo desde Importación
+  (la restricción `company + clave_acceso + venta` impide registrarlo otra vez). Ahora es `retencion_sin_vincular`
+  (informativo); si esa retención está anulada vuelve a ser `retencion_sin_registrar`.
+- Corregido (menor): el 104 no se marcaba provisional por los importados del mes que siguen pendientes de revisión en
+  Importación (informativos en la revisión para no contarlos dos veces en el inicio contable), aunque tampoco están en los
+  libros. Ahora cuentan en el motivo `importados_fuera`.
+- Prueba: `tests/test_cc_tributario.py` (`TestConciliacionDeRetenciones`, pendiente en el 104).
+- Revisado sin hallazgos: libros (mismo `impuestos_por_tarifa`, mismo orden de detalles), ATS/104/103 sin cambios de
+  casilleros, `solicitar_factura` y `activar_manual` (bloqueo y comprobación dentro de la transacción), aislamiento y
+  permisos de la conciliación en la API, landing estático.
+- Queda como está (patrón vigente): el resumen del contador (`/tributario/api/empresas/`) calcula cada empresa sin
+  petición, así que cuenta la conciliación aunque el rol de esa empresa no tenga `view_documentoimportado` (igual que los
+  respaldos); solo da el número por categoría, la revisión de la empresa lo filtra por permiso.
