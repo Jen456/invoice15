@@ -106,5 +106,7 @@ aquí porque la regla general la comparten ventas y comprobantes.
   en recibos, documentos vinculados, claves ya importadas y lotes; permiso de la API de claves; resumen del listado igual al
   del detalle). SQLite y PostgreSQL.
 - Vecinas en SQLite: test_capturas, test_adjuntos, test_importacion_masiva, test_importacion_flujo, test_guarda_importacion,
-  test_b0_contratos, test_recorridos_cierre, test_pestanas_envios_json, test_rutas y las del cierre (ver abajo).
+  test_b0_contratos, test_recorridos_cierre, test_pestanas_envios_json, test_rutas, test_frontend_importacion,
+  test_respaldo_exigido, test_importacion_recibidos, test_importacion_verificacion_sri, test_importacion_compras,
+  test_compras_revision. `manage.py check` y `makemigrations --check` sin cambios (no hay migraciones).
 - PostgreSQL: test_cc_compras, test_zzz_importacion_masiva_concurrencia_pg, test_zz_capturas_concurrencia_pg.
