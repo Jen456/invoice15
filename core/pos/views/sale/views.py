@@ -64,11 +64,11 @@ class SaleListView(GroupPermissionMixin, FormView):
                     queryset = queryset.filter(receipt__emission_point_id=request.POST['punto'])
                 memo = {}   # empresa, cliente, numeración y vendedor: su JSON una vez por objeto (models.json_de)
                 paginado = listados.pagina(request, queryset)
-                if paginado is not None:   # paginación opcional: {'filas', 'paginacion'}; sin `pagina`, la lista de siempre
-                    data = {'filas': [i.toJSON(memo) for i in paginado[0]], 'paginacion': paginado[1]}
-                else:
-                    for i in queryset:
-                        data.append(i.toJSON(memo))
+                ventas = list(paginado[0] if paginado is not None else queryset)
+                causas = emision.ultimos_errores(ventas)   # causa del último error de las devueltas o no autorizadas
+                filas = [{**i.toJSON(memo), 'causa_error': causas.get(i.pk, '')} for i in ventas]
+                # paginación opcional: {'filas', 'paginacion'}; sin `pagina`, la lista de siempre
+                data = {'filas': filas, 'paginacion': paginado[1]} if paginado is not None else filas
             elif action == 'search_detail_products':
                 data = []
                 for i in SaleDetail.objects.filter(sale_id=request.POST['id']):

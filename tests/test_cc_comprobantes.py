@@ -1,6 +1,6 @@
 """Cierre comercial, paquete comprobantes: reenvío por correo y causa del error en los listados de comprobantes adicionales,
-filtros de esos listados, precarga del transportista y de los códigos de retención, y consultas del listado de notas de
-crédito. Datos ficticios y SRI simulado (tests/test_emision_sri.SRIFalso)."""
+filtros de esos listados, precarga del transportista y de los códigos de retención, consultas del listado de notas de
+crédito y causa del error en el listado de facturas (recorrido en navegador). Datos ficticios y SRI simulado (tests/test_emision_sri.SRIFalso)."""
 import json
 from datetime import timedelta
 
@@ -160,3 +160,30 @@ class TestListadoNotasCredito:
         nota(DEVUELTA)
         filas, _ = buscar()
         assert [f['causa_error'] for f in filas if f['status']['id'] == emision.DEVUELTA] == ['[35] ARCHIVO NO CUMPLE ESTRUCTURA XML']
+
+
+class TestListadoFacturas:
+    """Recorrido en navegador del cierre: la factura devuelta mostraba solo «Devuelta por el SRI»; su listado trae ahora la
+    causa como el de notas de crédito, con una sola consulta de errores para todas las filas."""
+
+    def test_la_devuelta_trae_su_causa_sin_consultas_por_fila(self, web, empresa, comprador, producto, sri):  # noqa: F811
+        def buscar(**extra):
+            with CaptureQueriesContext(connection) as consultas:
+                filas = web.post('/pos/sale/admin/', {'action': 'search', 'start_date': '', 'end_date': '', **extra}).json()
+            return filas, len(consultas)
+
+        sri.respuestas_autorizacion = ['AUTORIZADO']
+        vender(web, comprador, producto)
+        _, con_una = buscar()
+        sri.respuestas_recepcion = [DEVUELTA]
+        vender(web, comprador, producto)
+        sri.respuestas_autorizacion = ['AUTORIZADO']
+        vender(web, comprador, producto)
+        filas, con_tres = buscar()
+        print(f'\nMEDICION listado de facturas: 1 factura = {con_una} consultas; 3 facturas = {con_tres} consultas')
+        assert con_tres <= con_una + 1   # la consulta de errores, una vez, solo si hay devueltas
+        assert sorted((f['status']['id'], f['causa_error']) for f in filas) == [
+            ('authorized', ''), ('authorized', ''), (emision.DEVUELTA, '[35] ARCHIVO NO CUMPLE ESTRUCTURA XML')]
+        paginado, _ = buscar(pagina='1')
+        assert [f['causa_error'] for f in paginado['filas'] if f['status']['id'] == emision.DEVUELTA] == [
+            '[35] ARCHIVO NO CUMPLE ESTRUCTURA XML']
