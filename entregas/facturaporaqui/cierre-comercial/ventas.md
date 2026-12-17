@@ -1,7 +1,8 @@
 # Cierre comercial · paquete «ventas» (rama `cc/ventas`)
 
 Bitácora del paquete: clientes y proveedores, cotizaciones y facturación (backend). La leen Codex (contratos) y el
-integrador (tabla final). Estado: **en curso**.
+integrador (tabla final). Estado: **cerrado** (sin migraciones; archivo compartido tocado: `core/pos/models.py`, 2 líneas en
+`Product.get_price_promotion`).
 
 ## 1. Lectura inicial (decisión por criterio)
 
@@ -55,20 +56,95 @@ Claves: **a** ya existe y funciona (no se toca) · **b** brecha de backend acota
 
 ## 2. Hecho
 
-(se completa a medida que se cierra cada punto)
+Todas las brechas **b** de la tabla quedaron cerradas; lo marcado **a** no se tocó.
+
+**Clientes y proveedores**
+- Identificación comparada normalizada (con o sin espacios, en cualquier caja) dentro de la empresa activa, por igualdad
+  sobre el índice único (`core/pos/clientes.py` `con_identificacion`, `core/pos/proveedores.py` `con_identificacion`):
+  validación remota y alta de la factura, pantalla de clientes (alta y edición), pantalla de proveedores y alta desde la
+  compra. Editar no choca consigo mismo; la identificación de otra empresa no cuenta. (`d9b8572`)
+- Repetido: la respuesta lleva `codigo` (`cliente_repetido` / `proveedor_repetido`) y `existente`, para que la pantalla
+  ofrezca «usar el existente». La pantalla de clientes ya no muestra el texto de la base de datos; la carrera de dos
+  pestañas (IntegrityError) responde igual. Sin permiso sobre la pantalla no se informa del existente. (`d9b8572`)
+- Defecto encontrado de paso (pérdida de información): el perfil del cliente en el portal (`client/update/profile/`) no
+  recibía su ficha y creaba otro cliente con la identificación vacía; ahora edita la suya y conserva identificación, tipo
+  y envío de factura. (`d9b8572`)
+- Crear cliente desde la cotización: el editor atiende `validate_client` y `create_client` con la misma alta rápida de la
+  factura (movida a `core/pos/clientes.py` `alta_rapida` / `validacion_remota`; la factura responde igual), con permiso
+  `add_client` y solo en la empresa en que se abrió el editor. (`cc9bc7d`)
+- Listado y buscadores de clientes sin consultas por fila (`core/pos/listados.py`). (`901094b`)
+
+**Cotizaciones** — sin cambios en el módulo (todo **a**); solo el buscador de clientes/productos del editor deja de hacer
+consultas por fila y el alta de cliente descrita arriba.
+
+**Facturación**
+- Buscador de productos de la factura y de la cotización, listado de productos y «Facturas emitidas» sin consultas por
+  fila; la respuesta JSON no cambia (`Product.get_price_promotion` usa el precio de la promoción ya anotado). (`901094b`)
+- Sin cambios en totales, IVA, XML, SRI, secuenciales ni en el interior de `core/cobros`.
 
 ## 3. Contratos nuevos para Codex
 
-(pendiente)
+Todos son POST con el `action` indicado sobre rutas que ya existen, con CSRF; la respuesta es JSON. Nada cambia para las
+pantallas que no lean las claves nuevas.
+
+1. **Cliente repetido en la factura** — `/pos/sale/admin/add/` (permiso de la pantalla; alta: además `add_client`).
+   - `action=validate_client`, `pattern=dni`, `parameter=<identificación>` → `{"valid": true}` o
+     `{"valid": false, "message": "...", "codigo": "cliente_repetido", "existente": {<cliente como search_client>}}`.
+   - `action=create_client` (campos del diálogo actual) → el cliente como `search_client`, o
+     `{"error": {"dni": ["..."]}, "codigo": "cliente_repetido", "existente": {...}}`; otros errores `{"error": {campo: [..]}}`.
+   - Pantalla: con `codigo == "cliente_repetido"`, botón «Usar el existente» que selecciona `existente` como cliente.
+2. **Nuevo cliente desde la cotización** — `/proformas/add/` y `/proformas/update/<pk>/` (permiso de la pantalla:
+   `add_proforma` / `change_proforma`; alta: además `add_client`). Hoy no hay botón: lo añade Codex con el diálogo de la
+   factura (`core/pos/templates/sale/admin/_cliente_rapido.html` + `core/pos/static/sale/admin/js/cliente_rapido.js`).
+   - Enviar también `empresa` (la empresa en que se abrió el editor, como el resto de acciones de la pantalla).
+   - `action=validate_client` → igual que en la factura.
+   - `action=create_client` → 200 cliente como `search_client`; 400 `{"error": "Revisa los datos del cliente.",
+     "campos": {campo: [..]}}`; 409 `{"error": "...", "campos": {...}, "codigo": "cliente_repetido", "existente": {...}}`;
+     409 `{"codigo": "sin_empresa"}` (falta `empresa`); 409 `{"codigo": "empresa_cambiada"}` (otra pestaña cambió de
+     empresa); 403 sin `add_client`.
+3. **Cliente repetido en la pantalla de clientes** — `/pos/client/add/`, `/pos/client/update/<pk>/`.
+   - `action=validate_data`, `pattern=dni` → además `{"codigo": "cliente_repetido", "existente": {"id", "text", "url"}}`.
+   - `action=add` / `edit` con identificación repetida → `{"error": {"dni": ["..."]}, "codigo": ..., "existente": ...}`.
+   - Pantalla: enlace «Abrir el existente» a `existente.url`.
+4. **Proveedor repetido** — `/pos/provider/add/`, `/pos/provider/update/<pk>/` (`validate_data`, `pattern=ruc`, y `add` /
+   `edit`) y el alta desde la compra (`create_provider`): además `{"codigo": "proveedor_repetido", "existente":
+   {<proveedor como su buscador>}}`. En la compra, «Usar el existente» lo selecciona como proveedor.
 
 ## 4. Mediciones
 
-(pendiente)
+Consultas SQL por petición, con N filas y con 3N (o 5N) filas; SQLite en memoria, datos ficticios
+(`tests/test_cc_ventas_consultas.py`). «Antes» = el mismo caso sobre `fase/cierre-comercial`.
+
+| Petición | Filas | Antes | Después |
+|---|---|---|---|
+| Listado de clientes (`/pos/client/`, `search`) | 5 → 15 | 22 → 52 | 8 → 8 |
+| Buscador de clientes de la factura | 2 → 10 | 13 → 37 | 8 → 8 |
+| Buscador de clientes de la cotización | 2 → 10 | 11 → 27 | 8 → 8 |
+| Buscador de productos de la factura (término) | 3 → 9 | 19 → 43 | 7 → 7 |
+| Catálogo de productos de la factura (término vacío) | 3 → 9 | 19 → 43 | 7 → 7 |
+| Buscador de productos de la cotización | 3 → 9 | 16 → 34 | 7 → 7 |
+| Listado de productos (`/pos/product/`, `search`) | 3 → 9 | 17 → 41 | 5 → 5 |
+| «Facturas emitidas» (`/pos/sale/admin/`, `search`) | 2 → 6 | 23 → 55 | 9 → 9 |
+| Listado de proveedores | 3 → 9 | 5 → 5 (ya constante) | 5 → 5 |
 
 ## 5. Pendiente real
 
-(pendiente)
+| Punto | Tipo | Motivo |
+|---|---|---|
+| Prefijo `PRO-`, textos «Proforma» en PDF y correo, estado desde el que se convierte, orden del grupo del menú | decisión externa | Decisiones de la propietaria (nota del integrador) |
+| Selector «Incluye / No incluye IVA» | decisión externa | Contradice `CONTRATO-PRECIOS-CON-IVA.md` |
+| Clientes compartidos entre RUC fuera del piloto | decisión externa | Piloto por lista `FPA_CLIENTES_COMPARTIDOS` |
+| Paginación en servidor de clientes, proveedores, productos, «Facturas emitidas» y del catálogo de productos con término vacío | interfaz (Codex) + encargo de volumen | Hoy DataTables pagina en el navegador; ya sin consultas por fila, pero paginar exige cambiar el JS de cada pantalla |
+| Botón «Nuevo cliente» en el editor de cotizaciones y botones «Usar / Abrir el existente» | interfaz (Codex) | El backend ya responde (contratos 1–4) |
+| Interior de los respaldos de cobro | fuera de alcance | `core/cobros` es del paquete inventario-cartera; la factura solo llama a `cobros.registrar_al_emitir` |
 
 ## 6. Pruebas
 
-(pendiente)
+- Nuevas: `tests/test_cc_ventas_consultas.py` (consultas constantes, misma respuesta, aislamiento entre empresas),
+  `tests/test_cc_ventas_duplicados.py` (repetido normalizado en factura, clientes, proveedores y compra; carrera de dos
+  pestañas; edición; otra empresa; sin permiso; perfil del portal), `tests/test_cc_ventas_cliente_en_cotizacion.py`
+  (alta, repetido, campos, validación, permiso `add_client`, otra empresa, empresa en que se abrió, factura sin cambios).
+- Ajustada: `tests/test_revision_flujos.py` (la validación remota ahora además lleva el existente).
+- SQLite: las 3 nuevas y las vecinas de la zona (clientes, clientes compartidos, cotizaciones/proformas, factura base y
+  líneas, alta de producto, auditoría de ventas, compras, proveedores ATS, multiempresa, vistas sin sesión, recorridos,
+  precios con IVA, suscripciones): 466, sin fallos (4 omitidas, propias de PostgreSQL).
