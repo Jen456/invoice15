@@ -3,7 +3,8 @@
 El archivo se escribe fila a fila desde un iterador de la base (lotes de LOTE filas): no se arma en memoria ni pasa por
 el JSON del navegador. La respuesta se consume después de que la vista termina, cuando el middleware ya cerró la
 empresa activa: por eso el generador vuelve a abrir el contexto de la empresa de la petición (contextvar y variables
-RLS de PostgreSQL) mientras lee, y lo cierra al terminar o si se corta la descarga.
+RLS de PostgreSQL) mientras lee, y lo cierra al terminar o si se corta la descarga. Supone WSGI (gunicorn
+config.wsgi): el generador corre en el hilo y el contexto de la petición.
 Formato como los libros del módulo tributario: separador «;», UTF-8 con BOM, importes con punto y 2 decimales, y
 texto protegido contra fórmulas (texto_seguro).
 """

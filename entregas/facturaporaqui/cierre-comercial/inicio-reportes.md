@@ -122,3 +122,5 @@ Las 50 del panel GET son en su mayoría de procesadores de contexto y menú (fue
 - SQLite: nuevas + vecinas (test_resultados_signo_compras, test_panel_empresa_activa, test_seguridad,
   test_sin_empresa_activa, test_suscripciones, test_reportes_declarables, test_escape_listados, test_estaticos_compras,
   test_cuentas_por_pagar, test_compras_antiguas, test_gastos_medio_pago): todas pasan.
+- PostgreSQL: tests/test_cc_inicio.py y tests/test_cc_reportes.py, 22 pasan. `manage.py check` y
+  `makemigrations --check` sin cambios (no hay migraciones en este paquete).
