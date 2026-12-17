@@ -83,15 +83,20 @@ def cargar(productos_ids, hasta):
             _doc('compra', compra.pk, compra.numero_comprobante or f'#{compra.pk}', f'/pos/purchase/complete/{compra.pk}/'),
             (compra.pk, linea.pk), costo=(base / linea.cant).quantize(SEIS),
             observacion=NC_PROVEEDOR if compra.tipo_comprobante == '04' else ''))
+    # Solo las columnas que se leen (only): con miles de líneas, crear cada venta completa (archivos incluidos) era lo
+    # que más tardaba; los movimientos no cambian.
     for linea in (SaleDetail.objects.filter(product_id__in=ids, product__inventoried=True, sale__date_joined__lte=hasta)
-                  .select_related('sale').order_by('sale_id', 'id')):
+                  .select_related('sale').only('product', 'cant', 'sale', 'sale__date_joined', 'sale__voucher_number_full')
+                  .order_by('sale_id', 'id')):
         venta = linea.sale
         movs[linea.product_id].append(_mov(
             'venta', venta.date_joined, linea.product_id, linea.cant,
             _doc('venta', venta.pk, venta.voucher_number_full or f'#{venta.pk}', f'/pos/sale/admin/print/a4/{venta.pk}/'),
             (venta.pk, linea.pk), clave=('venta', linea.pk)))
     for linea in (CreditNoteDetail.objects.filter(product_id__in=ids, product__inventoried=True, credit_note__date_joined__lte=hasta)
-                  .select_related('credit_note').order_by('credit_note_id', 'id')):
+                  .select_related('credit_note').only('product', 'cant', 'sale_detail', 'credit_note', 'credit_note__date_joined',
+                                                      'credit_note__voucher_number_full')
+                  .order_by('credit_note_id', 'id')):
         nota = linea.credit_note
         movs[linea.product_id].append(_mov(
             'devolucion', nota.date_joined, linea.product_id, linea.cant,
