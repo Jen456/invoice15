@@ -28,7 +28,7 @@ from django.forms import ModelForm
 from django.utils import timezone
 
 from core.adjuntos import archivos, servicios as sv
-from core.adjuntos.documentos import DOCUMENTOS, describir, obtener
+from core.adjuntos.documentos import DOCUMENTOS, describir, obtener, obtener_varios
 from core.adjuntos.models import CLASES, FORMATOS, MOTIVO_MAX, NOTA_MAX, Adjunto, Captura
 from core.suscripciones import reglas
 from core.suscripciones.servicios import estado_de_peticion
@@ -92,20 +92,29 @@ def _bloqueo_gasto(request):
     return mensaje_de_bloqueo(estado)
 
 
+def _capacidades_del_rol(request):
+    """Lo que el rol activo puede hacer con las capturas, calculado una vez por petición (el listado lo cruza por fila)."""
+    if not hasattr(request, '_fpa_capacidades_capturas'):
+        codigos = _codigos(request)
+        gestionar = GESTIONAR in codigos
+        bloqueo_gasto = _bloqueo_gasto(request)
+        permisos = {t: sv.permisos(request, t) for t in DOCUMENTOS}
+        request._fpa_capacidades_capturas = {
+            'ver': VER in codigos, 'ver_todas': ve_todas(request), 'registrar': REGISTRAR in codigos, 'gestionar': gestionar,
+            'completar_gasto': gestionar and bloqueo_gasto is None,
+            'registrar_compra': gestionar and 'add_purchase' in codigos and permisos['compra']['bloqueo'] is None,
+            'vincular': {t: gestionar and permisos[t]['subir'] for t in DOCUMENTOS},
+            'descartar': gestionar, 'editar_nota': gestionar or REGISTRAR in codigos,
+            'bloqueos': {'gasto': bloqueo_gasto, 'compra': permisos['compra']['bloqueo'], 'pago': permisos['pago']['bloqueo']},
+        }
+    return request._fpa_capacidades_capturas
+
+
 def capacidades(request, captura=None):
-    """Qué puede hacer el rol activo (con `captura`, ya cruzado con su estado y su autor)."""
-    codigos = _codigos(request)
-    gestionar = GESTIONAR in codigos
-    bloqueo_gasto = _bloqueo_gasto(request)
-    permisos = {t: sv.permisos(request, t) for t in DOCUMENTOS}
-    datos = {
-        'ver': VER in codigos, 'ver_todas': ve_todas(request), 'registrar': REGISTRAR in codigos, 'gestionar': gestionar,
-        'completar_gasto': gestionar and bloqueo_gasto is None,
-        'registrar_compra': gestionar and 'add_purchase' in codigos and permisos['compra']['bloqueo'] is None,
-        'vincular': {t: gestionar and permisos[t]['subir'] for t in DOCUMENTOS},
-        'descartar': gestionar, 'editar_nota': gestionar or REGISTRAR in codigos,
-        'bloqueos': {'gasto': bloqueo_gasto, 'compra': permisos['compra']['bloqueo'], 'pago': permisos['pago']['bloqueo']},
-    }
+    """Qué puede hacer el rol activo (con `captura`, ya cruzado con su estado y su autor). Devuelve siempre una copia."""
+    base = _capacidades_del_rol(request)
+    datos = {**base, 'vincular': dict(base['vincular']), 'bloqueos': dict(base['bloqueos'])}
+    codigos, gestionar = _codigos(request), base['gestionar']
     if captura is not None:
         pendiente = captura.estado == 'pendiente'
         propia = captura.creado_por_id == getattr(request.user, 'pk', None)
@@ -153,7 +162,7 @@ def listar(request, estado='pendiente'):
         consulta = consulta.filter(estado=estado)
     elif estado not in ESTADOS_FILTRO:
         consulta = consulta.filter(estado='pendiente')
-    return list(consulta.order_by('-creado_en', '-id')[:MAX_LISTA])
+    return list(consulta.prefetch_related('adjuntos').order_by('-creado_en', '-id')[:MAX_LISTA])
 
 
 def obtener_visible(request, pk):
@@ -177,12 +186,22 @@ def _local(momento):
     return timezone.localtime(momento).strftime('%Y-%m-%d %H:%M') if momento else ''
 
 
-def _documento(captura):
+def documentos_de(capturas):
+    """Documentos de las capturas completadas o vinculadas de un listado, leídos de una vez (para dict_captura)."""
+    return obtener_varios((c.documento_tipo, c.documento_id) for c in capturas if c.documento_tipo)
+
+
+def _documento(captura, documentos=None):
     if not captura.documento_tipo or captura.documento_id is None:
         return None
     tipo = captura.documento_tipo
     nombre = DOCUMENTOS[tipo].nombre if tipo in DOCUMENTOS else tipo
-    documento = obtener(tipo, captura.documento_id) if tipo in DOCUMENTOS else None
+    if tipo not in DOCUMENTOS:
+        documento = None
+    elif documentos is not None:
+        documento = documentos.get((tipo, captura.documento_id))
+    else:
+        documento = obtener(tipo, captura.documento_id)
     if documento is None:
         return {'tipo': tipo, 'tipo_nombre': nombre, 'id': captura.documento_id, 'titulo': '', 'existe': False, 'url_adjuntos': ''}
     return {'tipo': tipo, 'tipo_nombre': nombre, 'id': documento.pk, 'titulo': describir(tipo, documento)['titulo'], 'existe': True,
@@ -212,7 +231,8 @@ def _mismo_archivo(captura, limite=5):
     return resultado[:limite]
 
 
-def dict_captura(captura, request=None, detalle=False):
+def dict_captura(captura, request=None, detalle=False, documentos=None):
+    """`documentos`: los de documentos_de(listado), para no leer uno por fila."""
     datos = {
         'id': captura.pk, 'numero': f'C-{captura.pk}', 'clave': captura.clave,
         'estado': {'id': captura.estado, 'name': captura.get_estado_display()},
@@ -220,7 +240,7 @@ def dict_captura(captura, request=None, detalle=False):
         'creado_por': _usuario(captura.creado_por), 'creado_en': _local(captura.creado_en),
         'fecha': timezone.localtime(captura.creado_en).date().isoformat(),
         'completado_por': _usuario(captura.completado_por), 'completado_en': _local(captura.completado_en),
-        'motivo': captura.motivo, 'documento': _documento(captura),
+        'motivo': captura.motivo, 'documento': _documento(captura, documentos),
         'adjuntos': [a.pk for a in captura.adjuntos.all()] if captura.pk else [],
     }
     if detalle:

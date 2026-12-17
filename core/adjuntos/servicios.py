@@ -53,8 +53,11 @@ class ErrorAdjunto(Exception):
 # ------------------------------------------------------------------ permisos y plan
 
 def _codigos(request):
-    grupo = get_group(request)
-    return set(grupo.permissions.values_list('codename', flat=True)) if grupo is not None else set()
+    """Permisos del rol activo, leídos una vez por petición (los listados preguntan por cada fila)."""
+    if not hasattr(request, '_fpa_codigos_adjuntos'):
+        grupo = get_group(request)
+        request._fpa_codigos_adjuntos = frozenset(grupo.permissions.values_list('codename', flat=True)) if grupo is not None else frozenset()
+    return request._fpa_codigos_adjuntos
 
 
 def permisos(request, tipo):

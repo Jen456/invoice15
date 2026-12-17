@@ -1,7 +1,8 @@
 """Flujo de importación (siempre dentro de la empresa activa, que decide el servidor por membresía).
 
 1. Importación: crear_lote guarda cada archivo una sola vez por empresa (SHA-256) y crea una entrada por archivo;
-   crear_lote_de_claves crea una entrada por clave de acceso (lista pegada o reporte del portal del SRI: reporte_sri).
+   crear_lote_de_claves crea una entrada por clave de acceso (lista pegada o reporte del portal del SRI: reporte_sri); las
+   claves que la empresa ya tenía importadas quedan como duplicado sin consulta.
 2. Validación: procesar_entrada analiza XML (xml_sri), PDF (ride_pdf → clave → XML del SRI) o una clave (→ XML del SRI).
 3. Verificación: verificar_en_sri compara el documento con lo que el SRI tiene autorizado y guarda el intento (reintentar
    actualiza el mismo documento). Lo que declara el XML, lo que respondió el SRI y la revisión interna son cosas distintas.
@@ -286,8 +287,13 @@ def usar_clave_manual(entrada, usuario, clave):
 def crear_lote_de_claves(company, usuario, lista, origen, reporte=None):
     """Lote con una entrada por clave (`lista`: reporte_sri.Lista). Antes de consultar al SRI rechaza lo que no hace falta
     consultar: claves mal formadas o alteradas, tipos no soportados y filas cuyo receptor (según el reporte) es otra empresa.
-    Las claves repetidas en la misma lista quedan como duplicado sin consulta. El resto queda en cola: procesar_lote las
-    consulta al SRI por partes."""
+    Las claves repetidas en la misma lista quedan como duplicado sin consulta, y también las que la empresa ya tenía
+    importadas con su XML (mismo resultado que daría procesarlas: documento, aviso `ya_importada` y comparación con el
+    reporte). El resto queda en cola: procesar_lote las consulta al SRI por partes.
+
+    Sin consultas por clave: los documentos ya importados se leen en una consulta y las entradas y sus eventos se insertan
+    por lotes (bulk_create con la regla de core/contabilidad/lotes.py: `company` fijada en cada fila con la empresa activa y
+    referencias leídas con `objects`, que filtra por ella; en PostgreSQL la seguridad por filas rechaza cualquier otra)."""
     if origen not in ORIGEN_DOCUMENTO:
         raise ErrorImportacion('Origen del lote no válido.')
     if not lista.filas:
@@ -296,17 +302,23 @@ def crear_lote_de_claves(company, usuario, lista, origen, reporte=None):
     if len(lista.filas) > limites.MAX_CLAVES_POR_LOTE:
         raise ErrorImportacion(f'Un lote admite hasta {limites.MAX_CLAVES_POR_LOTE} claves: divide la lista.')
     ruc = (company.ruc or '').strip()
-    lote = LoteImportacion.objects.create(company=company, usuario=usuario, origen=origen, reporte=reporte, total_archivos=len(lista.filas))
-    evento('lote_creado', f'Lote de {len(lista.filas)} claves ({lote.get_origen_display().lower()})', lote=lote, usuario=usuario,
-           resumen=lista.resumen())
-    vistas = {}
-    for fila in lista.filas:
-        entrada = EntradaLote(company=company, lote=lote, nombre=(fila.clave or fila.texto or f'fila-{fila.orden + 1}')[:255],
-                              tipo='clave', clave=fila.clave, orden=fila.orden, sugerencias=dict(fila.sugerencias),
-                              errores=list(fila.errores), advertencias=list(fila.advertencias))
-        if fila.errores:
-            entrada.estado = 'rechazado'
-        else:
+    importados = {d.clave_acceso: d for d in DocumentoImportado.objects.filter(
+        clave_acceso__in={f.clave for f in lista.filas if f.clave and not f.errores}, estado_procesamiento='procesado')}
+    ahora = timezone.now()
+    with transaction.atomic():
+        lote = LoteImportacion.objects.create(company=company, usuario=usuario, origen=origen, reporte=reporte,
+                                              total_archivos=len(lista.filas))
+        evento('lote_creado', f'Lote de {len(lista.filas)} claves ({lote.get_origen_display().lower()})', lote=lote, usuario=usuario,
+               resumen=lista.resumen())
+        vistas, entradas, eventos = {}, [], []
+        for fila in lista.filas:
+            entrada = EntradaLote(company=company, lote=lote, nombre=(fila.clave or fila.texto or f'fila-{fila.orden + 1}')[:255],
+                                  tipo='clave', clave=fila.clave, orden=fila.orden, sugerencias=dict(fila.sugerencias),
+                                  errores=list(fila.errores), advertencias=list(fila.advertencias))
+            entradas.append(entrada)
+            if fila.errores:
+                entrada.estado = 'rechazado'
+                continue
             datos = clave_acceso.analizar(fila.clave)
             receptor = (fila.sugerencias.get('receptor_identificacion') or '').strip()
             if datos.cod_doc not in SOPORTADOS:
@@ -327,8 +339,17 @@ def crear_lote_de_claves(company, usuario, lista, origen, reporte=None):
                     entrada.advertencias = entrada.advertencias + [{
                         'codigo': 'ambiente_pruebas',
                         'texto': 'Clave del ambiente de PRUEBAS del SRI: se importa para revisarla, pero no sustenta una compra.'}]
-                entrada.estado = 'en_cola'
-        entrada.save()
+                documento = importados.get(fila.clave)
+                if documento is None or documento.ambiente != datos.ambiente:   # misma búsqueda que registrar_clave
+                    entrada.estado = 'en_cola'
+                    continue
+                entrada.documento, entrada.estado, entrada.procesado_en = documento, 'duplicado', ahora
+                entrada.advertencias = entrada.advertencias + [{'codigo': 'ya_importada', 'texto': f'{documento.numero} ya estaba importada.'}]
+                _anotar_comparacion(entrada, documento)
+                eventos.append(EventoImportacion(company=company, tipo='duplicado', documento=documento, lote=lote, usuario=usuario,
+                                                 mensaje=f'{documento.numero} ya estaba importada; no se consulta otra vez.'[:500]))
+        EntradaLote.objects.bulk_create(entradas, batch_size=limites.MAX_CLAVES_POR_LOTE)
+        EventoImportacion.objects.bulk_create(eventos, batch_size=limites.MAX_CLAVES_POR_LOTE)
     return actualizar_estado_lote(lote)
 
 
@@ -372,6 +393,17 @@ def _anotar_comparacion(entrada, documento):
 def reintentables(lote):
     return EntradaLote.objects.filter(lote=lote, estado='pendiente_xml', tipo='clave', documento__estado_procesamiento='pendiente_xml',
                                       documento__estado_verificacion__in=REINTENTABLES).count()
+
+
+def reintentables_por_lote(lote_ids):
+    """{lote_id: reintentables} de varios lotes en una consulta (listado de lotes); mismo criterio que reintentables."""
+    if not lote_ids:
+        return {}
+    from django.db.models import Count
+    return dict(EntradaLote.objects.filter(lote_id__in=lote_ids, estado='pendiente_xml', tipo='clave',
+                                           documento__estado_procesamiento='pendiente_xml',
+                                           documento__estado_verificacion__in=REINTENTABLES)
+                .values_list('lote_id').annotate(n=Count('id')).order_by())
 
 
 def reencolar_pendientes(lote):
@@ -1064,7 +1096,7 @@ def plan_incorporacion(lote, request=None):
     anuncia la suya."""
     from core.contabilidad import historico
     permisos = _permisos(request)
-    entradas = list(lote.entradas.select_related('documento__proveedor').order_by('orden', 'id'))
+    entradas = list(lote.entradas.select_related('documento__proveedor', 'documento__company').order_by('orden', 'id'))
     with historico.lectura_de_lote(lote.company_id, [e.documento for e in entradas]) as corte:
         items = [_plan_documento(e, e.documento, permisos) for e in entradas]
     proveedores = {}

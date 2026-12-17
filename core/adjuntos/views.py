@@ -201,8 +201,10 @@ class CapturasApi(CapturaApiBase):
 
     def get(self, request):
         estado = request.GET.get('estado') or 'pendiente'
+        lista = cp.listar(request, estado)
+        documentos = cp.documentos_de(lista)
         return JsonResponse({'estado': estado if estado in cp.ESTADOS_FILTRO else 'pendiente',
-                             'capturas': [cp.dict_captura(c, request) for c in cp.listar(request, estado)],
+                             'capturas': [cp.dict_captura(c, request, documentos=documentos) for c in lista],
                              'pendientes': cp.contar_pendientes(request), 'capacidades': cp.capacidades(request),
                              'limites': limites(), 'clave_sugerida': cp.clave_sugerida()})
 

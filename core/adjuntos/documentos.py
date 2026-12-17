@@ -36,17 +36,28 @@ TIPOS_EN_COBROS = {'venta': 'Factura emitida', 'cobro': 'Cobro de cuenta por cob
 SIN_COMPROBANTE_ESPERADO = ('', 'efectivo', '01')   # medios que no dejan comprobante bancario
 
 
+def _consulta(tipo):
+    consulta = DOCUMENTOS[tipo].modelo.objects
+    if tipo == 'compra':
+        return consulta.select_related('provider')
+    if tipo == 'gasto':
+        return consulta.select_related('type_expense')
+    return consulta.select_related('debts_pay__purchase__provider')
+
+
 def obtener(tipo, documento_id):
     """Documento de la empresa activa (gestor acotado + RLS) o None."""
-    doc = DOCUMENTOS[tipo]
-    consulta = doc.modelo.objects
-    if tipo == 'compra':
-        consulta = consulta.select_related('provider')
-    elif tipo == 'gasto':
-        consulta = consulta.select_related('type_expense')
-    elif tipo == 'pago':
-        consulta = consulta.select_related('debts_pay__purchase__provider')
-    return consulta.filter(pk=documento_id).first()
+    return _consulta(tipo).filter(pk=documento_id).first()
+
+
+def obtener_varios(pares):
+    """{(tipo, id): documento} de la empresa activa para pares (tipo, id): una consulta por tipo, no una por documento.
+    Los que no existen (o son de otra empresa) no aparecen."""
+    ids = {}
+    for tipo, documento_id in pares:
+        if tipo in DOCUMENTOS and documento_id is not None:
+            ids.setdefault(tipo, set()).add(documento_id)
+    return {(tipo, obj.pk): obj for tipo, grupo in ids.items() for obj in _consulta(tipo).filter(pk__in=grupo)}
 
 
 def _decimal(valor):
