@@ -2,14 +2,13 @@ import json
 from datetime import datetime
 
 from django.contrib.auth.mixins import LoginRequiredMixin
-from django.db.models import Sum, FloatField
-from django.db.models.functions import Coalesce
-from django.http import HttpResponse
+from django.http import HttpResponse, JsonResponse
 from django.views.generic import TemplateView
 
-from core.pos.compras import subtotal_con_signo
-from core.pos.models import Product, Sale, Client, Provider, Category, Purchase
+from core.dashboard import resumen
+from core.pos.models import Product, Sale, Client, Provider, Category
 from core.security.models import Dashboard
+from core.security.session import get_group
 
 
 class DashboardView(LoginRequiredMixin, TemplateView):
@@ -34,19 +33,18 @@ class DashboardView(LoginRequiredMixin, TemplateView):
                 for i in Product.objects.filter(stock__gt=0).order_by('-stock')[0:10]:
                     data.append([i.name, i.stock])
             elif action == 'get_graph_purchase_vs_sale':
-                data = []
-                year = datetime.now().year
-                rows = []
-                for month in range(1, 13):
-                    result = Sale.objects.filter(date_joined__month=month, date_joined__year=year).aggregate(result=Coalesce(Sum('total'), 0.00, output_field=FloatField()))['result']
-                    rows.append(float(result))
-                data.append({'name': 'Ventas', 'data': rows})
-                rows = []
-                for month in range(1, 13):
-                    # la nota de crédito del proveedor (04) resta; las compras sin tipo suman como antes
-                    result = Purchase.objects.filter(date_joined__month=month, date_joined__year=year).aggregate(result=Coalesce(Sum(subtotal_con_signo()), 0.00, output_field=FloatField()))['result']
-                    rows.append(float(result))
-                data.append({'name': 'Compras', 'data': rows})
+                # Ventas autorizadas en producción − sus NC por mes de emisión; 3 consultas agregadas (core/dashboard/resumen.py).
+                anio = request.POST.get('anio') or str(datetime.now().year)
+                if not anio.isdigit() or not 2000 <= int(anio) <= 2100:
+                    return JsonResponse({'error': 'Año no válido'}, status=400)
+                data = resumen.serie_compras_ventas(int(anio))
+            elif action == 'resumen':
+                # Indicadores, pendientes y alertas: cada bloque según el permiso del rol en la empresa activa.
+                group = get_group(request)
+                if group is None:
+                    return JsonResponse({'error': 'Sin permiso'}, status=403)
+                permisos = set(group.permissions.filter(codename__in=resumen.PERMISOS).values_list('codename', flat=True))
+                data = resumen.resumen(permisos, request.company)
             else:
                 data['error'] = 'No ha seleccionado ninguna opción'
         except Exception as e:
@@ -61,5 +59,5 @@ class DashboardView(LoginRequiredMixin, TemplateView):
             context['providers'] = Provider.objects.all().count()
             context['categories'] = Category.objects.filter().count()
             context['products'] = Product.objects.all().count()
-            context['sales'] = Sale.objects.filter().order_by('-id')[0:10]
+            context['sales'] = Sale.objects.select_related('client__user').order_by('-id')[0:10]   # sin consulta por fila
         return context
