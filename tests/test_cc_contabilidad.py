@@ -152,3 +152,37 @@ class TestCobroDeCarteraEnLaBandeja:
         assert aa.leer(client, f'{aa.ASIENTOS}{expediente.pk}/', empresa_b).status_code == 404
         assert aa.confirmar(client, empresa_b, expediente).status_code == 404
         assert aa.reversar(client, empresa_b, expediente.asiento_id).status_code == 404
+
+
+class TestConsultasPorPagina:
+    """Medición reproducible (bitácora, «Mediciones»): el diario y la bandeja de asientos responden con un número de
+    consultas que no crece con los asientos (mayor y balance ya lo vigila tests/test_reportes_contables.py)."""
+
+    def test_diario_y_bandeja_con_5_y_con_120_asientos(self, client, empresa, cuentas):
+        from datetime import date
+
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+        ac.inicio_directo(empresa)
+        aa.entrar(client, empresa)
+
+        def consultas(url, consulta):
+            with CaptureQueriesContext(connection) as capturadas:
+                assert aa.leer(client, url, empresa, consulta).status_code == 200
+            return len(capturadas.captured_queries)
+
+        def medir():
+            return (consultas(aa.DIARIO, 'desde=2026-01-01&hasta=2026-03-31'),
+                    consultas(aa.DIARIO, 'desde=2026-01-01&hasta=2026-03-31&por_pagina=2&pagina=2'),
+                    consultas(aa.ASIENTOS, 'mes=todos'))
+
+        def asientos(n, desde):
+            for i in range(desde, desde + n):
+                ac.contabilizar(empresa, [(cuentas['bancos'], 1 + i % 7, 0), (cuentas['capital'], 0, 1 + i % 7)],
+                                fecha=date(2026, 1 + i % 3, 1 + i % 28))
+                ac.asiento_manual(empresa, [(cuentas['caja'], 2, 0), (cuentas['capital'], 0, 2)],
+                                  fecha=date(2026, 1 + i % 3, 1 + i % 28))
+        asientos(5, 0)
+        con_cinco = medir()
+        asientos(115, 5)
+        assert medir() == con_cinco
