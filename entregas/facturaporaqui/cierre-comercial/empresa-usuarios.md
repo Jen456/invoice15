@@ -54,11 +54,41 @@ d = pendiente real (decisión externa, validación fiscal o módulo inexistente)
 
 ## Hecho
 
-(en curso)
+### Usuarios y permisos (commit 2cd6fcb)
+- A un Propietario solo lo gestiona otro Propietario o la plataforma (`core/tenancy/users.py`: `gestiona_propietarios`,
+  `manageable_members`, `es_propietario_protegido`). Un Administrador ya no puede cambiarle la clave
+  (`reset_password`/`update_password` → 403 con `MENSAJE_PROPIETARIO`), ni abrir o guardar su ficha
+  (`/user/update/<id>/` → 404, sin bajarle el rol ni desactivarlo), ni quitarlo (`/user/delete/<id>/` → error, la
+  membresía queda). El resto de usuarios se gestiona igual que antes.
+- La empresa conserva al menos un Propietario activo (`deja_sin_propietario`): el único Propietario no se baja de rol, no
+  se desactiva y no se quita (tampoco desde la plataforma); con otro Propietario activo sí.
+
+### Rendimiento (commits 0145e0b y 1edc295)
+- Menú del rol (barra lateral, cabecera y tablero): `core/security/models.py` `menu_del_rol` lo arma una vez por
+  petición con dos consultas (antes dos por cada grupo del menú y la lista se pedía varias veces). Mismo contenido y
+  orden (orden, nombre) y mismos módulos ocultos por empresa (`urls_ocultas`).
+- Aviso «Configura tu facturación»: `requisitos_de_emision` lee la secuencia configurada una vez (antes una por rama;
+  mismos mensajes y mismo resultado; no cambia ninguna regla de numeración).
+- «Locales y puntos de emisión» (`puntos.estado`): las secuencias y los puntos activos se leen una vez (antes una
+  consulta por punto y otra por cada Propietario o Administrador).
+
+### Empresa y configuración, acceso, seguridad y multiempresa
+- Sin cambios: lo revisado ya funcionaba (ver «Lectura»).
 
 ## Contratos nuevos para Codex
 
-(ninguno por ahora)
+- `POST /user/` `action=search` (sin cambios en lo existente): cada fila trae además `gestionable` (bool). Con `false`
+  (un Propietario visto por quien no es Propietario) ocultar Editar, Eliminar, Restablecer y Cambiar contraseña: el
+  servidor las rechaza igual.
+- Errores nuevos (texto exacto en `core/tenancy/users.py`):
+  - `POST /user/` `action=reset_password|update_password` sobre un Propietario sin serlo: HTTP 403
+    `{"error": "Solo un Propietario puede cambiar la clave, el rol o el estado de otro Propietario."}`.
+  - `/user/update/<id>/` (GET y POST) y `/user/delete/<id>/` sobre un Propietario sin serlo: 404 (el borrado responde,
+    como siempre, `{"error": ...}` en JSON).
+  - `POST /user/update/<id>/` `action=edit` o `POST /user/delete/<id>/` que dejaría la empresa sin Propietario activo:
+    `{"error": ...}` con `MENSAJE_SIN_PROPIETARIO` («La empresa debe conservar al menos un Propietario activo…»);
+    en la edición llega dentro de los errores del formulario (`__all__`).
+- Permiso: el de siempre (`view_user`, `change_user`, `delete_user` del rol en la empresa activa).
 
 ## Mediciones
 
@@ -67,16 +97,36 @@ autorizado; consultas por petición):
 
 | Petición | Antes | Después |
 |---|---|---|
-| GET /pos/product/ (dueño) | 60 | |
-| GET /dashboard/ (dueño) | 64 | |
-| GET /user/ (dueño) | 60 | |
-| GET /configuracion/puntos/ (dueño) | 109 | |
-| GET /pos/product/ (vendedor) | 36 | |
+| GET /pos/product/ (dueño) | 60 | 25 |
+| GET /dashboard/ (dueño) | 64 | 29 |
+| GET /user/ (dueño) | 60 | 25 |
+| GET /configuracion/puntos/ (dueño) | 109 | 67 |
+| GET /pos/product/ (vendedor) | 36 | 22 |
+
+Medido con `CaptureQueriesContext` (segunda petición, sesión caliente). El menú pasa de unas 28 consultas a 2 en toda
+página con menú; el aviso de configuración, de 10 a 4 cuando falta la numeración. Queda fuera de esta zona y se anota
+para su paquete: `POST /pos/product/ action=search` hace consultas por fila (promociones y categoría; 25 con 5 productos).
+La prueba `tests/test_cc_menu_consultas.py` fija el techo del menú (≤ 6 consultas de menú por página, sin crecer con los
+grupos) y que el contenido y el orden son los de antes.
 
 ## Pendiente real
 
-(se completa al cerrar)
+- Permisos por punto de emisión al consultar (listados acotados a los puntos autorizados del usuario): decisión de la
+  propietaria pendiente (HANDOFF, decisiones de locales y puntos (1)); al emitir ya se valida en el servidor.
+- Borrar desde una empresa a un usuario con registros en otra: requiere la regla en la base para las claves hacia el
+  usuario, con ensayo propio sobre tablas con datos (HANDOFF, pendiente ya documentado).
+- Caducidad del enlace de recuperación de contraseña: hoy es un uuid4 de un solo uso sin vencimiento; ponerle plazo cambia
+  el formato publicado del enlace y la prueba de la pantalla de acceso (`tests/test_login_marca.py`): se deja para
+  decidir con la pantalla.
+- Numeración (FPA_NUMERACION_PILOTO) y diseño de factura (FPA_DISENO_FACTURA_PILOTO): siguen en sus pilotos; abrirlos o
+  mostrar «inicio en 000000001» para series nuevas toca secuenciales (protección fiscal).
+- Simplificación visual de la configuración inicial: interfaz (Codex).
 
 ## Pruebas
 
-(se completa al cerrar)
+- Nuevas: `tests/test_cc_usuarios_propietario.py` (Administrador frente a Propietario, Propietario frente a Propietario,
+  único Propietario, plataforma, aislamiento entre empresas, marca `gestionable`) y `tests/test_cc_menu_consultas.py`
+  (mismo menú que antes para cuatro roles, techo de consultas, aviso de configuración).
+- Vecinas en SQLite: test_multiempresa, test_usuarios_json, test_seguridad, test_puntos_por_usuario,
+  test_configuracion_facturacion, test_numeracion, y las del menú de test_andamiaje_recorrido, test_diseno_factura,
+  test_numeracion y test_capacidades.
