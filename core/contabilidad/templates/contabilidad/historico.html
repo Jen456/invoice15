@@ -1,11 +1,179 @@
 {% extends 'contabilidad/_recorrido.html' %}{% load static %}
 {# Pantalla funcional «Documentos anteriores al corte» del recorrido contable (paquete U6). El diseño lo hace Codex después: campos, rutas, #}
 {# capacidades y mensajes no cambian. Lo compartido (cliente común, CSRF, datos de la página, mensajes) viene de la base. #}
+{# Cuatro partes: el inicio contable (corte y modalidad), los documentos importados anteriores al corte con su destino #}
+{# (GET y POST /contabilidad/api/apertura/historico/…, P11; plan Ilimitado o Multiempresa), la guarda de la importación #}
+{# (POST apertura/guarda-importacion/, P7) y la cobertura de cada mes y ámbito (GET y POST apertura/cobertura/, P3). Los #}
+{# campos de cada formulario se llaman como los lee su API y sus opciones son las del servidor (tests/test_pagina_historico.py). #}
+{# Lo que cambia con los datos (tablas, opciones de destino, candidatos) lo pinta historico.js con lo que responde la API. #}
+{% block fp_css %}<link rel="stylesheet" href="{% static 'contabilidad/css/historico.css' %}">{% endblock %}
 {% block fp_js %}<script src="{% static 'contabilidad/js/historico.js' %}" defer></script>
 {% endblock %}
-{% block fp_intro %}<p class="text-muted">Los comprobantes importados con fecha anterior al corte: su destino (consulta, completar un auxiliar o reconstrucción) y la cobertura de cada mes.</p>{% endblock %}
+{# El estado de la función `historico` (los documentos: P11, plan Ilimitado o Multiempresa) no va arriba sino en su sección: #}
+{# la guarda y la cobertura por mes son de la apertura y funcionan sin ella. Sin JavaScript se lee igual (lo pinta el servidor). #}
+{% block fp_acceso %}{% endblock %}
+{% block fp_intro %}<p class="text-muted">Los comprobantes importados con fecha hasta el corte: su destino (consulta, completar un auxiliar o reconstrucción), sin volver a registrar ventas, compras, cartera ni inventario. Y la cobertura de cada mes: qué está cubierto, con qué fuente y qué falta para darlo por conciliado.</p>{% endblock %}
 {% block fp_contenido %}
   <div id="fpHistorico" data-fp-pantalla="historico">
-    <p class="fp-work-empty" data-fp-esqueleto>Esta pantalla está en construcción.</p>
+    <p class="fp-work-empty" data-fp-cargando role="status">Cargando el inicio contable y la cobertura…</p>
+
+    <section class="fp-work-section" data-fp-inicio aria-labelledby="fpHistoricoInicioTitulo" hidden>
+      <h2 id="fpHistoricoInicioTitulo">Inicio contable</h2>
+      <dl class="fp-historico-datos" data-fp-configuracion></dl>
+      <div class="fp-work-empty" data-fp-sin-inicio hidden></div>
+    </section>
+
+    <section class="fp-work-section" aria-labelledby="fpHistoricoDocumentosTitulo">
+      <h2 id="fpHistoricoDocumentosTitulo" tabindex="-1">Documentos anteriores al corte</h2>
+      <p class="text-muted">Un comprobante importado con fecha hasta el corte no produce efectos por sí solo: se deja como respaldo (consulta), completa y vincula un auxiliar de la apertura o, en la reconstrucción histórica, queda para el registro del período. No crea ventas, compras, cuentas por cobrar o por pagar, asientos ni stock.</p>
+      <div class="alert alert-info" data-fp-documentos-estado role="status"{% if acceso.estado != 'disponible' %} data-fp-acceso="{{ acceso.estado }}"{% else %} hidden{% endif %}>{% if acceso.estado != 'disponible' %}
+        <p class="mb-0">{{ acceso.texto }}</p>
+        {% if acceso.faltan %}<ul class="mb-0 mt-2">{% for f in acceso.faltan %}<li data-falta="{{ f.codigo }}">{% if f.url %}<a href="{{ f.url }}">{{ f.texto }}</a>{% else %}{{ f.texto }}{% endif %}</li>{% endfor %}</ul>{% endif %}
+      {% endif %}</div>
+      <form class="form-inline fp-historico-filtro" data-fp-filtro-documentos novalidate hidden>
+        <label for="fpHistoricoEstado">Mostrar</label>
+        <select id="fpHistoricoEstado" name="estado" class="form-control">
+          <option value="pendiente">Sin destino</option>
+          <option value="destinado">Con destino</option>
+          <option value="todos">Todos</option>
+        </select>
+        <button type="submit" class="btn btn-outline-secondary">Ver</button>
+      </form>
+      <p class="text-muted" data-fp-documentos-resumen role="status" aria-live="polite" hidden></p>
+      <div data-fp-documentos></div>
+      <nav class="fp-work-actions fp-historico-paginas" data-fp-paginacion aria-label="Páginas de documentos" hidden>
+        <button type="button" class="btn btn-outline-secondary" data-fp-anterior>Página anterior</button>
+        <span data-fp-pagina></span>
+        <button type="button" class="btn btn-outline-secondary" data-fp-siguiente>Página siguiente</button>
+      </nav>
+
+      <div class="fp-historico-panel" data-fp-documento tabindex="-1" aria-labelledby="fpHistoricoDocumentoTitulo" hidden>
+        <h3 id="fpHistoricoDocumentoTitulo" data-fp-documento-titulo></h3>
+        <dl class="fp-historico-datos" data-fp-documento-datos></dl>
+        <form class="fp-work-form" data-fp-destino novalidate hidden>
+          <fieldset class="form-group fp-work-wide" data-campo="destino">
+            <legend class="col-form-label">Destino</legend>
+            <div data-fp-destinos></div>
+          </fieldset>
+          <div class="form-group fp-work-wide" data-fp-campo-auxiliar hidden>
+            <label for="fpHistoricoAuxiliar">Auxiliar de la apertura</label>
+            <select id="fpHistoricoAuxiliar" name="auxiliar_id" class="form-control" aria-describedby="fpHistoricoAuxiliarAyuda"></select>
+            <small id="fpHistoricoAuxiliarAyuda" class="form-text text-muted">El vínculo completa solo los datos vacíos del auxiliar (clave de acceso, fecha, total), cada uno con su registro en la historia de la apertura; nunca el saldo.</small>
+          </div>
+          <div class="form-group fp-work-wide" data-fp-campo-coincidencia hidden>
+            <div class="form-check">
+              <input type="checkbox" class="form-check-input" id="fpHistoricoCoincidencia" name="confirmar_coincidencia" value="si">
+              <label class="form-check-label" for="fpHistoricoCoincidencia">Confirmo que este documento es el del auxiliar elegido (coinciden la identificación y el número, no la clave de acceso)</label>
+            </div>
+          </div>
+          <div class="form-group fp-work-wide">
+            <label for="fpHistoricoNota">Nota (opcional)</label>
+            <textarea id="fpHistoricoNota" name="nota" class="form-control" rows="2" maxlength="300"></textarea>
+          </div>
+          <div class="fp-work-wide"><div data-fp-destino-mensaje role="status" aria-live="polite" tabindex="-1" hidden></div></div>
+          <div class="fp-work-actions fp-work-wide">
+            <button type="submit" class="btn btn-primary">Guardar el destino</button>
+          </div>
+        </form>
+        <form class="fp-work-form" data-fp-anular novalidate hidden>
+          <div class="form-group fp-work-wide">
+            <label for="fpHistoricoMotivoAnular">Motivo para anular el vínculo</label>
+            <textarea id="fpHistoricoMotivoAnular" name="motivo" class="form-control" rows="2" maxlength="300" required aria-describedby="fpHistoricoMotivoAnularAyuda"></textarea>
+            <small id="fpHistoricoMotivoAnularAyuda" class="form-text text-muted">Los datos que el vínculo completó en el auxiliar no se borran: el vínculo anulado queda en la historia de la apertura.</small>
+          </div>
+          <div class="fp-work-wide"><div data-fp-anular-mensaje role="status" aria-live="polite" tabindex="-1" hidden></div></div>
+          <div class="fp-work-actions fp-work-wide">
+            <button type="submit" class="btn btn-outline-danger">Anular el vínculo</button>
+          </div>
+        </form>
+        <div class="fp-work-actions">
+          <button type="button" class="btn btn-outline-secondary" data-fp-documento-cerrar>Cerrar</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="fp-work-section" data-fp-guarda-seccion aria-labelledby="fpHistoricoGuardaTitulo" hidden>
+      <h2 id="fpHistoricoGuardaTitulo">Guarda de la importación</h2>
+      <p data-fp-guarda-estado role="status" aria-live="polite"></p>
+      <form class="fp-work-form" data-fp-guarda novalidate hidden>
+        <div class="form-group fp-work-wide">
+          <div class="form-check">
+            <input type="checkbox" class="form-check-input" id="fpHistoricoGuardaActiva" name="activa" value="si">
+            <label class="form-check-label" for="fpHistoricoGuardaActiva">Guarda encendida</label>
+          </div>
+        </div>
+        <div class="form-group fp-work-wide">
+          <label for="fpHistoricoGuardaMotivo">Motivo del cambio</label>
+          <textarea id="fpHistoricoGuardaMotivo" name="motivo" class="form-control" rows="2" maxlength="300" required></textarea>
+        </div>
+        <div class="fp-work-wide"><div data-fp-guarda-mensaje role="status" aria-live="polite" tabindex="-1" hidden></div></div>
+        <div class="fp-work-actions fp-work-wide">
+          <button type="submit" class="btn btn-outline-primary">Guardar la guarda</button>
+        </div>
+      </form>
+    </section>
+
+    <section class="fp-work-section" data-fp-cobertura-seccion aria-labelledby="fpHistoricoCoberturaTitulo">
+      <h2 id="fpHistoricoCoberturaTitulo" tabindex="-1">Cobertura por mes</h2>
+      <p class="text-muted">Desde el primer mes de la contabilidad, lo declarado de cada ámbito (contabilidad, documentos, cartera, inventario y bancos), con su fuente, lo registrado en el mes y lo que hoy impide darlo por conciliado. Un mes sin declarar queda sin cobertura: no se supone completo.</p>
+      <form class="form-inline fp-historico-anio" data-fp-anio novalidate>
+        <label for="fpHistoricoAnio">Año</label>
+        <input type="number" id="fpHistoricoAnio" name="anio" class="form-control" min="2000" max="2100" step="1" inputmode="numeric">
+        <button type="submit" class="btn btn-outline-secondary">Ver el año</button>
+      </form>
+      <div data-fp-ambitos hidden></div>
+      <p class="fp-historico-sin-cobertura" data-fp-sin-cobertura role="status" hidden></p>
+      <div class="fp-work-empty" data-fp-meses-vacio hidden></div>
+      <div data-fp-meses></div>
+
+      <div class="fp-historico-panel" data-fp-mes tabindex="-1" aria-labelledby="fpHistoricoMesTitulo" hidden>
+        <h3 id="fpHistoricoMesTitulo" data-fp-mes-titulo></h3>
+        <dl class="fp-historico-datos" data-fp-mes-datos></dl>
+        <h4 class="h6">Lo registrado en el mes</h4>
+        <ul class="fp-historico-hechos" data-fp-mes-hechos></ul>
+        <div class="alert alert-warning" data-fp-mes-contradicen role="status" hidden></div>
+        <p class="text-muted" data-fp-mes-lectura hidden></p>
+        <form class="fp-work-form" data-fp-declarar novalidate hidden>
+          <input type="hidden" name="mes">
+          <input type="hidden" name="ambito">
+          <input type="hidden" name="version">
+          <div class="form-group">
+            <label for="fpHistoricoDeclararEstado">Estado</label>
+            <select id="fpHistoricoDeclararEstado" name="estado" class="form-control">
+              <option value="pendiente">Pendiente</option>
+              <option value="parcial">Parcial</option>
+              <option value="conciliada">Conciliada</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="fpHistoricoDeclararFuente">Fuente</label>
+            <select id="fpHistoricoDeclararFuente" name="fuente_tipo" class="form-control">
+              <option value="">Elige la fuente</option>
+              <option value="aplicacion">La aplicación</option>
+              <option value="asientos_importados">Asientos importados</option>
+              <option value="asientos_manuales">Asientos manuales</option>
+              <option value="documentos_importados">Documentos importados</option>
+              <option value="otra">Otra</option>
+            </select>
+          </div>
+          <div class="form-group fp-work-wide">
+            <label for="fpHistoricoDeclararDetalle">Detalle de la fuente (opcional)</label>
+            <input type="text" id="fpHistoricoDeclararDetalle" name="fuente" class="form-control" maxlength="200">
+          </div>
+          <div class="form-group fp-work-wide">
+            <label for="fpHistoricoDeclararCausas">Causas (opcional, una por línea)</label>
+            <textarea id="fpHistoricoDeclararCausas" name="causas" class="form-control" rows="3" aria-describedby="fpHistoricoDeclararCausasAyuda"></textarea>
+            <small id="fpHistoricoDeclararCausasAyuda" class="form-text text-muted">Por qué el mes queda pendiente o parcial: hasta 20 líneas de hasta 200 caracteres.</small>
+          </div>
+          <div class="fp-work-wide"><div data-fp-declarar-mensaje role="status" aria-live="polite" tabindex="-1" hidden></div></div>
+          <div class="fp-work-actions fp-work-wide">
+            <button type="submit" class="btn btn-primary">Guardar la cobertura</button>
+          </div>
+        </form>
+        <div class="fp-work-actions">
+          <button type="button" class="btn btn-outline-secondary" data-fp-mes-cerrar>Cerrar</button>
+        </div>
+      </div>
+    </section>
   </div>
 {% endblock %}
