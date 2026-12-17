@@ -4,6 +4,7 @@ from django.http import HttpResponse
 from django.urls import reverse_lazy
 from django.views.generic import TemplateView, CreateView, UpdateView, DeleteView
 
+from core.pos import proveedores
 from core.pos.forms import Provider, ProviderForm
 from core.pos.utilities.sri import SRI
 from core.security.mixins import GroupPermissionMixin
@@ -55,7 +56,9 @@ class ProviderCreateView(GroupPermissionMixin, CreateView):
                 if pattern == 'name':
                     data['valid'] = not queryset.filter(name__iexact=parameter).exists()
                 elif pattern == 'ruc':
-                    data['valid'] = not queryset.filter(ruc=parameter).exists()
+                    existente = proveedores.con_identificacion(parameter)
+                    data['valid'] = existente is None
+                    data.update(proveedores.aviso_repetido(existente))   # «usar el existente»
                 elif pattern == 'mobile':
                     data['valid'] = not queryset.filter(mobile=parameter).exists()
                 elif pattern == 'email':
@@ -104,7 +107,9 @@ class ProviderUpdateView(GroupPermissionMixin, UpdateView):
                 if pattern == 'name':
                     data['valid'] = not queryset.filter(name__iexact=parameter).exists()
                 elif pattern == 'ruc':
-                    data['valid'] = not queryset.filter(ruc=parameter).exists()
+                    existente = proveedores.con_identificacion(parameter, excluir=self.object.id)
+                    data['valid'] = existente is None
+                    data.update(proveedores.aviso_repetido(existente))   # «usar el existente»
                 elif pattern == 'mobile':
                     data['valid'] = not queryset.filter(mobile=parameter).exists()
                 elif pattern == 'email':

@@ -21,7 +21,7 @@ from core.cobros import servicios as cobros
 from core.configuracion import puntos as pt
 from core.configuracion.servicios import requisitos_de_emision, secuencia_configurada
 from core.pos import emision, lineas_venta, listados
-from core.pos import clientes_compartidos
+from core.pos import clientes, clientes_compartidos
 from core.pos.clientes import consumidor_final, unir_correos, usuario_de_cliente
 from core.pos.notas_credito import crear as crear_nota_credito, es_consumidor_final
 from core.pos.utilities import printer
@@ -357,9 +357,11 @@ class SaleCreateView(GroupPermissionMixin, CreateView):
                 parameter = request.POST['parameter'].strip()
                 queryset = Client.objects.all()
                 if pattern == 'dni':
-                    data['valid'] = not queryset.filter(dni=parameter).exists()
+                    existente = clientes.con_identificacion(parameter)
+                    data['valid'] = existente is None
                     if not data['valid']:
                         data['message'] = CLIENTE_REPETIDO   # el validador del diálogo muestra el mensaje del servidor
+                        data.update(clientes.aviso_repetido(existente, fila=True))   # «usar el existente»
                 elif pattern == 'mobile':
                     data['valid'] = not queryset.filter(mobile=parameter).exists()
                 elif pattern == 'email':
@@ -379,11 +381,15 @@ class SaleCreateView(GroupPermissionMixin, CreateView):
                             form_client.save()
                             clientes_compartidos.propagar(form_client)
                     except IntegrityError:   # misma identificación guardada en otra pestaña: mensaje junto al campo
-                        data['error'] = {'dni': ['Ya existe un cliente con esta identificación. Puedes buscarlo aquí.']}
+                        data['error'] = {'dni': [CLIENTE_REPETIDO]}
+                        data.update(clientes.aviso_repetido(clientes.con_identificacion(form2.cleaned_data['dni']), fila=True))
                     else:
                         data = Client.objects.get(pk=form_client.id).toJSON()
                 else:
                     data['error'] = {**form1.errors, **form2.errors}   # los de los dos formularios a la vez
+                    if form2.repetido is not None:   # ya es cliente de la empresa: la pantalla ofrece usarlo
+                        data['error']['dni'] = [CLIENTE_REPETIDO]
+                        data.update(clientes.aviso_repetido(form2.repetido, fila=True))
             else:
                 data['error'] = 'No ha seleccionado ninguna opción'
         except Exception as e:

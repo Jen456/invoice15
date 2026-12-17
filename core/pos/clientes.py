@@ -19,6 +19,8 @@ CONSUMIDOR_FINAL = '9999999999999'
 # Pasaporte e identificación del exterior: hasta 20 caracteres como en el XML del SRI (identificacionComprador),
 # p. ej. el RUC panameño 155652251-2-2017 DV7.
 EXTRANJERA = re.compile(r'[A-Z0-9][A-Z0-9 -]{1,18}[A-Z0-9]')
+REPETIDO = 'Ya existe un cliente con esta identificación en tu empresa.'
+CODIGO_REPETIDO = 'cliente_repetido'
 
 
 def validar_identificacion(tipo, numero):
@@ -39,6 +41,43 @@ def validar_identificacion(tipo, numero):
     if tipo and tipo != '07' and numero == CONSUMIDOR_FINAL:
         errores.append(('identification_type', 'El 9999999999999 solo se usa con «Venta a consumidor final».'))
     return numero, errores
+
+
+def formas_de_identificacion(numero):
+    """Las dos formas en que validar_identificacion guarda un número: sin espacios, o con uno solo entre palabras."""
+    texto = (numero or '').upper()
+    return {re.sub(r'\s', '', texto), ' '.join(texto.split())} - {''}
+
+
+def con_identificacion(numero, excluir=None):
+    """Cliente de la empresa activa con esa identificación, se escriba con o sin espacios y en cualquier caja, o None.
+
+    Por igualdad sobre (empresa, identificación), que es el índice único: no recorre la lista de clientes.
+    """
+    from core.pos.models import Client
+    formas = formas_de_identificacion(numero)
+    return Client.objects.select_related('user').filter(dni__in=formas).exclude(pk=excluir).first() if formas else None
+
+
+def aviso_repetido(cliente, fila=False):
+    """Claves que se añaden a la respuesta cuando la identificación ya es de `cliente`: la pantalla ofrece usarlo.
+
+    `fila=True` (factura y cotización, donde el usuario ya busca clientes): el mismo objeto que da `search_client`.
+    Si no (pantalla de clientes): solo lo necesario para abrirlo.
+    """
+    if cliente is None:
+        return {}
+    existente = cliente.toJSON() if fila else {'id': cliente.pk, 'text': cliente.get_full_name(),
+                                               'url': f'/pos/client/update/{cliente.pk}/'}
+    return {'codigo': CODIGO_REPETIDO, 'existente': existente}
+
+
+def error_de_unicidad(numero, error, excluir=None):
+    """Respuesta de un guardado que chocó con la base (otra pestaña guardó a la vez): el cliente que ya existe, si lo hay."""
+    existente = con_identificacion(numero, excluir)
+    if existente is None:
+        return {'error': str(error)}
+    return {'error': {'dni': [REPETIDO]}, **aviso_repetido(existente)}
 
 
 def separar_correos(*textos):

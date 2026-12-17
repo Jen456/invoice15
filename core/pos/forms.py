@@ -2,7 +2,9 @@ from django import forms
 from django.db import IntegrityError
 
 from .models import *
+from core.pos import clientes, proveedores
 from core.pos.clientes import correo_valido, separar_correos, validar_identificacion
+from core.tenancy.context import current_company_id
 
 
 class ProviderForm(forms.ModelForm):
@@ -54,6 +56,7 @@ class ProviderForm(forms.ModelForm):
                 self.add_error(campo, mensaje)
         if 'ruc' in datos:
             datos['ruc'] = numero
+        self.numero = numero   # para ofrecer «usar el existente» si ya es de otro proveedor (save)
         repetidos = {'name': 'Ya existe un proveedor con esta razón social en tu empresa.',
                      'ruc': 'Ya existe un proveedor con esta identificación en tu empresa.',
                      'mobile': 'Ya existe un proveedor con este celular en tu empresa.',
@@ -80,8 +83,10 @@ class ProviderForm(forms.ModelForm):
                 data['advertencias'] = self.advertencias
             else:
                 data['error'] = self.errors
+                data.update(proveedores.aviso_repetido(proveedores.con_identificacion(self.numero, self.instance.pk)))
         except IntegrityError:   # otra pestaña lo guardó a la vez
             data['error'] = 'Ya existe un proveedor con esa razón social, identificación, celular o correo en tu empresa.'
+            data.update(proveedores.aviso_repetido(proveedores.con_identificacion(self.numero, self.instance.pk)))
         except Exception as e:
             data['error'] = str(e)
         return data
@@ -336,6 +341,7 @@ class IdentificacionField(forms.CharField):
 class ClientForm(forms.ModelForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self.repetido = None   # el cliente de la empresa que ya tiene esa identificación (clean)
 
     def clean_extra_emails(self):
         correos = separar_correos(self.cleaned_data.get('extra_emails'))
@@ -353,6 +359,12 @@ class ClientForm(forms.ModelForm):
         dni, errores = validar_identificacion(datos.get('identification_type'), datos.get('dni'))
         for campo, mensaje in errores:
             self.add_error(campo, mensaje)
+        # Una identificación por empresa: mensaje claro en vez del error de la base. Sin empresa activa (el formulario
+        # usado solo para validar) no hay con quién compararla.
+        if not errores and 'dni' not in self.errors and current_company_id() is not None:
+            self.repetido = clientes.con_identificacion(dni, excluir=self.instance.pk)
+            if self.repetido is not None:
+                self.add_error('dni', clientes.REPETIDO)
         datos['dni'] = dni
         return datos
 
