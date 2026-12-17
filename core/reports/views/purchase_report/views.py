@@ -5,6 +5,7 @@ from django.views.generic import FormView
 
 from core.pos import compras
 from core.pos.models import Purchase
+from core.reports import provisional
 from core.reports.forms import ReportForm
 from core.security.mixins import GroupModuleMixin
 
@@ -29,6 +30,9 @@ class PurchaseReportView(GroupModuleMixin, FormView):
                 data = [compra.toJSON() for compra in self.compras_filtradas().order_by('date_joined', 'id')]
             elif action == 'totales':
                 data = compras.totales_listado(self.compras_filtradas())
+            elif action == 'avisos':
+                # Cierre comercial: por qué el resultado con estos filtros es provisional (core/reports/provisional.py).
+                data = provisional.resultado(provisional.motivos_compras(self.compras_filtradas()))
             else:
                 data['error'] = 'No ha seleccionado ninguna opción'
         except Exception as e:

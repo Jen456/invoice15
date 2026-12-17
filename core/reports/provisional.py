@@ -43,15 +43,16 @@ def motivos_ventas(desde=None, hasta=None):
     return motivos
 
 
-def motivos_compras(desde=None, hasta=None):
-    from core.pos.models import Purchase
-    compras = Purchase.objects.filter(datos_incompletos=True)
-    if desde and hasta:
-        compras = compras.filter(date_joined__range=[desde, hasta])
-    cantidad = compras.count()
+def motivos_compras(compras):
+    """Motivos de un queryset de compras ya filtrado por el reporte (fecha de registro o de emisión)."""
+    cantidad = compras.filter(datos_incompletos=True).count()
     if not cantidad:
         return []
     return [_motivo('compras_incompletas', 'Hay compras del periodo con datos incompletos para el ATS.', cantidad)]
+
+
+def resultado(lista):
+    return {'provisional': bool(lista), 'motivos': lista}
 
 
 def motivos(alcance='declarables', desde=None, hasta=None, ventas=True, compras=False):
@@ -64,9 +65,13 @@ def motivos(alcance='declarables', desde=None, hasta=None, ventas=True, compras=
             lista.append(_motivo('alcance', f'Alcance «{dict(consultas.ALCANCES)[alcance]}»: no sirve para declarar.'))
         if alcance in ('declarables', 'todos'):
             lista += motivos_ventas(desde, hasta)
-    if compras:
-        lista += motivos_compras(desde, hasta)
-    return {'provisional': bool(lista), 'motivos': lista}
+    if compras:   # Resultados filtra las compras por fecha de registro
+        from core.pos.models import Purchase
+        filtradas = Purchase.objects.all()
+        if desde and hasta:
+            filtradas = filtradas.filter(date_joined__range=[desde, hasta])
+        lista += motivos_compras(filtradas)
+    return resultado(lista)
 
 
 def avisos_de_peticion(request, ventas=True, compras=False):
