@@ -747,10 +747,18 @@ def editar(request, pk, datos):
     """PATCH /contabilidad/api/apertura/<id>/ (solo borrador): `{version, fecha_corte?, historial_hasta?, fuente?,
     fuente_detalle?, resultado_ejercicio?, resultado_acumulado?, inventario_modo?, ambitos_no_aplican?}`. Mover el corte
     cambia la configuración: entonces toma antes el candado. Devuelve `(apertura, inicio)`. Si nada cambia, no sube la
-    versión ni deja registro."""
+    versión ni deja registro.
+
+    En una apertura que sustituye a otra (Parte E, trampa T2) el corte nuevo se guarda solo en la apertura y llega a la
+    configuración al confirmarla (`_sincronizar_inicio`): sin el candado y sin tocar el inicio contable, que sigue siendo
+    el de la vigente; solo cambia el corte (apertura_cambios.corte_de_la_sustituta: `historial_hasta` es 400 y un corte
+    sobre asientos o aplicaciones, 409 `rango_solapado`)."""
     api.exigir_permiso(request, PREPARAR)
     toca_configuracion = 'fecha_corte' in datos or 'historial_hasta' in datos
-    with (inicio_contable.libro() if toca_configuracion else _sin_candado()) as inicio:
+    # `sustituye` no cambia después de crear la apertura: se lee sin bloquear, antes de decidir si se toma el candado.
+    sustituta = (toca_configuracion and _entero(pk) is not None
+                 and Apertura.objects.filter(pk=pk, sustituye__isnull=False).exists())
+    with (inicio_contable.libro() if toca_configuracion and not sustituta else _sin_candado()) as inicio:
         apertura = obtener(pk, bloqueada=True)
         errores = api.Errores()
         version = _version(datos, errores)
@@ -758,16 +766,21 @@ def editar(request, pk, datos):
             raise _error('version', 409, apertura=dict_apertura(apertura))
         if apertura.estado != BORRADOR:
             raise rechazo_de_estado(apertura, [BORRADOR])
-        config = inicio_contable.cambiar(inicio, datos, errores) if toca_configuracion else None
-        if config is not None and all(getattr(inicio, c) == config[c] for c in inicio_contable.CAMPOS):
-            config = None   # el mismo corte: no hay nada que comprobar ni que guardar
-        if config is not None:
-            inicio_contable.exigir_configurable(inicio, config)
+        if sustituta:
+            from core.contabilidad import apertura_cambios   # usa este módulo: se importa al usarlo
+            config = apertura_cambios.corte_de_la_sustituta(inicio, apertura, datos, errores)
+        else:
+            config = inicio_contable.cambiar(inicio, datos, errores) if toca_configuracion else None
+            if config is not None and all(getattr(inicio, c) == config[c] for c in inicio_contable.CAMPOS):
+                config = None   # el mismo corte: no hay nada que comprobar ni que guardar
+            if config is not None:
+                inicio_contable.exigir_configurable(inicio, config)
         cambios = _cambios(apertura, datos, errores)
         errores.comprobar()
         if config is not None:
             cambios['fecha_corte'] = config['fecha_corte']
-            inicio_contable.guardar(request, inicio, config, apertura=apertura)
+            if not sustituta:
+                inicio_contable.guardar(request, inicio, config, apertura=apertura)
         cambios = {c: v for c, v in cambios.items() if getattr(apertura, c) != v}
         if cambios:
             antes = {c: getattr(apertura, c) for c in cambios}
