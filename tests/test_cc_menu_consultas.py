@@ -11,6 +11,7 @@ from django.test.utils import CaptureQueriesContext
 from core.configuracion import servicios as sv
 from core.configuracion.numeracion import URL as URL_NUMERACION
 from core.security.models import Module, ModuleType, menu_del_rol, urls_ocultas
+from core.tenancy.context import company_context
 from core.tenancy.models import ROLE_ADMIN, ROLE_OWNER, ROLE_READONLY, ROLE_SELLER
 from tests import helpers
 
@@ -60,7 +61,7 @@ def test_el_menu_se_arma_una_vez_por_peticion(client, admin, empresa):
 
 def test_aviso_de_configuracion_lee_la_secuencia_una_vez(empresa):
     helpers.configurar_facturacion(empresa)
-    with CaptureQueriesContext(connection) as ctx:
+    with company_context(empresa), CaptureQueriesContext(connection) as ctx:   # en PostgreSQL, con su seguridad por filas
         faltan = sv.requisitos_de_emision(empresa, sv.RETENCION, False)   # retención sin numeración configurada
     assert [(f['codigo'], f['paso']) for f in faltan] == [('secuencia', 'otros')]
     assert sum('pos_billingsetup' in q['sql'] for q in ctx.captured_queries) <= 2
