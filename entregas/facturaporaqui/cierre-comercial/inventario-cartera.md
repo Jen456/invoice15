@@ -126,3 +126,19 @@ Bitácora breve. Decisiones: (a) ya existe y funciona, no se toca; (b) brecha de
   (depende de `pos/0038_identidad_establecimiento`).
 - Archivo compartido tocado: `core/pos/models.py` (CreditNote.delete, campo y única de PaymentsDebtsPay, índices de
   CtasCollect y DebtsPay).
+
+## Revisión (lectura adversarial del cambio completo)
+
+- Sin huecos de permiso ni de aislamiento: las acciones nuevas viven en vistas con `permission_required` (`view_ctas_collect`,
+  `view_debts_pay`) y consultan con el gestor de la empresa activa; la clave del pago se busca solo en la empresa activa.
+  Nada fiscal ni de pilotos cambió. La migración es aditiva y reversible (campo nulo, única parcial e índices parciales).
+- Precisión sobre las pruebas del borrado de la nota de crédito: las dos pruebas secuenciales de SQLite (doble clic en la
+  vista e instancia vieja) son de regresión, el código anterior también las pasaba porque el segundo borrado ya no encuentra
+  la nota ni sus líneas. La carrera real (dos peticiones que leen las líneas antes de que la otra borre) solo la demuestra
+  `test_zz_cc_inventario_cartera_pg.py::test_a`, con bloqueo real en PostgreSQL. La de «fallo a mitad» sí distingue.
+- Pruebas reforzadas: el aislamiento del resumen de vencimientos de CxP era vacío (la empresa A no tenía cuentas por pagar)
+  y no había prueba de permiso para `/pos/debts/pay/` `action=vencimientos`; ahora la empresa A tiene una deuda que ve y la
+  empresa B no, y el usuario sin permiso de ver recibe 403 o redirección en los dos listados.
+- Fuera de este paquete (ya existía, no se cambió): borrar una nota de crédito no emitida resta su devolución con `F()`
+  sin tope, así que el stock puede quedar negativo si las unidades ya se vendieron; el ajuste de stock fija un valor
+  absoluto. Decidir si el borrado debe impedirse en ese caso es una regla de negocio pendiente.

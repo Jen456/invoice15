@@ -188,17 +188,19 @@ class TestVencimientos:
         assert sorted(f['dias_vencido'] for f in filas) == [0, 0, 0, 10, 45, 100]   # la pagada no cuenta como vencida
         assert tramos(web.post('/pos/ctas/collect/', {'action': 'vencimientos'}).json())['mas_90'] == (1, '23.00')
 
-    def test_otra_empresa_no_suma(self, client, empresa, empresa_b, cartera):  # noqa: F811
+    def test_otra_empresa_no_suma(self, client, empresa, empresa_b, cartera, deuda):  # noqa: F811
+        assert en(empresa, cxp.vencimientos)['total'] == {'cuentas': 1, 'saldo': '115.00'}   # la empresa sí la ve
         dueno_b = helpers.crear_usuario('dueno.b.venc', empresa_b, ROLE_OWNER)
         resumen = sesion(client, empresa_b, dueno_b).post('/pos/ctas/collect/', {'action': 'vencimientos'}).json()
         assert resumen['total'] == {'cuentas': 0, 'saldo': '0.00'}
         assert sesion(client, empresa_b, dueno_b).post('/pos/debts/pay/', {'action': 'vencimientos'}).json()['total'] == {
             'cuentas': 0, 'saldo': '0.00'}
 
-    def test_sin_permiso_de_ver(self, client, empresa, cartera):  # noqa: F811
-        cliente = helpers.crear_usuario('cliente.venc', empresa, ROLE_CLIENT)
-        respuesta = sesion(client, empresa, cliente).post('/pos/ctas/collect/', {'action': 'vencimientos'})
-        assert respuesta.status_code in (302, 403) and b'tramos' not in respuesta.content
+    def test_sin_permiso_de_ver(self, client, empresa, cartera, deuda):  # noqa: F811
+        cliente = sesion(client, empresa, helpers.crear_usuario('cliente.venc', empresa, ROLE_CLIENT))
+        for url in ('/pos/ctas/collect/', '/pos/debts/pay/'):
+            respuesta = cliente.post(url, {'action': 'vencimientos'})
+            assert respuesta.status_code in (302, 403) and b'tramos' not in respuesta.content
 
     def test_cxp_por_antiguedad_y_saldo_a_favor_fuera(self, web, empresa, dueno, proveedor):  # noqa: F811
         al_dia, vencida, a_favor = (compra_a_credito(empresa, dueno, proveedor) for _ in range(3))
