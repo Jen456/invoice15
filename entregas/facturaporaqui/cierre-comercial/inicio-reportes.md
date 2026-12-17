@@ -77,6 +77,9 @@ Todas las acciones POST llevan CSRF, como las existentes. Importes como texto co
       {"codigo": "firma_por_vencer", "nivel": "aviso", "texto", "vence", "dias"},           // add_sale o change_company
       {"codigo": "firma_no_utilizable", "nivel": "error", "texto", "vence": null, "dias": null}]}
    ```
+   `firma_no_utilizable` lleva `vence` y `dias` (negativos) cuando la firma venció mientras su fecha seguía en caché.
+   `por_cobrar` y `por_pagar` suman todas las cuentas abiertas, como la pantalla a la que enlazan (incluidas las de
+   ventas de pruebas o sin autorizar); no son el reporte de CxC con alcance «declarables».
    Un bloque sin permiso no aparece; pendientes y alertas sin casos se omiten. Error interno: `{"error": "..."}`.
 2. `POST /dashboard/` `action=get_graph_purchase_vs_sale` — nuevo parámetro opcional `anio` (AAAA, 2000–2100; por
    defecto el actual). Misma respuesta `[{"name": "Ventas", "data": [12]}, {"name": "Compras", "data": [12]}]`;
@@ -86,10 +89,11 @@ Todas las acciones POST llevan CSRF, como las existentes. Importes como texto co
    `end_date`, `fecha` (registro|emision). Permiso: el del reporte. Respuesta
    `{"provisional": bool, "motivos": [{"codigo", "texto", "cantidad"}]}`; códigos `alcance`, `pendientes_sri`,
    `fecha_incompleta`, `compras_incompletas`. Alcance inválido: `{"error": "Elige qué comprobantes mostrar."}`.
+   `pendientes_sri` y `fecha_incompleta` cuentan las facturas por su fecha efectiva de emisión (la del reporte).
 4. `GET /reports/sale/?exportar=csv&start_date=AAAA-MM-DD&end_date=AAAA-MM-DD&alcance=declarables` — descarga
    `ventas_<alcance>.csv` (columnas: Número, Fecha de emisión, Origen de la fecha, Cliente, Identificación, Subtotal 0%,
    Subtotal con IVA, Descuento, IVA, Total, Estado SRI, Ambiente, Clave de acceso). Sin permiso del reporte: redirección
-   como la página; alcance inválido: 400 JSON. Un enlace basta (no hace falta JS).
+   como la página; alcance o fecha no válidos: 400 JSON. Un enlace basta (no hace falta JS).
 5. `POST /reports/earnings/` `search_report`: cada fila es ahora `{"id", "name", "code", "full_name",
    "category": {"id", "name"}, "price", "pvp", "benefit"}` (el JS actual solo usa esos campos).
 
@@ -124,3 +128,15 @@ Las 50 del panel GET son en su mayoría de procesadores de contexto y menú (fue
   test_cuentas_por_pagar, test_compras_antiguas, test_gastos_medio_pago): todas pasan.
 - PostgreSQL: tests/test_cc_inicio.py y tests/test_cc_reportes.py, 22 pasan. `manage.py check` y
   `makemigrations --check` sin cambios (no hay migraciones en este paquete).
+
+## Revisión
+Sin huecos de permisos ni de aislamiento, sin cambios fiscales ni de pilotos, sin migraciones. Corregido:
+- Firma vencida mientras su fecha seguía en caché (hasta 12 h): salía «por vencer» con días negativos; ahora
+  `firma_no_utilizable`.
+- `pendientes_sri` contaba por fecha de registro y el reporte ubica por fecha efectiva de emisión: una factura
+  registrada un mes y emitida el siguiente marcaba como provisional el periodo equivocado.
+- CSV de ventas con una fecha mal escrita: error 500; ahora 400 JSON.
+- Pruebas añadidas (25 en total, pasan en SQLite y PostgreSQL): un mes con ventas de días distintos se agrupa en una sola cifra y resta sus notas de
+  crédito (la resta no estaba probada), firma vencida con fecha en caché, pendiente por fecha de emisión y fecha no
+  válida en el CSV.
+- Precisión: el gráfico antes hacía 24 consultas en total (una por mes y serie), no 24 por mes y serie.
