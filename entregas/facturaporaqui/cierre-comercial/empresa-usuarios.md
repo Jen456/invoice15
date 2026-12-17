@@ -129,4 +129,7 @@ grupos) y que el contenido y el orden son los de antes.
   (mismo menú que antes para cuatro roles, techo de consultas, aviso de configuración).
 - Vecinas en SQLite: test_multiempresa, test_usuarios_json, test_seguridad, test_puntos_por_usuario,
   test_configuracion_facturacion, test_numeracion, y las del menú de test_andamiaje_recorrido, test_diseno_factura,
-  test_numeracion y test_capacidades.
+  test_numeracion y test_capacidades; además test_identidad_establecimiento, test_registro, test_login_marca y
+  test_diseno_factura completas. Todas aprobadas.
+- PostgreSQL: test_cc_usuarios_propietario, test_cc_menu_consultas y test_multiempresa, aprobadas.
+- `manage.py check` sin avisos y `makemigrations --check` sin cambios (este paquete no añade migraciones).
