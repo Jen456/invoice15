@@ -62,6 +62,21 @@ def test_paginacion_opcional_mismo_orden_que_el_listado_completo(web, empresa, d
     assert 'error' in medir(web, url, {**LISTADOS[url], 'pagina': '1', 'por_pagina': '501'})[1]
 
 
+@pytest.mark.parametrize('url, datos', [(VENTAS, LISTADOS[VENTAS]),
+                                        (REPORTE_VENTAS, {**LISTADOS[REPORTE_VENTAS], 'alcance': 'todos'})])
+def test_la_pagina_de_un_listado_sin_orden_propio_se_pide_ordenada_por_id(web, empresa, dueno, url, datos):
+    # El listado de facturas y el reporte «todos» no fijan orden: sin ORDER BY, LIMIT/OFFSET de PostgreSQL puede repetir u
+    # omitir filas entre páginas. La página se pide por id; el listado completo (sin `pagina`) no cambia.
+    a_credito(empresa, dueno, 0, 5)
+    with CaptureQueriesContext(connection) as consultas:
+        filas = web.post(url, {**datos, 'pagina': '2', 'por_pagina': '2'}).json()['filas']
+    pagina = [q['sql'] for q in consultas.captured_queries if q['sql'].rstrip().endswith('LIMIT 2 OFFSET 2')]
+    assert len(pagina) == 1 and 'ORDER BY "pos_sale"."id" ASC' in pagina[0], pagina
+    with company_context(empresa):   # en PostgreSQL la seguridad por filas exige la empresa activa
+        todas = sorted(Sale.objects.values_list('pk', flat=True))
+    assert [f['id'] for f in filas] == todas[2:4]
+
+
 def test_los_listados_paginados_no_cuentan_ni_muestran_otra_empresa(web, empresa, dueno, empresa_b):
     propias = a_credito(empresa, dueno, 0, 2)
     ajeno = helpers.crear_usuario('dueno.ajeno', empresa_b)

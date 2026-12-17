@@ -44,7 +44,8 @@ def pagina(request, filas):
 
     Sin `pagina` en la petición devuelve None y la vista responde como siempre (la lista completa). Con
     `pagina` (y `por_pagina`, 1 a 500, por defecto 100) devuelve `(filas_de_la_pagina, paginacion)`, con el mismo orden
-    del listado completo y `paginacion` = {pagina, por_pagina, total, paginas} (core/contabilidad/paginacion.py)."""
+    del listado completo (por id si el listado no fija uno) y `paginacion` = {pagina, por_pagina, total, paginas}
+    (core/contabilidad/paginacion.py)."""
     from core.contabilidad import paginacion
     datos = request.POST if request.method == 'POST' else request.GET
     if datos.get('pagina') in (None, ''):
@@ -58,5 +59,7 @@ def pagina(request, filas):
     numero, por_pagina = paginacion.pedida(datos, errores)
     if errores:
         raise ValueError(' '.join(errores))
+    if not filas.ordered:   # sin ORDER BY, LIMIT/OFFSET no es estable en PostgreSQL: filas repetidas u omitidas entre páginas
+        filas = filas.order_by('pk')
     total = filas.count()
     return list(filas[paginacion.tramo(numero, por_pagina)]), paginacion.datos(numero, por_pagina, total)

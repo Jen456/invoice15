@@ -77,7 +77,9 @@ Listado de ventas (`POST /pos/sale/admin/`, `action=search`), reporte de ventas 
 - Sin `pagina`: la respuesta de siempre (lista completa). Nada cambia para las pantallas actuales.
 - Con `pagina` (desde 1) y `por_pagina` (1 a 500, por defecto 100), mismos filtros: `{"filas": [...], "paginacion":
   {"pagina", "por_pagina", "total", "paginas"}}` (el formato de `core/contabilidad/paginacion.py`). Las filas son las del
-  listado completo en el mismo orden; una página tras la última llega vacía; un valor no válido → `{"error": "…"}`.
+  listado completo en el mismo orden; el listado de ventas y el reporte con alcance «todos», que no fijan orden, se
+  paginan por `id` (sin orden, las páginas de PostgreSQL podían repetir u omitir filas). Una página tras la última llega
+  vacía; un valor no válido → `{"error": "…"}`.
 - Búsqueda y orden de la tabla siguen en el navegador: con páginas en servidor, buscar u ordenar sobre todo exige
   pedirlo al servidor (no incluido) o limitar la búsqueda a la página. Lo decide la pantalla.
 
@@ -99,3 +101,17 @@ Listado de ventas (`POST /pos/sale/admin/`, `action=search`), reporte de ventas 
   el cálculo.
 - Revisión tributaria (≈1–1,4 s): construye una observación por cuenta vencida (2.248, 1,4 MB); ya sin consultas por fila.
 - Clientes (1,3 s, 3,2 MB) y compras «todo» (1,2 s, 8,2 MB): sin consultas por fila; no se tocaron (no son decenas de MB).
+
+## Revisión de la optimización
+
+- Corregido: `listados.pagina` paginaba con LIMIT/OFFSET consultas sin ORDER BY (listado de ventas, reporte de ventas
+  «todos»): en PostgreSQL las páginas no eran estables. Ahora, si la consulta no fija orden, la página va por `id`; sin
+  `pagina` la respuesta no cambia. Prueba: `test_la_pagina_de_un_listado_sin_orden_propio_se_pide_ordenada_por_id`.
+- Revisado sin hallazgos: filtro por empresa (las precargas van por `all_companies`, el gestor base, igual que el JOIN de
+  antes; las subconsultas se correlacionan con la fila ya filtrada), redondeo de las cuentas vencidas (`saldo_actual`),
+  kárdex (mismos campos; el iterador se consume dentro de `cargar`), índices (los usan los listados de ventas, compras y
+  CxC por fecha de registro) y nada fiscal tocado.
+- Equivalencia comprobada aparte (`cierre-comercial/revision-opt/`, checkout 1681197 contra el actual, `fpa_vol_integrado`):
+  reporte de CxC del año con alcance «todos» 3.451 ms · 13 q → 1.761 ms · 20 q; listado de ventas del año
+  6.805 ms · 12 q → 2.285 ms · 19 q; notas de crédito del año 533 ms · 12 q → 271 ms · 23 q; revisión tributaria (api,
+  noviembre) 3.982 ms · 2.516 q → 1.071 ms · 49 q. Los cuatro cuerpos son idénticos byte a byte.
