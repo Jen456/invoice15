@@ -135,3 +135,26 @@ de consola, 0 respuestas 500 (sin cambios en `resultado.json`); la vista previa 
   llega a chocar con la restricción (el choque queda de red, probado en `test_cc_clave_envio.py`).
 - Navegador (`navegador.md`): doble envío real de la factura y de la nota de crédito desde su pantalla, 130 aprobadas y 0
   fallidas; `preparar.sh --codigo` aplica a la base sembrada las migraciones que falten.
+
+## Incidente en pruebas del 17/12/2026: dos envíos al SRI real y cierre de red
+
+- Qué pasó: la primera versión de `test_choque_de_nota_de_debito_y_guia_con_la_restriccion` llamaba a
+  `monkeypatch.undo()` para quitar su simulación del choque. Esa llamada deshace todo lo que `monkeypatch` hizo en la
+  prueba, también el SRI simulado del fixture `sri` (`emision._cliente`) y las esperas a cero. La emisión siguiente de cada
+  caso (una nota de débito y una guía de remisión) usó el cliente real hacia la recepción del SRI de producción
+  (ambiente 2), a las 21:15:47 del 17/12 (hora de Ecuador), en la primera corrida de la prueba.
+- Qué salió: dos comprobantes de la empresa ficticia de las pruebas («EMISORA S.A.», RUC inventado `09000000NN001`,
+  comprador y productos ficticios), firmados con el certificado de pruebas que genera la propia suite (no lo emite ninguna
+  entidad acreditada). Ningún dato, firma ni clave de una empresa real.
+- Qué respondió el SRI: la corrida fallida dejó un registro de error de comprobante dos segundos después del alta, que la
+  emisión solo escribe cuando el SRI devuelve o no autoriza el comprobante; la misma prueba, ya corregida y con el SRI
+  simulado, no lo escribe. Es decir: los dos envíos llegaron y el SRI los devolvió en la recepción. El texto exacto de la
+  devolución no se conservó (base en memoria). Un comprobante devuelto no queda registrado en el SRI ni tiene efecto
+  tributario.
+- Corrección inmediata: la prueba ya no llama a `undo()` (se subió así; ninguna corrida posterior repitió el envío).
+- Cierre para que no vuelva a pasar: `tests/conftest.py` cierra en `socket` toda conexión y toda resolución de nombres
+  que no sea local, sin depender de `monkeypatch` ni de ningún fixture. El intento falla la prueba a la vista
+  (`pytest.fail`, que los `except Exception` de la emisión no tapan) y además se revisa al terminar cada prueba, por si
+  ocurrió en otro hilo. `tests/test_sin_red_externa.py` lo comprueba, incluido el caso del incidente (`undo()` y envío).
+- Regla para las pruebas: no usar `monkeypatch.undo()` en pruebas que emiten; para quitar una sola simulación, un
+  `with monkeypatch.context() as m:` propio.
