@@ -1,0 +1,97 @@
+{
+ "base": "http://127.0.0.1:8796",
+ "commit": "9a333d599e0d1fd171bb67318cc20ba69e26d92a",
+ "inicio": "2026-12-18T04:32:47.162Z",
+ "comprobaciones": [
+  "OK ficha de PRO-000001",
+  "OK convertir abre la factura en borrador: \"/pos/sale/admin/add/?borrador=1\"",
+  "OK la pantalla de factura trae su clave del envío",
+  "OK 1.º envío sin conexión (no llega al servidor): aviso «Sin respuesta del servidor» con «Reintentar»: {\"titulo\":\"Sin respuesta del servidor\",\"texto\":\"No se pudo confirmar el envío por un problema de conexión. No recargue ni cierre esta página: cuando vuelva la conexión, pulse «Reintentar». Si ya quedó guardado, no se creará otro.\",\"reintentar\":\"Reintentar\",\"cerrar\":true}",
+  "OK 1.º envío: no se creó ninguna factura",
+  "OK 1.º envío: la pantalla sigue abierta con sus datos y su clave",
+  "OK 2.º envío («Reintentar»): el servidor emite la factura, pero el navegador recibe un 504: {\"ruta\":\"/pos/sale/admin/add/\",\"modo\":\"504-despues\",\"clave\":\"314086a8c38c481788355a02e77ab975\",\"servidor\":200,\"respuesta\":{\"repetido\":false,\"mensaje\":\"Factura 001-001-004841632 autorizada por el SRI.\"},\"hecho\":true}",
+  "OK 2.º envío: la pantalla vuelve a avisar y ofrece «Reintentar»: {\"titulo\":\"Sin respuesta del servidor\",\"texto\":\"No se pudo confirmar el envío por un problema de conexión. No recargue ni cierre esta página: cuando vuelva la conexión, pulse «Reintentar». Si ya quedó guardado, no se creará otro.\",\"reintentar\":\"Reintentar\",\"cerrar\":true}",
+  "OK 2.º envío: la factura quedó guardada aunque la pantalla no lo supo: [1]",
+  "OK 3.º envío («Reintentar», ya con conexión): el servidor responde con la factura ya guardada: {\"ruta\":\"/pos/sale/admin/add/\",\"modo\":\"pasar\",\"clave\":\"314086a8c38c481788355a02e77ab975\",\"servidor\":200,\"respuesta\":{\"id\":1,\"repetido\":true,\"mensaje\":\"Esta factura ya quedó guardada con el número 001-001-004841632. Revisa su estado en el listado.\"},\"hecho\":true}",
+  "OK tres envíos de la pantalla: una sola factura nueva",
+  "OK los tres envíos llevaron la misma clave: [\"314086a8c38c481788355a02e77ab975\",\"314086a8c38c481788355a02e77ab975\",\"314086a8c38c481788355a02e77ab975\"]",
+  "OK la pantalla informa de la factura ya guardada: \"Confirmación Esta factura ya quedó guardada con el número 001-001-004841632. Revisa su estado en el listado. ¿Desea Imprimir el Comprobante? SINO\"",
+  "OK pantalla de nota de crédito abre",
+  "OK la pantalla de nota de crédito trae su propia clave",
+  "OK la factura recién emitida se puede acreditar: {\"numero\":\"001-001-004841632\",\"lineas\":5}",
+  "OK 1.º envío: el servidor emite la nota de crédito, pero la conexión se corta antes de la respuesta: {\"ruta\":\"/pos/credit/note/admin/add/\",\"modo\":\"cortar-despues\",\"clave\":\"dc3e7bc5c2ac4ea3aaa170831e3978a3\",\"servidor\":200,\"respuesta\":{\"repetido\":false,\"mensaje\":\"Nota de crédito 001-001-004842246 autorizada por el SRI.\"},\"hecho\":true}",
+  "OK 1.º envío: aviso «Sin respuesta del servidor» con «Reintentar»: {\"titulo\":\"Sin respuesta del servidor\",\"texto\":\"No se pudo confirmar el envío por un problema de conexión. No recargue ni cierre esta página: cuando vuelva la conexión, pulse «Reintentar». Si ya quedó guardado, no se creará otro.\",\"reintentar\":\"Reintentar\",\"cerrar\":true}",
+  "OK 1.º envío: la nota quedó guardada aunque la pantalla no lo supo",
+  "OK tras cerrar el aviso, la pantalla conserva sus datos y su clave",
+  "OK 2.º envío (botón de la pantalla): el servidor responde con la nota ya guardada: {\"ruta\":\"/pos/credit/note/admin/add/\",\"modo\":\"pasar\",\"clave\":\"dc3e7bc5c2ac4ea3aaa170831e3978a3\",\"servidor\":200,\"respuesta\":{\"id\":1,\"repetido\":true,\"mensaje\":\"Esta nota de crédito ya quedó guardada con el número 001-001-004842246. Revisa su estado en el listado.\"},\"hecho\":true}",
+  "OK dos envíos de la pantalla: una sola nota de crédito nueva",
+  "OK los dos envíos llevaron la misma clave: [\"dc3e7bc5c2ac4ea3aaa170831e3978a3\",\"dc3e7bc5c2ac4ea3aaa170831e3978a3\"]",
+  "OK la pantalla pasa al listado de notas de crédito: \"/pos/credit/note/admin/\"",
+  "OK la factura quedó acreditada una sola vez (no queda cantidad por devolver)",
+  "OK sin errores de JavaScript en consola: []"
+ ],
+ "errores_consola": [],
+ "envios": [
+  {
+   "ruta": "/pos/sale/admin/add/",
+   "modo": "cortar-antes",
+   "clave": "314086a8c38c481788355a02e77ab975",
+   "hecho": true
+  },
+  {
+   "ruta": "/pos/sale/admin/add/",
+   "modo": "504-despues",
+   "clave": "314086a8c38c481788355a02e77ab975",
+   "servidor": 200,
+   "respuesta": {
+    "repetido": false,
+    "mensaje": "Factura 001-001-004841632 autorizada por el SRI."
+   },
+   "hecho": true
+  },
+  {
+   "ruta": "/pos/sale/admin/add/",
+   "modo": "pasar",
+   "clave": "314086a8c38c481788355a02e77ab975",
+   "servidor": 200,
+   "respuesta": {
+    "id": 1,
+    "repetido": true,
+    "mensaje": "Esta factura ya quedó guardada con el número 001-001-004841632. Revisa su estado en el listado."
+   },
+   "hecho": true
+  },
+  {
+   "ruta": "/pos/credit/note/admin/add/",
+   "modo": "cortar-despues",
+   "clave": "dc3e7bc5c2ac4ea3aaa170831e3978a3",
+   "servidor": 200,
+   "respuesta": {
+    "repetido": false,
+    "mensaje": "Nota de crédito 001-001-004842246 autorizada por el SRI."
+   },
+   "hecho": true
+  },
+  {
+   "ruta": "/pos/credit/note/admin/add/",
+   "modo": "pasar",
+   "clave": "dc3e7bc5c2ac4ea3aaa170831e3978a3",
+   "servidor": 200,
+   "respuesta": {
+    "id": 1,
+    "repetido": true,
+    "mensaje": "Esta nota de crédito ya quedó guardada con el número 001-001-004842246. Revisa su estado en el listado."
+   },
+   "hecho": true
+  }
+ ],
+ "capturas": [
+  "S1-factura-sin-respuesta.jpg",
+  "S2-factura-reintento.jpg",
+  "S3-nota-de-credito-sin-respuesta.jpg",
+  "S4-notas-de-credito-listado.jpg"
+ ],
+ "fin": "2026-12-18T04:33:35.212Z",
+ "fallos": 0,
+ "total": 26
+}

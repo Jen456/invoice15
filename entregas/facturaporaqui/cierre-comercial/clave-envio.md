@@ -49,6 +49,21 @@ respuesta) creaban dos comprobantes, cada uno con su número y su envío al SRI.
   listado). La nota de crédito y el gasto no tienen `success` propio: van al listado sin mostrar `mensaje` (si se quiere
   mostrarlo, es la misma clave `mensaje`). Gasto: «Este gasto ya quedó registrado. Revísalo en el listado.».
 - Volver atrás en el navegador y reenviar la misma página devuelve el documento ya emitido (comportamiento buscado).
+- **Nota de débito y guía de remisión** (formulario normal, sin JSON): el campo oculto `clave_envio` va **dentro** del
+  `<form>` y viaja en los dos pasos («Revisar» y «Emitir»); el servidor lo devuelve igual al repintar (revisión o error),
+  así que la página no debe regenerarlo ni vaciarlo. Una carga nueva (GET) trae otro. El repetido no es un error: llega
+  como redirección al listado con el aviso en `messages` (nivel `info`), igual que una emisión normal.
+- **Envío sin respuesta (pérdida de conexión):** `submit_with_formdata` (`static/js/functions.js`, lo usan factura, nota
+  de crédito, gasto, cobros, pagos y los demás formularios con confirmación) distingue el envío que se quedó sin
+  respuesta de la aplicación (`textStatus === 'timeout'`, `status === 0` o 502/503/504) del error que sí respondió el
+  servidor. En ese caso abre el aviso «Sin respuesta del servidor» y, si el `FormData` lleva una clave de 32 hex
+  (`clave_envio`, o `clave` en cobros y pagos), el botón «Reintentar» vuelve a enviar **el mismo `FormData`** (misma
+  clave, mismas líneas) sin recargar la página; el servidor responde con lo ya guardado (`repetido`) o lo guarda si no
+  había llegado. Sin clave, el aviso solo pide revisar el listado antes de repetir. Se puede cambiar el aspecto y la
+  redacción del aviso; hay que conservar: (1) que el reintento reutilice el mismo `FormData` y no arme otro ni pida
+  otra clave, (2) que no se recargue ni se navegue antes de tener respuesta, (3) que el aviso diga que no se recargue la
+  página y (4) que no se ofrezca «Reintentar» a un formulario sin clave. Lo protege
+  `tests/test_cc_clave_envio.py::test_el_envio_sin_respuesta_reintenta_la_misma_peticion`.
 
 ## Pruebas
 
@@ -114,6 +129,41 @@ Resultados (commit 25edca8): `test_cc_clave_envio.py` 28 en SQLite; ese archivo 
 débito, guía, recorridos, comprobantes y lo que las toca, 191 en SQLite, y `test_suscripciones.py` (cupo, vencido,
 gratuito, bloqueo) 15; convivencia de versiones y vuelta de la fase, 15. Navegador: 130 aprobadas, 0 fallidas, 0 errores
 de consola, 0 respuestas 500 (sin cambios en `resultado.json`); la vista previa quedó detenida.
+
+## Pérdida de conexión (envío sin respuesta)
+
+Encargo del 17/12/2026: cerrar la duplicación de facturas y notas de crédito también ante reintentos por pérdida de
+conexión. El servidor ya lo resolvía (la misma clave nunca crea otro documento); faltaba que la pantalla llevara al
+usuario a reintentar con la misma clave en vez de recargar y volver a digitar (una carga nueva trae otra clave).
+
+- Antes: un envío sin respuesta mostraba dos segundos un aviso «Error» con el texto « error» y nada más. No se sabía
+  si la factura había quedado guardada; lo natural era recargar y emitir otra vez.
+- Ahora (`static/js/functions.js`, `envio_sin_respuesta` y `aviso_envio_sin_respuesta`, enganchados en
+  `submit_with_formdata`): aviso «Sin respuesta del servidor» que no se cierra solo, con «Reintentar» (mismo `FormData`,
+  misma clave) y «Cerrar». Si el usuario lo cierra, el formulario sigue en pantalla con su clave: volver a pulsar
+  «Emitir» también es un reintento con la misma clave. No cambia ninguna pantalla ni ningún otro mensaje de error.
+- Cambio mínimo y sin rediseño: un archivo JavaScript compartido; no hay código Python, migraciones ni plantillas.
+- Comprobado en navegador con las pantallas reales (`fpa-cierre-sin-conexion.mjs`, 26 comprobaciones, 0 fallos, 0
+  errores de consola, 0 respuestas 500; `sin-conexion.json` y capturas S1 a S4 en
+  `capturas/cierre-comercial-20261217/`), cortando la red en la petición de alta:
+  - Factura (desde una cotización, a crédito): primer envío cortado antes de llegar al servidor (0 facturas, aviso, la
+    página y la clave se conservan); «Reintentar» con el servidor guardando y la respuesta perdida (504 de un servidor
+    intermedio): 1 factura; «Reintentar» ya con conexión: `repetido: true` con el mismo id y número. Tres envíos, una
+    clave, **una factura**.
+  - Nota de crédito: la respuesta se corta después de que el servidor guardó (conexión reiniciada): 1 nota; se cierra
+    el aviso y se pulsa otra vez el botón de la pantalla: `repetido: true`, va al listado. Dos envíos, una clave,
+    **una nota de crédito**; la factura queda sin cantidades por acreditar.
+- Límite que queda, dicho tal cual: si el usuario ignora el aviso, recarga la página y vuelve a llenar el formulario, ese
+  es un envío nuevo con otra clave y el servidor lo trata como otro documento. Guardar la clave entre recargas se
+  descartó: haría pasar por «repetida» una venta distinta al mismo cliente. El aviso pide expresamente no recargar.
+
+Las tres causas del encargo y dónde queda probada cada una:
+
+| Causa | Qué lo impide | Prueba |
+|---|---|---|
+| Doble clic | Clave del envío: el segundo POST recibe el documento del primero | `test_cc_clave_envio.py` (factura, nota de crédito, gasto, nota de débito, guía); navegador, pasos e y f |
+| Concurrencia (dos envíos a la vez) | Bloqueo consultivo por (tabla, empresa, clave) y restricción única parcial | `test_zz_clave_envio_concurrencia_pg.py` (PostgreSQL, transacciones reales: factura, nota de crédito, nota de débito); choque simulado en `test_cc_clave_envio.py` |
+| Reintento por pérdida de conexión | La pantalla reintenta con la misma clave; un intento fallido no la consume | `test_cc_clave_envio.py` (reintento tras fallo, reintento con cupo agotado, repetido sin SRI ni correo, prueba del JavaScript); navegador `fpa-cierre-sin-conexion.mjs` |
 
 ## Revisión adversarial
 
