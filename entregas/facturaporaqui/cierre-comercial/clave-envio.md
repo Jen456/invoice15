@@ -74,3 +74,24 @@ respuesta) creaban dos comprobantes, cada uno con su número y su envío al SRI.
   re-renderizan la página; el mismo mecanismo encaja, pero es otro encargo.
 - Liquidación de compra: sin hueco (una liquidación vigente por compra, bajo bloqueo). Retención y compra: ya rechazan
   el repetido (`recorridos.md`).
+
+## Revisión adversarial
+
+- **Corregido: el reintento tras agotar el cupo recibía «cupo agotado».** Si la factura o la nota de crédito era la que
+  agotaba el cupo del plan en producción (o el plan vencía entretanto), su reintento con la misma clave chocaba con el
+  middleware del plan (403) y hacía creer que no se emitió; con una pantalla nueva se habría emitido otra. Ahora
+  `PlanMiddleware` deja pasar solo el alta con la clave de un documento ya guardado de la empresa activa
+  (`clave_envio.reintento_guardado`); la vista responde con él sin crear nada. Otra clave sigue bloqueada.
+- Comprobado sin cambios: la guarda va antes y alrededor de la emisión (reserva, totales, XML, firma y envío intactos); el
+  repetido no envía, no consulta al SRI, no manda correo ni toca stock o cartera con la factura autorizada, en proceso o
+  devuelta (prueba nueva); el `IntegrityError` se atrapa fuera del `atomic` y solo por el nombre de la restricción; la
+  búsqueda y el bloqueo consultivo van por empresa (`TenantManager` y la empresa en la llave del bloqueo); `toJSON`,
+  listados, XML y RIDE sin el campo; sin clave, todo igual.
+- Reutilización de la clave: factura y nota de crédito van al listado tras emitir; borrador, cotización, «Usar como base»
+  y la nota desde la factura cargan la página (clave nueva). Si la emisión quedó guardada pero el SRI la devolvió, la
+  pantalla se queda con el error: un segundo «Emitir» recibe esa factura (`repetido`) en vez de emitir otra; es lo buscado
+  (se corrige y reenvía desde el listado).
+- Docstring de `test_zz_clave_envio_concurrencia_pg.py` al día: el segundo envío espera en el bloqueo consultivo y no
+  llega a chocar con la restricción (el choque queda de red, probado en `test_cc_clave_envio.py`).
+- Navegador (`navegador.md`): doble envío real de la factura y de la nota de crédito desde su pantalla, 130 aprobadas y 0
+  fallidas; `preparar.sh --codigo` aplica a la base sembrada las migraciones que falten.

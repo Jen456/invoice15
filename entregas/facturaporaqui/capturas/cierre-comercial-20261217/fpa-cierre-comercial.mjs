@@ -321,14 +321,20 @@ paso('e. Compra de mercadería → existencias y kárdex; venta → baja', 'escr
   await page.waitForTimeout(1200);
   let t = await texto(page);
   ok(/MERC-PREVIA|PRODUCTO MERC-PREVIA/.test(t), 'el kárdex muestra el producto', t.slice(0, 120));
-  const v = await post(page, '/pos/sale/admin/add/', venta(D.cliente, [[D.mercaderia, 4, conIva(D.mercaderia_pvp)], [D.servicio, 1, D.servicio_pvp]]));
-  ok(!v.json?.error, 'venta a crédito de 4 unidades y un servicio (SRI simulado)', v.json);
-  ctx.venta2 = v.json?.id;
-  if (!ctx.venta2) {   // la respuesta de «Emitir» no trae el id: se toma del listado (la última factura del cliente)
+  // Doble envío real de la pantalla de factura: su formulario (con su clave de envío) se envía dos veces seguidas.
+  const facturasDe = async cliente => {
     const l = await post(page, '/pos/sale/admin/', { action: 'search', start_date: '', end_date: '' });
-    const filas = Array.isArray(l.json) ? l.json : (l.json?.filas || []);
-    ctx.venta2 = Math.max(0, ...filas.filter(f => (f.client?.id ?? f.client) === D.cliente).map(f => f.id)) || null;
-  }
+    return (Array.isArray(l.json) ? l.json : (l.json?.filas || [])).filter(f => (f.client?.id ?? f.client) === cliente).map(f => f.id);
+  };
+  const previas = await facturasDe(D.cliente);
+  ok((await ir(page, '/pos/sale/admin/add/')) === 200, 'pantalla de factura abre para el doble envío');
+  const ve = await enviarFormulario(page, '#frmForm', venta(D.cliente, [[D.mercaderia, 4, conIva(D.mercaderia_pvp)], [D.servicio, 1, D.servicio_pvp]]), 2);
+  const [v, v2] = ve.salida;
+  ok(ve.campos.includes('clave_envio') && v.status === 200 && !v.json?.error && !v.json?.repetido, 'venta a crédito de 4 unidades y un servicio (SRI simulado)', v.json);
+  ok(v2.status === 200 && v2.json?.repetido === true && /ya quedó guardada con el número/.test(v2.json?.mensaje || ''), 'doble envío de la factura: el segundo devuelve la ya guardada', v2.json);
+  ctx.venta2 = v2.json?.id || null;
+  const nuevas = (await facturasDe(D.cliente)).filter(id => !previas.includes(id));
+  ok(nuevas.length === 1 && nuevas[0] === ctx.venta2, 'doble envío de la factura: una sola factura nueva', nuevas);
   ok(!!ctx.venta2 && ctx.venta2 !== ctx.venta1, 'factura de la venta identificada', ctx.venta2);
   const prods = await post(page, '/pos/product/', { action: 'search', term: 'MERC-PREVIA' }, { esperado: true });
   const fila = Array.isArray(prods.json) ? prods.json.find(p => p.id === D.mercaderia) : (prods.json?.filas || []).find(p => p.id === D.mercaderia);
@@ -352,8 +358,11 @@ paso('f. Nota de crédito: ajuste económico y devolución con reingreso', 'escr
     const id = (pid) => lineas.find(l => (l.product?.id ?? l.product) === pid)?.id;
     ok(lineas.length === 2 && id(D.mercaderia) && id(D.servicio), 'detalle de la factura disponible', lineas.map(l => ({ id: l.id, p: l.product?.id ?? l.product, c: l.cant })));
     const cuentaAntes = await cuentaCxC(page, 'COMPRADOR FICTICIO');
-    const nc = await post(page, '/pos/credit/note/admin/add/', { action: 'add', sale: ctx.venta2, motive: 'Devolución ficticia', products: JSON.stringify([{ id: id(D.mercaderia), quantity: 2 }, { id: id(D.servicio), quantity: 1 }]) });
-    ok(!nc.json?.error, 'nota de crédito emitida (SRI simulado)', nc.json);
+    // Doble envío real de la pantalla de nota de crédito (su formulario con su clave); el kárdex y la cartera cuentan una.
+    const ncs = await enviarFormulario(page, '#frmForm', { action: 'add', sale: ctx.venta2, motive: 'Devolución ficticia', products: JSON.stringify([{ id: id(D.mercaderia), quantity: 2 }, { id: id(D.servicio), quantity: 1 }]) }, 2);
+    const [nc, nc2] = ncs.salida;
+    ok(ncs.campos.includes('clave_envio') && nc.status === 200 && !nc.json?.error && !nc.json?.repetido, 'nota de crédito emitida (SRI simulado)', nc.json);
+    ok(nc2.status === 200 && nc2.json?.repetido === true && !!nc2.json?.id, 'doble envío de la nota de crédito: el segundo devuelve la ya guardada', nc2.json);
     const otra = await post(page, '/pos/credit/note/admin/add/', { action: 'add', sale: ctx.venta2, motive: 'Devolución ficticia', products: JSON.stringify([{ id: id(D.mercaderia), quantity: 5 }]) }, { esperado: true });
     ok(!!otra.json?.error, 'no se puede devolver más de lo vendido', otra.json?.error);
     await ir(page, `/contabilidad/kardex/?producto=${D.mercaderia}`);

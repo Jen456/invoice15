@@ -1,7 +1,7 @@
 {
  "base": "http://127.0.0.1:8796",
- "commit": "dfad5b107a7cde2351876488565997531c2724d5",
- "inicio": "2026-12-17T23:07:28.454Z",
+ "commit": "b8982a6a2c2003d749f44a90e2964284bc9eecef",
+ "inicio": "2026-12-18T01:33:02.939Z",
  "pasos": [
   {
    "paso": "a. Inicio: panel con indicadores y avisos",
@@ -37,7 +37,7 @@
     "OK convertir abre la factura en borrador: \"/pos/sale/admin/add/?borrador=1\"",
     "OK forma de pago a crédito elegida en la pantalla: \"credito\"",
     "OK el borrador conserva el total de la cotización: \"75.24\"",
-    "OK la factura se emite (SRI simulado): {\"resp\":true,\"estado\":\"authorized\",\"mensaje\":\"Factura 001-001-004841632 autorizada por el SRI.\",\"print_url\":\"/media/empresas/ffab36a1-5122-42b3-ada3-0237213358f0/comprobantes/pdf/2026/12/ea99747355e64d7fb_j9O2zlu.pdf\"}",
+    "OK la factura se emite (SRI simulado): {\"resp\":true,\"estado\":\"authorized\",\"mensaje\":\"Factura 001-001-004841632 autorizada por el SRI.\",\"print_url\":\"/media/empresas/ffab36a1-5122-42b3-ada3-0237213358f0/comprobantes/pdf/2026/12/3739e0705a2a4455b_B7Y6XlQ.pdf\"}",
     "OK mensaje de autorizada: \"Confirmación Factura 001-001-004841632 autorizada por el SRI. ¿Desea Imprimir el Comprobante? SINO\"",
     "OK la cotización muestra su factura y ya no ofrece convertir: \"/pos/sale/admin/print/a4/1/\"",
     "OK convertir otra vez no crea otra factura: {\"status\":409,\"json\":{\"error\":\"La cotización PRO-000001 ya se facturó con la factura 001-001-004841632.\",\"codigo\":\"ya_facturada\",\"url\":\"/proformas/ver/1/\"},\"texto\":\"\"}",
@@ -59,7 +59,7 @@
    "detalle": [
     "OK pantalla de factura abre",
     "OK identificación repetida: la pantalla ofrece el existente: \"Ya existe un cliente con esta identificación. Puedes buscarlo aquí.\"",
-    "OK cliente nuevo creado sin salir de la factura: {\"id\":6,\"user\":{\"id\":9,\"is_superuser\":false,\"names\":\"CLIENTE NUEVO PREVIA\",\"username\":\"0910044031\",\"image\":\"/static/img/default/empty.png\",\"email\":\"0910044031@example.test\",\"is_active\":true,\"is_staff\":false,\"date_joined\":\"2026-12-17\",\"is_change_password\":false,\"phone\":\"\",\"groups\":[{\"id\":2,\"name\":\"Cliente\"}],\"last_login\":null,\"email_verified_at\":null},\"dni\":\"0910044031\",\"mobile\":\"0910044031\",\"birthdate\":\"1990-01-01\",\"address\":\"Av. Ficticia 123\",\"identification_type\":{\"id\":\"05\",\"name\":\"CEDULA\"},\"s",
+    "OK cliente nuevo creado sin salir de la factura: {\"id\":6,\"user\":{\"id\":9,\"is_superuser\":false,\"names\":\"CLIENTE NUEVO PREVIA\",\"username\":\"0910044031\",\"image\":\"/static/img/default/empty.png\",\"email\":\"0910044031@example.test\",\"is_active\":true,\"is_staff\":false,\"date_joined\":\"2026-12-18\",\"is_change_password\":false,\"phone\":\"\",\"groups\":[{\"id\":2,\"name\":\"Cliente\"}],\"last_login\":null,\"email_verified_at\":null},\"dni\":\"0910044031\",\"mobile\":\"0910044031\",\"birthdate\":\"1990-01-01\",\"address\":\"Av. Ficticia 123\",\"identification_type\":{\"id\":\"05\",\"name\":\"CEDULA\"},\"s",
     "OK el cliente nuevo queda elegido en la factura: \"×\\nCLIENTE NUEVO PREVIA (0910044031)\"",
     "OK la factura ofrece crear un producto",
     "OK producto nuevo creado desde la factura: {\"jp\":{\"valid\":true},\"err\":\"\"}",
@@ -75,15 +75,15 @@
    "detalle": [
     "OK pantalla de compra abre",
     "OK compra a crédito registrada: {\"id\":10,\"advertencias\":[]}",
-    "OK la misma compra otra vez se rechaza: \"Ya registraste factura 001-002-000000906 de PROVEEDOR PREVIA S.A. (compra #10).\"",
+    "OK la misma compra otra vez se rechaza: \"Ya registraste factura 001-002-000000968 de PROVEEDOR PREVIA S.A. (compra #10).\"",
     "OK cuenta por pagar de 115,00: {\"id\":1,\"saldo\":115}",
     "OK retención desde la compra abre",
-    "OK el sustento viene precargado de la compra: {\"num\":\"001002000000906\",\"aut\":\"1234567890\",\"base\":\"100.00\"}",
+    "OK el sustento viene precargado de la compra: {\"num\":\"001002000000968\",\"aut\":\"1234567890\",\"base\":\"100.00\"}",
     "OK códigos 312 e IVA 30 % elegidos: [\"Renta · 312 · Transferencia de bienes muebles de naturaleza \",\"IVA · 1 · Transferencia de BIENES gravados; contratos de con\"]",
     "OK la revisión ofrece «Emitir»: \"Total retenido $6,50 \"",
     "OK retención emitida (SRI simulado): \"demo 001-001 DEMOSTRACIÓN RUC 0990000000001 Empresa activa: DEMOSTRACIÓN, RUC 0990000000001 FacturaPorAquí DEMOSTRACIÓN RUC 0990000000001 Usuario: Propietario DEMOSTRACIÓN MÓDULOS Comprobantes emitidos Cotizaciones Facturas emitidas Notas de crédito Retenciones emitidas Notas de débito Guías de remisión Liquidaciones de compra Errores de comprobantes Clientes y promociones Compras y gastos Importación de documentos Bodega Administrativo Tributario Contabilidad Reportes Configuración Seguridad C",
     "OK «Emitir» enviado otra vez no falla: 200",
-    "OK la retención aparece en «Retenciones emitidas»: \"001-002-000000906\"",
+    "OK la retención aparece en «Retenciones emitidas»: \"001-002-000000968\"",
     "OK saldo tras la retención: 108,50 (una sola retención): 108.5",
     "OK pantalla «Registrar pago» abre",
     "OK pago parcial enviado dos veces con la misma clave: [{\"status\":200,\"json\":{},\"texto\":\"\"},{\"status\":200,\"json\":{},\"texto\":\"\"}]",
@@ -103,7 +103,10 @@
     "OK compra de 10 unidades a 6,00: {\"id\":11,\"advertencias\":[]}",
     "OK kárdex abre",
     "OK el kárdex muestra el producto: \"Inicio Usuario: dueno.demo Usuario dueno.demo 001-001 DEMOSTRACIÓN RUC 0990000000001 Empresa activa: DEMOSTRACIÓN, RUC 0\"",
-    "OK venta a crédito de 4 unidades y un servicio (SRI simulado): {\"resp\":true,\"estado\":\"authorized\",\"mensaje\":\"Factura 001-001-004841633 autorizada por el SRI.\",\"print_url\":\"/media/empresas/ffab36a1-5122-42b3-ada3-0237213358f0/comprobantes/pdf/2026/12/d2c4d7098ec44314b_SaHjFhq.pdf\"}",
+    "OK pantalla de factura abre para el doble envío",
+    "OK venta a crédito de 4 unidades y un servicio (SRI simulado): {\"resp\":true,\"estado\":\"authorized\",\"mensaje\":\"Factura 001-001-004841633 autorizada por el SRI.\",\"print_url\":\"/media/empresas/ffab36a1-5122-42b3-ada3-0237213358f0/comprobantes/pdf/2026/12/bac7ecf4a17844899_FxLp3As.pdf\"}",
+    "OK doble envío de la factura: el segundo devuelve la ya guardada: {\"repetido\":true,\"id\":2,\"mensaje\":\"Esta factura ya quedó guardada con el número 001-001-004841633. Revisa su estado en el listado.\",\"print_url\":\"/media/empresas/ffab36a1-5122-42b3-ada3-0237213358f0/comprobantes/pdf/2026/12/bac7ecf4a17844899_FxLp3As.pdf\"}",
+    "OK doble envío de la factura: una sola factura nueva: [2]",
     "OK factura de la venta identificada: 2",
     "OK existencias 10 − 4 = 6: 6",
     "OK el kárdex muestra la salida y el saldo: \"Saldo \"",
@@ -119,7 +122,8 @@
    "detalle": [
     "OK pantalla de nota de crédito abre",
     "OK detalle de la factura disponible: [{\"id\":6,\"p\":17,\"c\":4},{\"id\":7,\"p\":11,\"c\":1}]",
-    "OK nota de crédito emitida (SRI simulado): {\"resp\":true,\"estado\":\"authorized\",\"mensaje\":\"Nota de crédito 001-001-004842246 autorizada por el SRI.\",\"print_url\":\"/media/empresas/ffab36a1-5122-42b3-ada3-0237213358f0/comprobantes/pdf/2026/12/ad4f1f5bd2dc42618_12Loy4V.pdf\"}",
+    "OK nota de crédito emitida (SRI simulado): {\"resp\":true,\"estado\":\"authorized\",\"mensaje\":\"Nota de crédito 001-001-004842246 autorizada por el SRI.\",\"print_url\":\"/media/empresas/ffab36a1-5122-42b3-ada3-0237213358f0/comprobantes/pdf/2026/12/cec783f33ac9424ab_PeACzDp.pdf\"}",
+    "OK doble envío de la nota de crédito: el segundo devuelve la ya guardada: {\"repetido\":true,\"id\":1,\"mensaje\":\"Esta nota de crédito ya quedó guardada con el número 001-001-004842246. Revisa su estado en el listado.\",\"print_url\":\"/media/empresas/ffab36a1-5122-42b3-ada3-0237213358f0/comprobantes/pdf/2026/12/cec783f33ac9424ab_PeACzDp.pdf\"}",
     "OK no se puede devolver más de lo vendido: \"«PRODUCTO MERC-PREVIA»: solo quedan 2 por acreditar en esta factura.\"",
     "OK reingreso: existencias 6 + 2 = 8 en el kárdex: \"Saldo \"",
     "OK solo el producto inventariado vuelve al stock: 6 + 2 = 8: 8",
@@ -164,8 +168,8 @@
     "OK /tributario/ats/?mes=2026-12 abre",
     "OK /tributario/formularios/ abre",
     "OK /tributario/formularios/?mes=2026-12 abre",
-    "OK descarga del ATS del mes: {\"s\":200,\"tipo\":\"application/zip\",\"bytes\":757}",
-    "OK el ATS del mes contiene la compra recibida: {\"s\":200,\"n\":1,\"t\":\"{\\\"mes\\\": \\\"2026-12\\\", \\\"nombre\\\": \\\"AT122026\\\", \\\"valido\\\": true, \\\"errores_xsd\\\": [], \\\"incluidas\\\": [{\\\"id\\\": 10, \\\"numero\\\": \\\"001-002-000000906\\\", \\\"proveedor\\\": \\\"PROVEEDOR PREVIA S.A.\\\", \\\"fecha_registro\\\": \\\"2026-12-17\\\"\"}",
+    "OK descarga del ATS del mes: {\"s\":200,\"tipo\":\"application/zip\",\"bytes\":759}",
+    "OK el ATS del mes contiene la compra recibida: {\"s\":200,\"n\":1,\"t\":\"{\\\"mes\\\": \\\"2026-12\\\", \\\"nombre\\\": \\\"AT122026\\\", \\\"valido\\\": true, \\\"errores_xsd\\\": [], \\\"incluidas\\\": [{\\\"id\\\": 10, \\\"numero\\\": \\\"001-002-000000968\\\", \\\"proveedor\\\": \\\"PROVEEDOR PREVIA S.A.\\\", \\\"fecha_registro\\\": \\\"2026-12-17\\\"\"}",
     "OK formularios 104/103 del mes responden: \"{\\\"formulario\\\": \\\"104\\\", \\\"mes\\\": \\\"2026-12\\\", \\\"aviso\\\": \\\"Borrador para que lo revise tu contador. FacturaPorAqu\\\\u00ed no presenta declaraciones: la presentas t\\\\u00fa e\"",
     "OK exportación de formularios: {\"s\":200,\"tipo\":\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet\"}",
     "OK el menú ofrece la revisión tributaria: \"/tributario/revision/\"",
@@ -218,8 +222,8 @@
     "OK el listado de facturas trae la causa del devuelto: {\"numero\":\"001-001-004841634\",\"causa\":\"[35] ARCHIVO NO CUMPLE ESTRUCTURA XML (Devolución simulada en la vista previa)\"}",
     "OK la causa se pinta en la tabla (pantalla de Codex): false",
     "OK el listado ofrece filtros: 7",
-    "OK RIDE de la factura: {\"u\":\"/pos/sale/admin/print/a4/1/\",\"s\":200,\"tipo\":\"application/pdf\",\"bytes\":49831}",
-    "OK XML de la factura: [{\"u\":\"/pos/sale/admin/print/a4/1/\",\"s\":200,\"tipo\":\"application/pdf\",\"bytes\":49831},{\"u\":\"/pos/sale/admin/print/invoice/1/\",\"s\":200,\"tipo\":\"application/pdf\",\"bytes\":45862},{\"u\":\"/comprobantes/notas-debito/nueva/1/\",\"s\":200,\"tipo\":\"text/html; charset=utf-8\",\"bytes\":51339},{\"u\":\"/comprobantes/guias/nueva/1/\",\"s\":200,\"tipo\":\"text/html; charset=utf-8\",\"bytes\":55598},{\"u\":\"/comprobantes/retenciones-recibidas/add/1/\",\"s\":200,\"tipo\":\"text/html; charset=utf-8\",\"bytes\":91030},{\"u\":\"/media/empresas/ffab36",
+    "OK RIDE de la factura: {\"u\":\"/pos/sale/admin/print/a4/1/\",\"s\":200,\"tipo\":\"application/pdf\",\"bytes\":49814}",
+    "OK XML de la factura: [{\"u\":\"/pos/sale/admin/print/a4/1/\",\"s\":200,\"tipo\":\"application/pdf\",\"bytes\":49814},{\"u\":\"/pos/sale/admin/print/invoice/1/\",\"s\":200,\"tipo\":\"application/pdf\",\"bytes\":45864},{\"u\":\"/comprobantes/notas-debito/nueva/1/\",\"s\":200,\"tipo\":\"text/html; charset=utf-8\",\"bytes\":51339},{\"u\":\"/comprobantes/guias/nueva/1/\",\"s\":200,\"tipo\":\"text/html; charset=utf-8\",\"bytes\":55598},{\"u\":\"/comprobantes/retenciones-recibidas/add/1/\",\"s\":200,\"tipo\":\"text/html; charset=utf-8\",\"bytes\":91030},{\"u\":\"/media/empresas/ffab36",
     "OK reenviar por correo (correo a la consola): {\"resp\":true,\"stage\":\"sent_by_email\",\"mensaje\":\"El cliente no recibe comprobantes por correo: entrégale el RIDE impreso.\"}",
     "OK /comprobantes/retenciones/ abre",
     "OK /comprobantes/guias/ abre",
@@ -291,7 +295,7 @@
  ],
  "desborde_movil": [],
  "resumen": {
-  "comprobaciones_aprobadas": 126,
+  "comprobaciones_aprobadas": 130,
   "comprobaciones_fallidas": 0,
   "pasos_ok": 15,
   "pasos": 15,
@@ -299,5 +303,5 @@
   "peticiones_fallidas": 0,
   "capturas": 22
  },
- "fin": "2026-12-17T23:13:26.738Z"
+ "fin": "2026-12-18T01:39:15.321Z"
 }

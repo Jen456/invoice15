@@ -2,7 +2,8 @@
 
 Vista previa local de la rama integrada (127.0.0.1:8796, SQLite, datos ficticios, SRI simulado, `DEBUG=False`), guion
 Playwright y capturas en `entregas/facturaporaqui/capturas/cierre-comercial-20261217/` (LEEME, `resultado.json`).
-Resultado final: **126 comprobaciones aprobadas, 0 fallidas, 0 errores de consola, 0 peticiones fallidas, 0 respuestas 500**.
+Resultado final (repetido con la clave del envío, commit b8982a6): **130 comprobaciones aprobadas, 0 fallidas, 0 errores
+de consola, 0 peticiones fallidas, 0 respuestas 500**; la vista previa queda detenida al terminar.
 
 | Paso | Escritorio 1440 | Móvil 390 | Resultado |
 |---|---|---|---|
@@ -10,8 +11,8 @@ Resultado final: **126 comprobaciones aprobadas, 0 fallidas, 0 errores de consol
 | b. Cotización → factura → cobro | sí | ficha | Convertir abre el borrador con el total 75,24; «Emitir» a crédito autoriza (simulado); la cotización queda «Facturada» con su enlace; convertir otra vez no crea otra; cobro de 20,00 enviado dos veces con la misma clave = 1 abono, saldo 55,24. |
 | c. Cliente y producto desde la factura | sí | — | Identificación repetida: «Ya existe un cliente con esta identificación. Puedes buscarlo aquí.»; cliente nuevo creado y elegido; producto creado desde el diálogo sin perder las líneas. |
 | d. Compra → retención → CxP → pagos | sí | listados | Compra repetida rechazada; retención precargada con el sustento de la compra (312 + IVA 30 %), emitida dos veces = una; saldo 108,50; pago 50,00 enviado dos veces = uno (58,50); pago final = 2 pagos, saldo 0. |
-| e. Mercadería → kárdex; venta → baja | sí | kárdex | Entrada de 10 a 6,00; venta de 4 → existencias 6; kárdex e inventario valorizado abren. |
-| f. Nota de crédito | sí | listado | 2 unidades + el servicio: stock 6 + 2 = 8 (el servicio no vuelve); cartera 61,00 − 38,00 = 23,00; devolver más de lo vendido se rechaza. |
+| e. Mercadería → kárdex; venta → baja | sí | kárdex | Entrada de 10 a 6,00; venta de 4 enviada dos veces desde su pantalla con su clave del envío = una sola factura nueva (el segundo envío recibe `repetido` con su número) → existencias 6; kárdex e inventario valorizado abren. |
+| f. Nota de crédito | sí | listado | Enviada dos veces desde su pantalla con su clave = una (el segundo, `repetido`); 2 unidades + el servicio: stock 6 + 2 = 8 (el servicio no vuelve); cartera 61,00 − 38,00 = 23,00; devolver más de lo vendido se rechaza. |
 | g. Guía de remisión | sí | listado | Desde la factura con sus líneas pendientes; «Revisar» y «Emitir» (simulado); aparece autorizada en el listado. |
 | h. XML recibido → libros → revisión → ATS/104/103 | sí | libros | Subida por la pantalla; documento en «Recibidos»; compra creada desde el documento (doble clic = 400); el libro de compras y el ATS del mes la contienen; revisión, formularios y sus exportaciones responden. |
 | i. Contabilidad | sí | inicio | Inicio, cuentas, apertura, diario, mayor, balance, kárdex e inventario abren sin error. |
@@ -42,5 +43,5 @@ Resultado final: **126 comprobaciones aprobadas, 0 fallidas, 0 errores de consol
 
 - Cobro PayPhone real y activación tras el pago: fuera del navegador por regla (sin cobros); cubiertos por pruebas.
 - Envío real al SRI y correo real: simulados por regla.
-- Asientos contables (D7), factura de la suscripción (D8) y clave de envío de la pantalla de factura y nota de crédito
-  (xfail estricto): pendientes reales ya registrados en `recorridos.md`.
+- Asientos contables (D7) y factura de la suscripción (D8): pendientes reales ya registrados en `recorridos.md`. La clave
+  del envío de factura y nota de crédito ya se recorre (pasos e y f; `clave-envio.md`).

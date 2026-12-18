@@ -2,7 +2,7 @@
 # Vista previa local del cierre comercial (cabeza de fase/cierre-comercial) en 127.0.0.1:8796: SQLite, datos ficticios
 # («DEMOSTRACIÓN S.A.», RUC 0990000000001), SRI simulado (sitecustomize.py), correo a la consola, sin red externa y con
 # DEBUG=False (estáticos servidos por runserver --insecure). No toca producción, el dominio ni la base real.
-# Uso: preparar.sh [--codigo]   (--codigo: solo renueva el código y reinicia, con la misma base; deja el PID en vista-previa-cierre/runserver.pid; detener: kill $(cat .../runserver.pid))
+# Uso: preparar.sh [--codigo]   (--codigo: renueva el código, aplica las migraciones que falten y reinicia, con la misma base; deja el PID en vista-previa-cierre/runserver.pid; detener: kill $(cat .../runserver.pid))
 set -euo pipefail
 P=/root/invoice15/vista-previa-cierre; PY=/root/invoice15/dev/venv/bin/python; PUERTO=8796
 SRC=/root/invoice15/wt-cierre-comercial; AQUI=$(cd "$(dirname "$0")" && pwd)
@@ -19,6 +19,7 @@ export HTTP_PROXY=http://127.0.0.1:9 HTTPS_PROXY=http://127.0.0.1:9 http_proxy=h
 export NO_PROXY=localhost,127.0.0.1 no_proxy=localhost,127.0.0.1
 if [ "${1:-}" = "--codigo" ]; then
   rm -rf $P/app; mkdir -p $P/app; git -C $SRC archive HEAD | tar -x -C $P/app; git -C $SRC rev-parse HEAD > $P/commit.txt
+  (cd $P/app && nice -n 10 $PY manage.py migrate -v 0)   # base sembrada con un código más nuevo: solo las migraciones que falten
   sleep 1; arrancar; exit 0
 fi
 if [ -d $P ] && [ ! -f $P/.cierre-comercial ]; then mv $P $P-20261104; fi   # vista previa antigua (4/11): se conserva aparte
