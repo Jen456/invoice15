@@ -64,6 +64,34 @@ function loading(args) {
     });
 }
 
+// Envío que se quedó sin respuesta de la aplicación (sin conexión, corte a medias, tiempo agotado o servidor intermedio
+// caído): no se sabe si quedó guardado. Un formulario con clave del envío («clave_envio», o «clave» en cobros y pagos) se
+// puede repetir tal cual: el servidor responde con lo ya guardado y no crea otro (CONTRATO clave del envío).
+function envio_sin_respuesta(jqXHR, textStatus) {
+    return textStatus === 'timeout' || jqXHR.status === 0 || [502, 503, 504].indexOf(jqXHR.status) !== -1;
+}
+
+function aviso_envio_sin_respuesta(params, reintentar) {
+    var clave = (params instanceof FormData) ? (params.get('clave_envio') || params.get('clave') || '') : '';
+    var con_clave = /^[0-9a-f]{32}$/.test(String(clave));
+    Swal.fire({
+        icon: 'warning',
+        title: 'Sin respuesta del servidor',
+        text: con_clave
+            ? 'No se pudo confirmar el envío por un problema de conexión. No recargue ni cierre esta página: cuando vuelva la conexión, pulse «Reintentar». Si ya quedó guardado, no se creará otro.'
+            : 'No se pudo confirmar el envío por un problema de conexión. Antes de repetirlo, revise en el listado si ya quedó guardado.',
+        showCloseButton: true,
+        showCancelButton: con_clave,
+        confirmButtonText: con_clave ? 'Reintentar' : 'Aceptar',
+        cancelButtonText: 'Cerrar',
+        allowOutsideClick: false
+    }).then(function (result) {
+        if (con_clave && result.isConfirmed) {
+            reintentar();
+        }
+    });
+}
+
 function submit_with_formdata(args) {
     if (!args.hasOwnProperty('type')) {
         args.type = 'type';
@@ -98,7 +126,7 @@ function submit_with_formdata(args) {
             info: {
                 text: "Si",
                 btnClass: 'btn-primary',
-                action: function () {
+                action: function enviar() {
                     $.ajax({
                         url: args.pathname,
                         data: args.params,
@@ -124,6 +152,10 @@ function submit_with_formdata(args) {
                             message_error(request.error);
                         },
                         error: function (jqXHR, textStatus, errorThrown) {
+                            if (envio_sin_respuesta(jqXHR, textStatus)) {
+                                aviso_envio_sin_respuesta(args.params, enviar);
+                                return;
+                            }
                             message_error((jqXHR.responseJSON && jqXHR.responseJSON.error) || (errorThrown + ' ' + textStatus));
                         },
                         complete: function () {

@@ -5,7 +5,7 @@
 # Uso: preparar.sh [--codigo]   (--codigo: renueva el código, aplica las migraciones que falten y reinicia, con la misma base; deja el PID en vista-previa-cierre/runserver.pid; detener: kill $(cat .../runserver.pid))
 set -euo pipefail
 P=/root/invoice15/vista-previa-cierre; PY=/root/invoice15/dev/venv/bin/python; PUERTO=8796
-SRC=/root/invoice15/wt-cierre-comercial; AQUI=$(cd "$(dirname "$0")" && pwd)
+SRC=${FPA_SRC:-/root/invoice15/wt-cierre-comercial}; AQUI=$(cd "$(dirname "$0")" && pwd)
 [ -f $P/runserver.pid ] && kill "$(cat $P/runserver.pid)" 2>/dev/null || true
 arrancar() {
   cd $P/app

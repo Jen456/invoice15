@@ -5,6 +5,9 @@ Un doble envío de la pantalla con la misma clave registra el documento una sola
 cuenta por cobrar, un envío al SRI) y la respuesta del repetido trae repetido, id y mensaje; sin clave todo sigue como antes;
 un intento fallido no consume la clave; la misma clave en otra empresa es otro envío. La carrera real con dos conexiones está
 en test_zz_clave_envio_concurrencia_pg.py (transacciones reales)."""
+from pathlib import Path
+
+from django.conf import settings
 from django.core import mail
 from django.core.files.base import ContentFile
 from django.db import IntegrityError
@@ -380,3 +383,24 @@ def test_reintento_de_nota_de_debito_y_guia_que_agotaron_el_cupo(web, empresa, f
     otra = emitir_comprobante(web, tipo, factura, 'otra-pantalla-0001')
     assert otra.status_code == 403 and otra.json()['codigo'] == 'plan'
     assert (en(empresa, modelo.objects.count), len(sri.recepciones)) == (1, 2)
+
+
+def test_el_envio_sin_respuesta_reintenta_la_misma_peticion():
+    """Pérdida de conexión: el envío que se queda sin respuesta abre el aviso con «Reintentar», que repite la misma
+    petición (el mismo FormData, con su clave), y la factura y la nota de crédito arman ese FormData desde el formulario,
+    donde va el campo oculto. Si se rehace una pantalla o el aviso, esto se conserva (clave-envio.md, «Contrato para
+    Codex»)."""
+    raiz = Path(settings.BASE_DIR)
+    comun = raiz.joinpath('static/js/functions.js').read_text(encoding='utf-8')
+    inicio = comun.index('function submit_with_formdata(args) {')
+    envio = comun[inicio:comun.index('\nfunction ', inicio + 1)]
+    assert 'action: function enviar() {' in envio and 'data: args.params,' in envio
+    assert 'if (envio_sin_respuesta(jqXHR, textStatus)) {' in envio
+    assert 'aviso_envio_sin_respuesta(args.params, enviar);' in envio
+    aviso = comun[comun.index('function aviso_envio_sin_respuesta(params, reintentar) {'):inicio]
+    assert "params.get('clave_envio') || params.get('clave')" in aviso and 'reintentar();' in aviso
+    assert 'location' not in aviso      # ni recarga ni navega: la página conserva el formulario y su clave
+    for pantalla, formulario in (('sale', 'fvSale.form'), ('credit_note', 'fv.form')):
+        guion = raiz.joinpath(f'core/pos/static/{pantalla}/admin/js/form.js').read_text(encoding='utf-8')
+        assert f'new FormData({formulario})' in guion and 'submit_with_formdata(args)' in guion
+        assert 'clave_envio' not in guion      # ningún JavaScript la borra, la cambia ni la regenera
