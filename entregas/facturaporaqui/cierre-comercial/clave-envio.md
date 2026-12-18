@@ -110,6 +110,11 @@ número); la misma clave en otra empresa es otro envío; reintento del documento
 (otra clave sigue en 403 del plan). Carrera real en PostgreSQL: la nota de débito es un caso más de
 `test_zz_clave_envio_concurrencia_pg.py` (la guía usa el mismo bloqueo y la misma vista base).
 
+Resultados (commit 25edca8): `test_cc_clave_envio.py` 28 en SQLite; ese archivo y la carrera, 31 en PostgreSQL; nota de
+débito, guía, recorridos, comprobantes y lo que las toca, 191 en SQLite, y `test_suscripciones.py` (cupo, vencido,
+gratuito, bloqueo) 15; convivencia de versiones y vuelta de la fase, 15. Navegador: 130 aprobadas, 0 fallidas, 0 errores
+de consola, 0 respuestas 500 (sin cambios en `resultado.json`); la vista previa quedó detenida.
+
 ## Revisión adversarial
 
 - **Corregido: el reintento tras agotar el cupo recibía «cupo agotado».** Si la factura o la nota de crédito era la que
