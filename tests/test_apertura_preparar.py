@@ -1035,4 +1035,7 @@ class TestRendimiento:
         n_consulta, datos = consultas(lambda: leer(web, API, empresa))
         n_lineas, _ = consultas(lambda: leer(web, f'{API}{apertura["id"]}/lineas/?por_pagina=500', empresa))
         n_detalle, _ = consultas(lambda: leer(web, f'{API}{apertura["id"]}/', empresa))
-        assert max(n_consulta, n_lineas, n_detalle) <= 30, (n_consulta, n_lineas, n_detalle)
+        # Techo fijo por petición, no depende de las líneas. En PostgreSQL cada petición suma las 2 consultas con que
+        # la seguridad por filas fija y repone el contexto de la empresa (set_config); SQLite no las hace.
+        techo = 30 + (2 if connection.vendor == 'postgresql' else 0)
+        assert max(n_consulta, n_lineas, n_detalle) <= techo, (n_consulta, n_lineas, n_detalle)

@@ -94,13 +94,17 @@ def test_a_dos_borrados_de_la_misma_nota_restan_el_stock_una_vez(empresa):
 def test_b_el_mismo_pago_enviado_dos_veces_a_la_vez(empresa):
     usuario = helpers.crear_usuario('cc.cxp.conc')
     proveedor = ayuda.crear_proveedor(empresa)
-    datos = ayuda.datos_compra(proveedor, payment_type='credito', end_credit=(HOY + timedelta(days=30)).isoformat())
+    # La fecha se toma al correr la prueba y es la misma para la compra y el pago: la suite completa puede cruzar la
+    # medianoche después de importar este módulo, y un pago fechado antes que su cuenta por pagar se rechaza.
+    hoy = timezone.localdate()
+    datos = ayuda.datos_compra(proveedor, payment_type='credito', date_joined=hoy.isoformat(),
+                               end_credit=(hoy + timedelta(days=30)).isoformat())
     with company_context(empresa):
         compra = compras.crear_compra(empresa, usuario, datos, [ayuda.linea_gasto(price='100.00')])
         deuda = DebtsPay.objects.get(purchase=compra)
 
     def pagar():
-        return cxp.registrar_pago(deuda.pk, usuario, fecha=HOY, valor='115.00', medio_pago='transferencia',
+        return cxp.registrar_pago(deuda.pk, usuario, fecha=hoy, valor='115.00', medio_pago='transferencia',
                                   referencia='TRX-CONC', clave='clave-concurrente-01').pk
     resultados = a_la_vez(empresa, [pagar, pagar], DebtsPay, deuda.pk)
     assert [r[0] for r in resultados] == ['ok', 'ok'] and resultados[0][1] == resultados[1][1]
