@@ -81,9 +81,10 @@ DE_CARTERA = [('pos', '0039_cc_cartera')]
 # Cierre comercial: rendimiento (índices empresa + fecha de registro de ventas, compras y CxC; solo índices).
 DE_RENDIMIENTO = [('pos', '0040_cc_indices_fechas')]
 # Cierre comercial: clave del envío de factura, nota de crédito y gasto (columna nula y restricción única parcial).
-DE_CLAVE_ENVIO = [('pos', '0041_cc_clave_envio')]
+# y luego de la nota de débito y la guía de remisión (comprobantes 0024, lo mismo).
+DE_CLAVE_ENVIO = [('pos', '0041_cc_clave_envio'), ('comprobantes', '0024_cc_clave_envio')]
 DE_ESTA_ENTREGA = (DEL_BLOQUE_1 + DEL_CORTE_1 + DEL_RECORRIDO + DE_COTIZACIONES + DE_CARTERA
-                   + DE_RENDIMIENTO + DE_CLAVE_ENVIO)   # 22: todas las que faltan publicar
+                   + DE_RENDIMIENTO + DE_CLAVE_ENVIO)   # 23: todas las que faltan publicar
 # Las de tablas que ya existían en e0f2902. clase y auxiliar de contabilidad_cuenta van en una tabla que nace en el bloque 1
 # (sin publicar): las vigila, con el bloque 1 como base, la prueba de los bloques 2 a 6 de más abajo.
 NO_NULAS_AGREGADAS = {('importacion_documentoimportado', 'ultima_consulta_mensaje'),

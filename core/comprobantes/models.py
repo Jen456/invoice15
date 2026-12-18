@@ -404,6 +404,8 @@ class NotaDebito(ComprobanteElectronico):
     cxc_ajuste = models.CharField(max_length=12, choices=AJUSTE_CXC, default='pendiente', verbose_name='Cuenta por cobrar')
     cuenta_por_cobrar = models.OneToOneField('pos.CtasCollect', null=True, blank=True, on_delete=models.PROTECT,
                                              related_name='nota_debito', verbose_name='Cuenta por cobrar creada')
+    # Clave del envío de la pantalla (core/pos/clave_envio.py), como en la factura: un doble envío no emite otra nota.
+    clave_envio = models.CharField(max_length=40, null=True, blank=True, editable=False, verbose_name='Clave del envío (idempotencia)')
 
     class Meta:
         verbose_name = 'Nota de débito'
@@ -413,7 +415,9 @@ class NotaDebito(ComprobanteElectronico):
         permissions = (('view_notadebito', 'Puede ver notas de débito'), ('add_notadebito', 'Puede emitir notas de débito'),
                        ('delete_notadebito', 'Puede eliminar notas de débito no enviadas'),
                        ('change_anulado_sri_notadebito', 'Puede marcar notas de débito como anuladas en el SRI'))
-        constraints = [models.UniqueConstraint(fields=['receipt', 'voucher_number'], name='nota_debito_numero_unico_por_secuencia')]
+        constraints = [models.UniqueConstraint(fields=['receipt', 'voucher_number'], name='nota_debito_numero_unico_por_secuencia'),
+                       models.UniqueConstraint(fields=['company', 'clave_envio'], condition=Q(clave_envio__isnull=False),
+                                               name='nota_debito_clave_envio_unica')]
 
     def __str__(self):
         return f'Nota de débito {self.voucher_number_full} · {self.razon_social}'
@@ -474,6 +478,8 @@ class GuiaRemision(ComprobanteElectronico):
     fecha_doc_sustento = models.DateField(null=True, blank=True, verbose_name='Fecha del documento sustento')
     correo = models.CharField(max_length=254, blank=True, verbose_name='Correo')
     enviar_correo = models.BooleanField(default=True, verbose_name='Enviar por correo')
+    # Clave del envío de la pantalla (core/pos/clave_envio.py), como en la factura: un doble envío no emite otra guía.
+    clave_envio = models.CharField(max_length=40, null=True, blank=True, editable=False, verbose_name='Clave del envío (idempotencia)')
 
     class Meta:
         verbose_name = 'Guía de remisión'
@@ -483,7 +489,9 @@ class GuiaRemision(ComprobanteElectronico):
         permissions = (('view_guiaremision', 'Puede ver guías de remisión'), ('add_guiaremision', 'Puede emitir guías de remisión'),
                        ('delete_guiaremision', 'Puede eliminar guías de remisión no enviadas'),
                        ('change_anulado_sri_guiaremision', 'Puede marcar guías de remisión como anuladas en el SRI'))
-        constraints = [models.UniqueConstraint(fields=['receipt', 'voucher_number'], name='guia_numero_unico_por_secuencia')]
+        constraints = [models.UniqueConstraint(fields=['receipt', 'voucher_number'], name='guia_numero_unico_por_secuencia'),
+                       models.UniqueConstraint(fields=['company', 'clave_envio'], condition=Q(clave_envio__isnull=False),
+                                               name='guia_clave_envio_unica')]
 
     def __str__(self):
         return f'Guía de remisión {self.voucher_number_full} · {self.razon_social}'

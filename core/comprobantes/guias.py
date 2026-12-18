@@ -137,9 +137,10 @@ def calcular(venta, datos, cantidades):
     return doc, lineas
 
 
-def crear(company, usuario, venta, datos, cantidades, punto=None):
+def crear(company, usuario, venta, datos, cantidades, punto=None, clave_envio=None):
     """Guía guardada (aún sin firmar). Llamar dentro de una transacción; la vista firma después.
-    `punto`: punto de emisión ya validado para el usuario (core/configuracion/puntos.py); sin punto, el predeterminado."""
+    `punto`: punto de emisión ya validado para el usuario (core/configuracion/puntos.py); sin punto, el predeterminado.
+    `clave_envio`: la de la pantalla (core/pos/clave_envio.py); solo se guarda en la guía."""
     from core.configuracion.servicios import receipt_para_emitir
     from core.pos.models import Sale
     # Una guía a la vez: bloquea solo la venta (no su cliente ni su secuencia) y lee lo relacionado aparte, sin bloqueo.
@@ -158,7 +159,7 @@ def crear(company, usuario, venta, datos, cantidades, punto=None):
         identificacion=cliente.dni.strip(), razon_social=_texto(cliente.user.names), correo=correo if '@' in correo else '',
         enviar_correo=cliente.send_email_invoice, cod_doc_sustento=venta.receipt.voucher_type,
         num_doc_sustento=venta.voucher_number_full, aut_doc_sustento=venta.access_code or '',
-        fecha_doc_sustento=venta.emission_date or venta.date_joined, **doc)
+        fecha_doc_sustento=venta.emission_date or venta.date_joined, clave_envio=clave_envio, **doc)
     guia.save()
     for linea in lineas:
         GuiaDetalle.objects.create(guia=guia, sale_detail_id=linea['detalle'], codigo=linea['codigo'], descripcion=linea['descripcion'],

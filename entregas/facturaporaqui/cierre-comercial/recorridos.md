@@ -30,7 +30,7 @@ importación, suscripciones): aquí se cubre la costura entre módulos.
 - **Doble envío de la pantalla de factura y de nota de crédito** (`test_doble_envio_de_la_pantalla_no_duplica_el_comprobante`):
   CERRADO con la clave del envío (campo oculto `clave_envio`, pos 0041; `clave-envio.md`): «el mismo envío» es la misma
   carga de la pantalla; dos POST con su clave crean un comprobante, un número y un envío al SRI, y el segundo recibe
-  `repetido`. El gasto quedó igual. Siguen abiertos la nota de débito y la guía parcial (`clave-envio.md`, pendiente real).
+  `repetido`. El gasto quedó igual. La nota de débito y la guía parcial quedaron cerradas con el mismo mecanismo (`clave-envio.md`).
 
 ## Pendiente real
 

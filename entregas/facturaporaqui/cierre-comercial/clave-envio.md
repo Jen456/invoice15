@@ -67,13 +67,48 @@ respuesta) creaban dos comprobantes, cada uno con su número y su envío al SRI.
 
 ## Pendiente real
 
-- **Nota de débito** (`/comprobantes/notas-debito/nueva/<venta>/`) y **guía de remisión** con cantidad parcial
-  (`/comprobantes/guias/nueva/<venta>/`): sondeo con dos POST idénticos = dos documentos con número y envío al SRI (la
-  guía por el total sí rechaza la segunda: «solo quedan 0 por trasladar»). No se cerraron aquí: sus modelos están en
-  `comprobantes` (otra migración, fuera de la 0041 decidida) y son formularios clásicos con «Revisar → Emitir» que
-  re-renderizan la página; el mismo mecanismo encaja, pero es otro encargo.
-- Liquidación de compra: sin hueco (una liquidación vigente por compra, bajo bloqueo). Retención y compra: ya rechazan
-  el repetido (`recorridos.md`).
+- Ninguno en la emisión por pantalla. La nota de débito y la guía de remisión, abiertas aquí, quedaron cerradas (sección
+  «Nota de débito y guía de remisión»). Liquidación de compra: sin hueco (una liquidación vigente por compra, bajo bloqueo
+  de la compra; `test_liquidaciones.py::test_una_liquidacion_por_compra` envía dos veces «Emitir» y queda una).
+  Retención: igual (`test_retenciones.py`, «ya tiene la retención»). Compra: ya rechaza el repetido (`recorridos.md`).
+
+## Nota de débito y guía de remisión
+
+Dos POST idénticos de «Emitir» creaban dos notas de débito (y dos guías por cantidad parcial), cada una con su número y su
+envío al SRI. Mismo mecanismo, sin otro nuevo:
+
+- `NotaDebito.clave_envio` y `GuiaRemision.clave_envio` (CharField 40, nula, `editable=False`) con
+  `UniqueConstraint(company, clave_envio)` parcial (`nota_debito_clave_envio_unica`, `guia_clave_envio_unica`).
+  Migración `comprobantes 0024_cc_clave_envio` (sobre 0023): solo AddField nulo y AddConstraint; el código publicado
+  inserta sin la columna. Declarada en `test_convivencia_versiones.py` (23) y en `test_migracion_vuelta_fase.py` (72;
+  cae con la vuelta a comprobantes 0013, no depende de `pos`, así que `sin_diseno` no cambia).
+- `snd.crear(..., clave_envio=None)` y `sg.crear(..., clave_envio=None)`: solo la guardan.
+- Vistas (`core/comprobantes/views.py`, `ClaveEnvioMixin`): el contexto lleva la clave que vino en el POST (sobrevive a
+  «Revisar» y al repintado tras un error) o una nueva (`uuid4().hex`) en cada carga. Con `action=emitir` y clave: si la
+  empresa activa ya tiene el documento, no se valida ni se crea nada ni se vuelve a llamar a
+  `generate_electronic_invoice()`: aviso (`messages.info`) «Esta nota de débito ya quedó guardada con el número
+  001-002-000000012. Revisa su estado en el listado.» (o «Esta guía de remisión…») y redirección al listado, como tras una
+  emisión normal. Dentro de la transacción, `esperar_turno` va antes del bloqueo de la factura y de la secuencia;
+  `Repetido` y el `IntegrityError` de su restricción (`es_choque`) se atienden fuera del `atomic` y antes del error
+  genérico; cualquier otro `IntegrityError` repinta el formulario como antes. Sin clave, todo igual.
+- Plan: `ALTAS_CON_CLAVE` es ahora una tabla (prefijo de ruta, modelo, acción): factura y nota de crédito con `add`;
+  `/comprobantes/notas-debito/nueva/` y `/comprobantes/guias/nueva/` (llevan el id de la factura) con `emitir`.
+  `reintento_guardado` deja pasar solo el reintento con la clave de un documento ya guardado de la empresa activa.
+- Plantillas: una línea `<input type="hidden" name="clave_envio" value="{{ clave_envio }}">` tras el `{% csrf_token %}`
+  de `comprobantes/notadebito/create.html` y `comprobantes/guia/create.html`.
+
+Contrato para Codex: el campo oculto `clave_envio` va **dentro** del `<form>` de las dos pantallas y viaja en los dos
+pasos («Revisar» y «Emitir»); el servidor lo devuelve igual al repintar (revisión o error), así que la página no debe
+regenerarlo ni vaciarlo. Una carga nueva (GET) trae otro. El repetido no es un error: llega como redirección al listado
+con el aviso en `messages` (nivel `info`), igual que una emisión normal.
+
+Pruebas (`tests/test_cc_clave_envio.py`, cada una para nota de débito y guía parcial salvo la de otra empresa): doble
+envío = un documento, un número, un envío al SRI, aviso en el listado; sin clave (o vacía) siguen saliendo dos; la clave
+sobrevive a «Revisar», una carga nueva trae otra y no sale en el XML ni en el listado; firma fallida tras reservar el
+número: el reintento con la misma clave emite con ese número; carrera simulada contra la restricción (sin consumir
+número); la misma clave en otra empresa es otro envío; reintento del documento que agotó el cupo = aviso del repetido
+(otra clave sigue en 403 del plan). Carrera real en PostgreSQL: la nota de débito es un caso más de
+`test_zz_clave_envio_concurrencia_pg.py` (la guía usa el mismo bloqueo y la misma vista base).
 
 ## Revisión adversarial
 

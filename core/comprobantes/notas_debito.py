@@ -82,9 +82,10 @@ def calcular(venta, datos, motivos):
     return doc, limpios, {'total_sin_impuestos': base, 'valor_iva': iva, 'valor_total': redondear(base + iva)}
 
 
-def crear(company, usuario, venta, datos, motivos, punto=None):
+def crear(company, usuario, venta, datos, motivos, punto=None, clave_envio=None):
     """Nota de débito guardada (aún sin firmar). Llamar dentro de una transacción; la vista firma después.
-    `punto`: punto de emisión ya validado para el usuario (core/configuracion/puntos.py); sin punto, el predeterminado."""
+    `punto`: punto de emisión ya validado para el usuario (core/configuracion/puntos.py); sin punto, el predeterminado.
+    `clave_envio`: la de la pantalla (core/pos/clave_envio.py); solo se guarda en la nota."""
     from core.configuracion.servicios import receipt_para_emitir
     from core.pos.models import Sale
     # Bloquea solo la venta (no su cliente ni su secuencia) y lee lo relacionado en otra consulta, sin bloqueo.
@@ -104,7 +105,7 @@ def crear(company, usuario, venta, datos, motivos, punto=None):
         razon_social=' '.join(cliente.user.names.split())[:300], direccion=' '.join((cliente.address or '').split())[:300],
         correo=correo if '@' in correo else '', enviar_correo=cliente.send_email_invoice,
         cod_doc_modificado=venta.receipt.voucher_type, num_doc_modificado=venta.voucher_number_full,
-        fecha_doc_sustento=venta.emission_date or venta.date_joined, **doc, **totales)
+        fecha_doc_sustento=venta.emission_date or venta.date_joined, clave_envio=clave_envio, **doc, **totales)
     nota.save()
     for m in limpios:
         NotaDebitoMotivo.objects.create(nota=nota, razon=m['razon'], valor=m['valor'])

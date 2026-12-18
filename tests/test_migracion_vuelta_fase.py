@@ -125,8 +125,10 @@ def test_vuelta_documentada_y_otra_ida_sobre_una_instalacion_con_menu(tmp_path):
             # Cierre comercial: pos 0039 (clave del pago a proveedores e índices de vencimientos con saldo, sobre pos 0038)
             # cae con la vuelta a pos 0019. 69 con eso.
             # Rendimiento del cierre comercial: pos 0040 (índices de fecha de registro, sobre pos 0039) cae también. 70 con eso.
-            # Clave del envío del cierre comercial: pos 0041 (sobre pos 0040) cae también. 71 en total.
-            assert len(pendientes(env)) == 71
+            # Clave del envío del cierre comercial: pos 0041 (sobre pos 0040) cae también. 71 con eso.
+            # Clave del envío de la nota de débito y la guía: comprobantes 0024 (sobre 0023) cae con la vuelta a comprobantes
+            # 0013. 72 en total.
+            assert len(pendientes(env)) == 72
             sin_fase = estado(env)
             assert not NUEVOS & {m[0] for m in sin_fase['modulos']}
             assert not any(c.startswith('change_anulado_sri_') for _, codigos in sin_fase['roles'].values() for c in codigos)

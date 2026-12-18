@@ -1,5 +1,5 @@
 """Concurrencia real en PostgreSQL de la clave del envío (core/pos/clave_envio.py): dos envíos simultáneos de la misma
-pantalla de factura o de nota de crédito, cada uno con su conexión. Los dos pasan la búsqueda inicial (esta transacción
+pantalla de factura, de nota de crédito o de nota de débito, cada uno con su conexión. Los dos pasan la búsqueda inicial (esta transacción
 retiene la secuencia hasta que ambos esperan: el primero la secuencia, el segundo el bloqueo consultivo de la clave); el
 segundo encuentra después el documento guardado, se deshace sin reservar número y responde como repetido: un documento,
 un envío al SRI y el siguiente número sin hueco. El choque con la restricción única queda de red (test_cc_clave_envio.py).
@@ -14,12 +14,15 @@ from django.contrib.auth.models import Group, Permission
 from django.db import connection, connections, transaction
 from django.test import Client as ClienteWeb
 
+from core.comprobantes.models import NotaDebito
+from core.configuracion import servicios as cfg
 from core.pos.models import CreditNote, Receipt, Sale, SaleDetail
 from core.tenancy.context import company_context
 from core.tenancy.models import ROLE_CLIENT, ROLE_OWNER
 from tests import ayuda_compras as ayuda, helpers
 from tests.test_cc_recorridos import acreditar, en, vender_lineas
 from tests.test_emision_sri import comprador, empresa, p12, sri  # noqa: F401
+from tests.test_notas_debito import formulario as formulario_nota
 from tests.test_zz_ventas_cxc_concurrencia_pg import esperando_bloqueo
 
 pytestmark = [
@@ -45,22 +48,30 @@ def navegador(empresa, usuario):  # noqa: F811
     return web
 
 
-@pytest.mark.parametrize('documento', ['factura', 'nota_de_credito'])
+@pytest.mark.parametrize('documento', ['factura', 'nota_de_credito', 'nota_de_debito'])
 def test_dos_envios_a_la_vez_con_la_misma_clave(empresa, comprador, sri, documento):  # noqa: F811
     dueno = helpers.crear_usuario('dueno.carrera.clave', empresa, ROLE_OWNER)
     producto = ayuda.crear_producto(empresa, 'CARRERA-1', stock=10)
     sri.respuestas_autorizacion = ['AUTORIZADO'] * 4
-    tipo, modelo = ('01', Sale) if documento == 'factura' else ('04', CreditNote)
+    tipo, modelo = {'factura': ('01', Sale), 'nota_de_credito': ('04', CreditNote), 'nota_de_debito': ('05', NotaDebito)}[documento]
     if documento == 'factura':
-        def enviar(web):
-            return vender_lineas(web, comprador, [(producto, 3)], clave_envio=CLAVE)
+        def enviar(web, clave=CLAVE):
+            return vender_lineas(web, comprador, [(producto, 3)], clave_envio=clave)
     else:
         vender_lineas(navegador(empresa, dueno), comprador, [(producto, 3)])
         venta = en(empresa, lambda: Sale.objects.get())
         detalle = en(empresa, lambda: SaleDetail.objects.get(sale=venta).pk)
 
-        def enviar(web):
-            return acreditar(web, venta, {detalle: 1}, clave_envio=CLAVE)
+        def enviar(web, clave=CLAVE):
+            return acreditar(web, venta, {detalle: 1}, clave_envio=clave)
+    if documento == 'nota_de_debito':   # formulario clásico: el repetido vuelve al listado con su aviso
+        en(empresa, lambda: cfg.configurar_otro_documento(empresa, '05', 'otro_sistema', '001-002-000000003', True))
+
+        def enviar(web, clave=CLAVE):  # noqa: F811
+            html = web.post(f'/comprobantes/notas-debito/nueva/{venta.pk}/', {**formulario_nota(), 'action': 'emitir',
+                                                                              'clave_envio': clave}, follow=True).content.decode()
+            repetido = 'ya quedó guardada' in html
+            return {'repetido': repetido, 'id': en(empresa, lambda: NotaDebito.objects.get(clave_envio=clave).pk) if repetido else None}
     webs = [navegador(empresa, dueno) for _ in range(2)]
     recepciones = len(sri.recepciones)
     resultados, errores = [None, None], []
@@ -92,9 +103,6 @@ def test_dos_envios_a_la_vez_con_la_misma_clave(empresa, comprador, sri, documen
     assert en(empresa, lambda: modelo.objects.filter(receipt=receipt).count()) == 1
     assert len(sri.recepciones) == recepciones + 1
     # el número del envío deshecho no se consumió: el siguiente documento es el consecutivo
-    if documento == 'factura':
-        vender_lineas(webs[0], comprador, [(producto, 1)], clave_envio='carrera-siguiente-0001')
-    else:
-        acreditar(webs[0], venta, {detalle: 1}, clave_envio='carrera-siguiente-0001')
+    enviar(webs[0], 'carrera-siguiente-0001')
     numeros = en(empresa, lambda: sorted(int(n) for n in modelo.objects.filter(receipt=receipt).values_list('voucher_number', flat=True)))
     assert numeros == [int(guardado.voucher_number), int(guardado.voucher_number) + 1]

@@ -1,8 +1,9 @@
 """Comprobantes adicionales emitidos desde Compras (retención 07, liquidación de compra 03): emisión y listado."""
 import re
+import uuid
 
 from django.contrib import messages
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import Q
 from django.http import HttpResponseRedirect
 from django.shortcuts import get_object_or_404
@@ -19,7 +20,7 @@ from core.configuracion import puntos as pt
 from core.comprobantes.forms import (DocumentoSustentoForm, GuiaForm, LineasGuiaFormSet, LineasLiquidacionFormSet,
                                      LineasRetencionFormSet, LiquidacionForm, MotivosNotaDebitoFormSet, NotaDebitoForm)
 from core.comprobantes.models import CodigoRetencion, GuiaRemision, LiquidacionCompra, NotaDebito, Retencion
-from core.pos import compras, emision
+from core.pos import clave_envio, compras, emision
 from core.pos.choices import INVOICE_STATUS, RETENTION_AGENT
 from core.security.mixins import GroupPermissionMixin
 from core.security.session import get_group
@@ -56,6 +57,32 @@ def avisar_resultado(request, comprobante, resultado, nombre='Retención'):
         messages.add_message(request, nivel, resultado.get('mensaje') or f'{nombre} {comprobante.voucher_number_full} autorizada.')
     else:
         messages.error(request, resultado.get('error') or f'No se pudo emitir la {nombre.lower()}.')
+
+
+class ClaveEnvioMixin:
+    """Clave del envío (core/pos/clave_envio.py) de un formulario «Revisar → Emitir» que crea un documento por envío (nota
+    de débito, guía de remisión). La página la conserva al repintarse (revisión o error) y una carga nueva trae otra; con
+    action=emitir, un envío con la clave de un documento ya guardado vuelve al listado con el aviso, sin crear nada."""
+    modelo_clave = None   # modelo con clave_envio y su restricción única (empresa, clave_envio)
+    restriccion_clave = ''
+    nombre_clave = ''     # «nota de débito», «guía de remisión»
+    url_lista = ''
+
+    def clave(self):
+        """Clave del envío de emisión o None (sin clave, o en «Revisar»: sin idempotencia, como antes)."""
+        return clave_envio.leer(self.request) if self.request.POST.get('action') == 'emitir' else None
+
+    def contexto_clave(self):
+        return {'clave_envio': clave_envio.leer(self.request) or uuid.uuid4().hex}
+
+    def repetido(self, documento):
+        """Lo que sigue a una emisión normal (aviso y listado), sin volver a generar ni enviar nada."""
+        messages.info(self.request, clave_envio.mensaje(documento, self.nombre_clave))
+        return HttpResponseRedirect(reverse(self.url_lista))
+
+    def previo_del_choque(self, error, clave):
+        """Documento con la clave si `error` es el choque con su restricción única (la transacción ya se deshizo)."""
+        return clave_envio.existente(self.modelo_clave, clave) if clave_envio.es_choque(error, self.restriccion_clave) else None
 
 
 class ComprobanteListView(GroupPermissionMixin, TemplateView):
@@ -340,10 +367,12 @@ class LiquidacionCrearView(GroupPermissionMixin, TemplateView):
         return HttpResponseRedirect(reverse(URL_LIQUIDACIONES))
 
 
-class NotaDebitoCrearView(GroupPermissionMixin, TemplateView):
+class NotaDebitoCrearView(ClaveEnvioMixin, GroupPermissionMixin, TemplateView):
     """Nota de débito sobre una factura autorizada: revisar (cálculo sin guardar) y luego emitir."""
     template_name = 'comprobantes/notadebito/create.html'
     permission_required = 'add_notadebito'
+    modelo_clave, restriccion_clave = NotaDebito, 'nota_debito_clave_envio_unica'   # clave del envío
+    nombre_clave, url_lista = 'nota de débito', URL_NOTAS_DEBITO
 
     def get_venta(self):
         from core.pos.models import Sale
@@ -364,13 +393,17 @@ class NotaDebitoCrearView(GroupPermissionMixin, TemplateView):
             'form': kwargs.get('form') or NotaDebitoForm(tarifas=tarifas, initial={'tarifa_iva': f'{tarifas[0]:.2f}',
                                                                                   'forma_pago': venta.payment_method or '20'}),
             'motivos': kwargs.get('motivos') or MotivosNotaDebitoFormSet(prefix='motivos'),
-            'resumen': kwargs.get('resumen'),
+            'resumen': kwargs.get('resumen'), **self.contexto_clave(),
         })
         context.update(pt.contexto_formulario(self.request, snd.TIPO_NOTA_DEBITO, self.request.POST.get('punto')))
         return context
 
     def post(self, request, *args, **kwargs):
         venta = self.get_venta()
+        clave = self.clave()
+        previa = clave_envio.existente(NotaDebito, clave)   # lo primero: el reintento de lo ya guardado no valida ni crea
+        if previa is not None:
+            return self.repetido(previa)
         form = NotaDebitoForm(request.POST, tarifas=snd.tarifas_permitidas(venta))
         motivos = MotivosNotaDebitoFormSet(request.POST, prefix='motivos')
         if not (form.is_valid() and motivos.is_valid()):
@@ -384,8 +417,17 @@ class NotaDebitoCrearView(GroupPermissionMixin, TemplateView):
                     'doc': doc, 'motivos': limpios, **totales}))
             punto = pt.punto_del_formulario(request.user, request.company, request.POST.get('punto'))   # el del formulario
             with transaction.atomic():
-                nota = snd.crear(request.company, request.user, venta, form.cleaned_data, filas, punto=punto)
+                clave_envio.esperar_turno(NotaDebito, clave)   # antes que la factura y la secuencia
+                nota = snd.crear(request.company, request.user, venta, form.cleaned_data, filas, punto=punto, clave_envio=clave)
                 emision.preparar(nota)   # si la firma o el plan fallan, se deshace: nada salió al SRI
+        except clave_envio.Repetido as e:
+            return self.repetido(e.documento)
+        except IntegrityError as e:   # fuera de la transacción, ya deshecha (número incluido)
+            previa = self.previo_del_choque(e, clave)
+            if previa is not None:
+                return self.repetido(previa)
+            form.add_error(None, str(e))
+            return self.render_to_response(self.get_context_data(form=form, motivos=motivos))
         except Exception as e:
             form.add_error(None, str(e))
             return self.render_to_response(self.get_context_data(form=form, motivos=motivos))
@@ -393,10 +435,12 @@ class NotaDebitoCrearView(GroupPermissionMixin, TemplateView):
         return HttpResponseRedirect(reverse(URL_NOTAS_DEBITO))
 
 
-class GuiaCrearView(GroupPermissionMixin, TemplateView):
+class GuiaCrearView(ClaveEnvioMixin, GroupPermissionMixin, TemplateView):
     """Guía de remisión de lo vendido en una factura autorizada: revisar (sin guardar) y luego emitir."""
     template_name = 'comprobantes/guia/create.html'
     permission_required = 'add_guiaremision'
+    modelo_clave, restriccion_clave = GuiaRemision, 'guia_clave_envio_unica'   # clave del envío
+    nombre_clave, url_lista = 'guía de remisión', URL_GUIAS
 
     def get_venta(self):
         from core.pos.models import Sale
@@ -431,12 +475,16 @@ class GuiaCrearView(GroupPermissionMixin, TemplateView):
             'form': kwargs.get('form') or GuiaForm(initial={'fecha_inicio': hoy, 'fecha_fin': hoy, 'dir_partida': partida,
                                                             'direccion': venta.client.address or '', 'motivo': 'Venta',
                                                             **sg.transportista_anterior()}),
-            'lineas': lineas, 'filas': filas, 'resumen': kwargs.get('resumen'),
+            'lineas': lineas, 'filas': filas, 'resumen': kwargs.get('resumen'), **self.contexto_clave(),
         })
         return context
 
     def post(self, request, *args, **kwargs):
         venta = self.get_venta()
+        clave = self.clave()
+        previa = clave_envio.existente(GuiaRemision, clave)   # lo primero: el reintento de lo ya guardado no valida ni crea
+        if previa is not None:
+            return self.repetido(previa)
         form = GuiaForm(request.POST)
         lineas = LineasGuiaFormSet(request.POST, prefix='lineas')
         if not (form.is_valid() and lineas.is_valid()):
@@ -449,8 +497,17 @@ class GuiaCrearView(GroupPermissionMixin, TemplateView):
                 return self.render_to_response(self.get_context_data(form=form, lineas=lineas, resumen={'doc': doc, 'detalle': detalle}))
             punto = pt.punto_del_formulario(request.user, request.company, request.POST.get('punto'))   # el del formulario
             with transaction.atomic():
-                guia = sg.crear(request.company, request.user, venta, form.cleaned_data, cantidades, punto=punto)
+                clave_envio.esperar_turno(GuiaRemision, clave)   # antes que la factura y la secuencia
+                guia = sg.crear(request.company, request.user, venta, form.cleaned_data, cantidades, punto=punto, clave_envio=clave)
                 emision.preparar(guia)   # si la firma o el plan fallan, se deshace: nada salió al SRI
+        except clave_envio.Repetido as e:
+            return self.repetido(e.documento)
+        except IntegrityError as e:   # fuera de la transacción, ya deshecha (número incluido)
+            previa = self.previo_del_choque(e, clave)
+            if previa is not None:
+                return self.repetido(previa)
+            form.add_error(None, str(e))
+            return self.render_to_response(self.get_context_data(form=form, lineas=lineas))
         except Exception as e:
             form.add_error(None, str(e))
             return self.render_to_response(self.get_context_data(form=form, lineas=lineas))

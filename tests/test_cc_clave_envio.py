@@ -1,4 +1,5 @@
-"""Cierre comercial · clave del envío (idempotencia) de la factura, la nota de crédito y el gasto (core/pos/clave_envio.py).
+"""Cierre comercial · clave del envío (idempotencia) de la factura, la nota de crédito, el gasto, la nota de débito y la guía
+de remisión (core/pos/clave_envio.py).
 
 Un doble envío de la pantalla con la misma clave registra el documento una sola vez (un número, una salida de stock, una
 cuenta por cobrar, un envío al SRI) y la respuesta del repetido trae repetido, id y mensaje; sin clave todo sigue como antes;
@@ -10,6 +11,8 @@ from django.db import IntegrityError
 from django.test import Client as ClienteWeb
 import pytest
 
+from core.comprobantes.models import GuiaRemision, NotaDebito
+from core.configuracion import servicios as cfg
 from core.pos import clave_envio, emision
 from core.pos.models import Client, CreditNote, CtasCollect, Expenses, Sale, SaleDetail
 from core.suscripciones.models import SubscriptionPeriod
@@ -19,6 +22,8 @@ from tests import ayuda_compras as ayuda, helpers
 from tests.ayudas_proformas import crear_proforma, datos_ejemplo, productos_por_tarifa
 from tests.test_cc_recorridos import acreditar, en, stock, vender_lineas
 from tests.test_emision_sri import CLAVE as CLAVE_FIRMA, comprador, dueno, empresa, p12, sri, web  # noqa: F401
+from tests.test_guias import formulario as formulario_guia
+from tests.test_notas_debito import formulario as formulario_nota
 from tests.test_proformas_conversion import emitir as emitir_proforma, precarga, secuencia
 
 pytestmark = pytest.mark.django_db
@@ -226,3 +231,152 @@ def test_solo_el_choque_de_la_clave_se_toma_por_repetido():
     assert not clave_envio.es_choque(IntegrityError('UNIQUE constraint failed: pos_sale.receipt_id, pos_sale.voucher_number'),
                                      'venta_clave_envio_unica')
     assert not clave_envio.es_choque(ValueError('clave_envio'), 'venta_clave_envio_unica')
+
+
+# Nota de débito y guía de remisión: formularios «Revisar → Emitir» de comprobantes (la emisión redirige al listado con un
+# aviso). (modelo, listado, nombre del aviso, primer número de la numeración de numerar()).
+EMITIDOS = {'nota': (NotaDebito, '/comprobantes/notas-debito/', 'nota de débito', '000000004'),
+            'guia': (GuiaRemision, '/comprobantes/guias/', 'guía de remisión', '000000010')}
+
+
+def numerar(empresa):  # noqa: F811
+    """Numeración de notas de débito (sigue a la 3) y de guías (sigue a la 9) confirmada en «Otros comprobantes»."""
+    en(empresa, lambda: cfg.configurar_otro_documento(empresa, '05', 'otro_sistema', '001-002-000000003', True))
+    en(empresa, lambda: cfg.configurar_otro_documento(empresa, '06', 'otro_sistema', '001-002-000000009', True))
+
+
+@pytest.fixture
+def factura(web, empresa, comprador, producto, sri):  # noqa: F811
+    """Factura autorizada 001-002-000000271 con 2 unidades."""
+    sri.respuestas_autorizacion = ['AUTORIZADO']
+    vender_lineas(web, comprador, [(producto, 2)])
+    return en(empresa, lambda: Sale.objects.get())
+
+
+@pytest.fixture
+def numeracion(empresa):  # noqa: F811
+    numerar(empresa)
+
+
+def emitir_comprobante(web, tipo, factura, clave=None, action='emitir'):  # noqa: F811
+    """POST de la nota de débito ($1 de interés) o de la guía parcial (1 de las 2 unidades), siguiendo la redirección."""
+    post = formulario_nota(motivos=[('Interés por mora', '1.00')]) if tipo == 'nota' else formulario_guia(factura, cantidad='1')
+    post['action'] = action
+    if clave is not None:
+        post['clave_envio'] = clave
+    return web.post(f'{EMITIDOS[tipo][1]}nueva/{factura.pk}/', post, follow=True)
+
+
+def aviso_repetido(documento, nombre):
+    return f'Esta {nombre} ya quedó guardada con el número {documento.voucher_number_full}. Revisa su estado en el listado.'
+
+
+@pytest.mark.parametrize('tipo', ['nota', 'guia'])
+def test_doble_envio_de_nota_de_debito_y_guia_parcial_con_la_misma_clave(web, empresa, factura, numeracion, sri, tipo):  # noqa: F811
+    modelo, lista, nombre, numero = EMITIDOS[tipo]
+    sri.respuestas_autorizacion = ['AUTORIZADO'] * 2
+    primera = emitir_comprobante(web, tipo, factura, CLAVE)
+    segunda = emitir_comprobante(web, tipo, factura, CLAVE)
+    documento = en(empresa, lambda: modelo.objects.get())
+    assert primera.redirect_chain == segunda.redirect_chain == [(lista, 302)] and documento.clave_envio == CLAVE
+    assert 'ya quedó guardada' not in primera.content.decode()
+    assert aviso_repetido(documento, nombre) in segunda.content.decode()
+    assert len(sri.recepciones) == 2   # la factura y un solo envío del documento
+    # el número no se consumió dos veces: el de otra pantalla es el consecutivo
+    emitir_comprobante(web, tipo, factura, 'otra-pantalla-0001')
+    assert numeros(empresa, modelo) == [numero, f'{int(numero) + 1:09d}']
+
+
+@pytest.mark.parametrize('tipo', ['nota', 'guia'])
+def test_nota_de_debito_y_guia_sin_clave_siguen_creando_dos(web, empresa, factura, numeracion, sri, tipo):  # noqa: F811
+    """Compatibilidad: un formulario sin el campo (o con él vacío) emite como antes."""
+    modelo = EMITIDOS[tipo][0]
+    sri.respuestas_autorizacion = ['AUTORIZADO'] * 2
+    emitir_comprobante(web, tipo, factura)
+    emitir_comprobante(web, tipo, factura, '  ')
+    assert en(empresa, lambda: list(modelo.objects.values_list('clave_envio', flat=True))) == [None, None]
+    assert len(sri.recepciones) == 3
+
+
+@pytest.mark.parametrize('tipo', ['nota', 'guia'])
+def test_la_clave_sobrevive_a_revisar_y_una_carga_nueva_trae_otra(web, empresa, factura, numeracion, sri, tipo):  # noqa: F811
+    modelo, lista, _, _ = EMITIDOS[tipo]
+    claves = [web.get(f'{lista}nueva/{factura.pk}/').context['clave_envio'] for _ in range(2)]
+    assert claves[0] != claves[1] and all(len(c) == 32 for c in claves)
+    revision = emitir_comprobante(web, tipo, factura, claves[0], action='calcular').content.decode()
+    assert 'Revisa antes de emitir' in revision and f'name="clave_envio" value="{claves[0]}"' in revision
+    assert not en(empresa, modelo.objects.exists)
+    sri.respuestas_autorizacion = ['AUTORIZADO']
+    emitir_comprobante(web, tipo, factura, claves[0])
+    documento = en(empresa, lambda: modelo.objects.get())
+    # guardada, pero fuera del XML y del listado (editable=False)
+    assert documento.clave_envio == claves[0] and claves[0] not in documento.xml_signed
+    assert claves[0] not in web.get(lista).content.decode()
+
+
+@pytest.mark.parametrize('tipo', ['nota', 'guia'])
+def test_reintento_de_nota_de_debito_y_guia_tras_un_fallo_emite(web, empresa, factura, numeracion, sri, tipo):  # noqa: F811
+    """La firma falla después de reservar el número: todo se deshace, la página se repinta con la misma clave y el
+    reintento con ella emite con ese mismo número."""
+    modelo, _, _, numero = EMITIDOS[tipo]
+    empresa.electronic_signature_key = 'equivocada'
+    empresa.save()
+    fallida = emitir_comprobante(web, tipo, factura, CLAVE)
+    assert 'La clave no abre la firma electrónica' in fallida.content.decode() and fallida.context['clave_envio'] == CLAVE
+    assert not en(empresa, modelo.objects.exists)
+    empresa.electronic_signature_key = CLAVE_FIRMA
+    empresa.save()
+    sri.respuestas_autorizacion = ['AUTORIZADO']
+    assert 'ya quedó guardada' not in emitir_comprobante(web, tipo, factura, CLAVE).content.decode()
+    assert en(empresa, lambda: list(modelo.objects.values_list('voucher_number', 'clave_envio'))) == [(numero, CLAVE)]
+
+
+@pytest.mark.parametrize('tipo', ['nota', 'guia'])
+def test_choque_de_nota_de_debito_y_guia_con_la_restriccion(web, empresa, factura, numeracion, sri, monkeypatch, tipo):  # noqa: F811
+    """Carrera simulada como en la factura: ninguna búsqueda ve el documento del otro envío, la inserción choca con la
+    restricción única, la transacción se deshace (número incluido) y se responde como un repetido."""
+    modelo, lista, nombre, numero = EMITIDOS[tipo]
+    sri.respuestas_autorizacion = ['AUTORIZADO'] * 2
+    emitir_comprobante(web, tipo, factura, CLAVE)
+    original, vistas = clave_envio.existente, []
+
+    def sin_ver_la_primera(m, clave):
+        vistas.append(m)
+        return None if len(vistas) <= 2 else original(m, clave)
+    monkeypatch.setattr(clave_envio, 'existente', sin_ver_la_primera)
+    r = emitir_comprobante(web, tipo, factura, CLAVE)   # sin undo(): quitaría también el SRI simulado
+    documento = en(empresa, lambda: modelo.objects.get())
+    assert r.redirect_chain == [(lista, 302)] and aviso_repetido(documento, nombre) in r.content.decode() and len(vistas) == 3
+    emitir_comprobante(web, tipo, factura, 'otra-pantalla-0001')
+    assert numeros(empresa, modelo) == [numero, f'{int(numero) + 1:09d}'] and len(sri.recepciones) == 3
+
+
+def test_la_misma_clave_de_nota_de_debito_en_otra_empresa_es_otro_envio(web, empresa, factura, numeracion, sri,  # noqa: F811
+                                                                        emisora_b):
+    empresa_b, web_b, comprador_b, producto_b = emisora_b
+    sri.respuestas_autorizacion = ['AUTORIZADO'] * 3
+    emitir_comprobante(web, 'nota', factura, CLAVE)
+    vender_lineas(web_b, comprador_b, [(producto_b, 2)])
+    numerar(empresa_b)
+    respuesta = emitir_comprobante(web_b, 'nota', en(empresa_b, lambda: Sale.objects.get()), CLAVE)
+    assert respuesta.redirect_chain == [('/comprobantes/notas-debito/', 302)]
+    assert 'ya quedó guardada' not in respuesta.content.decode()
+    assert (numeros(empresa, NotaDebito), numeros(empresa_b, NotaDebito)) == (['000000004'], ['000000004'])
+    assert en(empresa_b, lambda: NotaDebito.objects.get().clave_envio) == CLAVE and len(sri.recepciones) == 4
+
+
+@pytest.mark.parametrize('tipo', ['nota', 'guia'])
+def test_reintento_de_nota_de_debito_y_guia_que_agotaron_el_cupo(web, empresa, factura, numeracion, sri, tipo):  # noqa: F811
+    """Como en la factura: el reintento (misma clave) del documento que agotó el cupo vuelve al listado con el aviso del
+    repetido y no con «cupo agotado»; otra pantalla (otra clave) sigue bloqueada por el plan."""
+    modelo, lista, nombre, _ = EMITIDOS[tipo]
+    sri.respuestas_autorizacion = ['AUTORIZADO']
+    emitir_comprobante(web, tipo, factura, CLAVE)
+    en(empresa, lambda: SubscriptionPeriod.objects.filter(company=empresa).update(document_limit=2, documents_used=2))
+    assert estado_empresa(empresa).codigo == 'cupo_agotado'
+    segunda = emitir_comprobante(web, tipo, factura, CLAVE)
+    documento = en(empresa, lambda: modelo.objects.get())
+    assert segunda.redirect_chain == [(lista, 302)] and aviso_repetido(documento, nombre) in segunda.content.decode()
+    otra = emitir_comprobante(web, tipo, factura, 'otra-pantalla-0001')
+    assert otra.status_code == 403 and otra.json()['codigo'] == 'plan'
+    assert (en(empresa, modelo.objects.count), len(sri.recepciones)) == (1, 2)

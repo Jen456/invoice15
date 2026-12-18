@@ -15,6 +15,7 @@
         <div class="alert alert-warning" role="alert">{{ impedimento }} <a href="/pos/sale/admin/">Volver a las facturas</a></div>
     {% else %}
     <form method="post" class="fp-retencion-form" novalidate>{% csrf_token %}
+        <input type="hidden" name="clave_envio" value="{{ clave_envio }}">
         {% for error in form.non_field_errors %}<div class="alert alert-danger" role="alert">{{ error }}</div>{% endfor %}
         {% include 'configuracion/_punto_emision.html' %}
         <section class="card fp-retencion-panel mb-3"><div class="card-body">
