@@ -10,6 +10,7 @@ from django.contrib import messages
 from django.http import HttpResponseRedirect, JsonResponse
 from django.utils import timezone
 
+from core.pos import clave_envio
 from core.security.session import get_group
 from core.suscripciones.reglas import (MENSAJE_COMPLEMENTO, MENSAJE_SOLO_ILIMITADO, URL_SUSCRIPCION, complemento_habilitado,
                                       es_emision, requiere_complemento, requiere_ilimitado, requiere_plan)
@@ -70,9 +71,10 @@ class PlanMiddleware:
         if getattr(request, 'company', None) is not None and request.user.is_authenticated \
                 and requiere_plan(request.path):
             estado = estado_de_peticion(request)
-            if estado.gratuito \
-                    or estado.vencido and (es_emision(request) or not _solo_consulta(request)) \
-                    or estado.codigo == 'cupo_agotado' and es_emision(request):
+            if (estado.gratuito
+                    or estado.vencido and (es_emision(request) or not _solo_consulta(request))
+                    or estado.codigo == 'cupo_agotado' and es_emision(request)) \
+                    and not clave_envio.reintento_guardado(request):   # el reintento de lo ya guardado no crea nada
                 return self.bloquear(request, mensaje_de_bloqueo(estado))
         if getattr(request, 'company', None) is not None and request.user.is_authenticated \
                 and requiere_ilimitado(request.path):

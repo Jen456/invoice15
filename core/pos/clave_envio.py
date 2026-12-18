@@ -12,6 +12,8 @@ from django.db import IntegrityError, connection
 
 LARGO = 40
 BLOQUEO_CLAVE = 0x434C5645   # 'CLVE': clase del bloqueo consultivo de PostgreSQL de un envío con clave
+# Altas con clave que el middleware del plan bloquea como emisión (core/suscripciones/reglas.py, RUTAS_DE_EMISION).
+ALTAS_CON_CLAVE = {'/pos/sale/admin/add/': 'Sale', '/pos/credit/note/admin/add/': 'CreditNote'}
 
 
 class Repetido(Exception):
@@ -30,6 +32,17 @@ def leer(request):
 def existente(modelo, clave):
     """Documento de la empresa activa (manager con empresa) que ya tiene esa clave, o None."""
     return modelo.objects.filter(clave_envio=clave).first() if clave else None
+
+
+def reintento_guardado(request):
+    """True si es el alta (action=add) de factura o nota de crédito con la clave de un documento que la empresa activa ya
+    guardó. El middleware del plan la deja pasar: si ese mismo documento agotó el cupo (o el plan venció entretanto), la vista
+    responde con él sin crear nada, en vez de un «cupo agotado» que haría creer que no se emitió."""
+    modelo = ALTAS_CON_CLAVE.get(request.path)
+    if modelo is None or request.method != 'POST' or request.POST.get('action') != 'add':
+        return False
+    from core.pos import models
+    return existente(getattr(models, modelo), leer(request)) is not None
 
 
 def esperar_turno(modelo, clave):

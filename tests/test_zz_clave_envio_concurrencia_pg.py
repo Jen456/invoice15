@@ -1,7 +1,8 @@
 """Concurrencia real en PostgreSQL de la clave del envío (core/pos/clave_envio.py): dos envíos simultáneos de la misma
 pantalla de factura o de nota de crédito, cada uno con su conexión. Los dos pasan la búsqueda inicial (esta transacción
-retiene la secuencia hasta que ambos esperan su bloqueo); el segundo choca con la restricción única, su transacción se
-deshace con el número reservado y responde como repetido: un documento, un envío al SRI y el siguiente número sin hueco.
+retiene la secuencia hasta que ambos esperan: el primero la secuencia, el segundo el bloqueo consultivo de la clave); el
+segundo encuentra después el documento guardado, se deshace sin reservar número y responde como repetido: un documento,
+un envío al SRI y el siguiente número sin hueco. El choque con la restricción única queda de red (test_cc_clave_envio.py).
 
 Usa transacciones reales (transaction=True), que al terminar vacían la base: por eso se llama test_zz_* y crea sus datos."""
 import json

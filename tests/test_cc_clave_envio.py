@@ -4,13 +4,16 @@ Un doble envío de la pantalla con la misma clave registra el documento una sola
 cuenta por cobrar, un envío al SRI) y la respuesta del repetido trae repetido, id y mensaje; sin clave todo sigue como antes;
 un intento fallido no consume la clave; la misma clave en otra empresa es otro envío. La carrera real con dos conexiones está
 en test_zz_clave_envio_concurrencia_pg.py (transacciones reales)."""
+from django.core import mail
 from django.core.files.base import ContentFile
 from django.db import IntegrityError
 from django.test import Client as ClienteWeb
 import pytest
 
-from core.pos import clave_envio
+from core.pos import clave_envio, emision
 from core.pos.models import Client, CreditNote, CtasCollect, Expenses, Sale, SaleDetail
+from core.suscripciones.models import SubscriptionPeriod
+from core.suscripciones.servicios import estado_empresa
 from core.tenancy.models import ROLE_OWNER
 from tests import ayuda_compras as ayuda, helpers
 from tests.ayudas_proformas import crear_proforma, datos_ejemplo, productos_por_tarifa
@@ -73,6 +76,40 @@ def test_doble_envio_de_nota_de_credito_con_la_misma_clave(web, empresa, comprad
     assert (segunda['repetido'], segunda['id'], nota.clave_envio) == (True, nota.pk, CLAVE)
     assert f'Esta nota de crédito ya quedó guardada con el número {nota.voucher_number_full}' in segunda['mensaje']
     assert (stock(empresa, producto), len(sri.recepciones), numeros(empresa, CreditNote)) == (8, 2, ['000000005'])
+
+
+@pytest.mark.parametrize('estado', [emision.AUTORIZADA, emision.EN_PROCESO, emision.DEVUELTA])
+def test_el_repetido_no_vuelve_al_sri_ni_al_correo(web, empresa, comprador, producto, sri, estado):  # noqa: F811
+    """Autorizada (print_url), aún en proceso (en_proceso) o devuelta por el SRI (solo el mensaje: la pantalla va al listado):
+    el repetido solo informa. Ni envío, ni consulta al SRI, ni correo, ni stock nuevos; lo pendiente sigue en el listado."""
+    if estado == emision.DEVUELTA:
+        sri.respuestas_recepcion = [('DEVUELTA', [('35', 'ARCHIVO NO CUMPLE ESTRUCTURA XML')])]
+    else:
+        sri.respuestas_autorizacion = ['AUTORIZADO' if estado == emision.AUTORIZADA else None] * 3
+    vender_lineas(web, comprador, [(producto, 2)], clave_envio=CLAVE)
+    antes = (len(sri.recepciones), len(sri.consultas), len(mail.outbox))
+    segunda = vender_lineas(web, comprador, [(producto, 2)], clave_envio=CLAVE)
+    venta = en(empresa, lambda: Sale.objects.get())
+    assert venta.status == estado and antes[0] == 1
+    assert (len(sri.recepciones), len(sri.consultas), len(mail.outbox), stock(empresa, producto)) == (*antes, 8)
+    assert (segunda['repetido'], segunda['id'], bool(segunda.get('print_url')), segunda.get('en_proceso', False)) == (
+        True, venta.pk, estado == emision.AUTORIZADA, estado == emision.EN_PROCESO)
+    assert segunda['mensaje'] == (f'Esta factura ya quedó guardada con el número {venta.voucher_number_full}. '
+                                  'Revisa su estado en el listado.')
+
+
+def test_reintento_de_la_factura_que_agoto_el_cupo(web, empresa, comprador, producto, sri):  # noqa: F811
+    """Si la factura agotó el cupo del plan, su reintento (misma clave) recibe la factura y no «cupo agotado», que haría
+    creer que no se emitió; otra pantalla (otra clave) sigue bloqueada por el plan."""
+    sri.respuestas_autorizacion = ['AUTORIZADO']
+    vender_lineas(web, comprador, [(producto, 2)], clave_envio=CLAVE)
+    en(empresa, lambda: SubscriptionPeriod.objects.filter(company=empresa).update(document_limit=1, documents_used=1))
+    assert estado_empresa(empresa).codigo == 'cupo_agotado'
+    segunda = vender_lineas(web, comprador, [(producto, 2)], clave_envio=CLAVE)
+    assert (segunda['repetido'], segunda['id']) == (True, en(empresa, lambda: Sale.objects.get().pk))
+    otra = vender_lineas(web, comprador, [(producto, 2)], clave_envio='otra-pantalla-0001')
+    assert otra['codigo'] == 'plan' and 'repetido' not in otra
+    assert (numeros(empresa), stock(empresa, producto), len(sri.recepciones)) == (['000000271'], 8, 1)
 
 
 def test_sin_clave_dos_envios_siguen_creando_dos(web, empresa, comprador, producto, sri):  # noqa: F811
