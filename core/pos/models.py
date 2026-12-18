@@ -1169,6 +1169,9 @@ class Sale(TenantModel):
     # fijada en la primera firma (emision.preparar) y estable en los reintentos. None = RIDE original (históricas o fuera
     # del piloto). Solo presentación: no entra en el XML ni en la firma. editable=False: fuera de SaleForm y de toJSON.
     ride_diseno = models.JSONField(null=True, blank=True, editable=False, verbose_name='Diseño del RIDE')
+    # Clave del envío de la pantalla (core/pos/clave_envio.py): un doble envío devuelve esta factura sin crear otra. NULL en
+    # las anteriores y en las que llegan sin ella. editable=False: fuera de SaleForm, de toJSON, del XML y del RIDE.
+    clave_envio = models.CharField(max_length=40, null=True, blank=True, editable=False, verbose_name='Clave del envío (idempotencia)')
 
     def __str__(self):
         return self.get_full_name()
@@ -1398,7 +1401,9 @@ class Sale(TenantModel):
     class Meta:
         verbose_name = 'Venta'
         verbose_name_plural = 'Ventas'
-        constraints = [models.UniqueConstraint(fields=['receipt', 'voucher_number'], name='venta_numero_unico_por_secuencia')]
+        constraints = [models.UniqueConstraint(fields=['receipt', 'voucher_number'], name='venta_numero_unico_por_secuencia'),
+                       models.UniqueConstraint(fields=['company', 'clave_envio'], condition=models.Q(clave_envio__isnull=False),
+                                               name='venta_clave_envio_unica')]
         # venta_registro: listados por rango de fechas de registro (cierre-comercial/optimizacion.md).
         indexes = [models.Index(fields=['company', 'emission_date'], name='venta_emision'),
                    models.Index(fields=['company', 'date_joined'], name='venta_registro')]
@@ -1813,6 +1818,8 @@ class Expenses(TenantModel):
     medio_pago = models.CharField(max_length=15, choices=MEDIOS_DE_PAGO, blank=True, default='', verbose_name='Medio de pago')
     referencia = models.CharField(max_length=100, blank=True, default='',
                                   verbose_name='Referencia (n.º de transferencia, cheque o comprobante)')
+    # Clave del envío de la pantalla (core/pos/clave_envio.py), como en la factura: un doble envío no registra otro gasto.
+    clave_envio = models.CharField(max_length=40, null=True, blank=True, editable=False, verbose_name='Clave del envío (idempotencia)')
 
     def __str__(self):
         return self.description
@@ -1836,6 +1843,8 @@ class Expenses(TenantModel):
     class Meta:
         verbose_name = 'Gasto'
         verbose_name_plural = 'Gastos'
+        constraints = [models.UniqueConstraint(fields=['company', 'clave_envio'], condition=models.Q(clave_envio__isnull=False),
+                                               name='gasto_clave_envio_unica')]
 
 
 class Promotions(TenantModel):
@@ -1955,6 +1964,8 @@ class CreditNote(TenantModel):
     cxc_ajuste = models.CharField(max_length=12, choices=AJUSTE_CXC, default='pendiente', verbose_name='Ajuste de la cuenta por cobrar')
     abono_cxc = models.OneToOneField('pos.PaymentsCtaCollect', null=True, blank=True, on_delete=models.PROTECT,
                                      related_name='nota_credito', verbose_name='Abono en la cuenta por cobrar')
+    # Clave del envío de la pantalla (core/pos/clave_envio.py), como en la factura.
+    clave_envio = models.CharField(max_length=40, null=True, blank=True, editable=False, verbose_name='Clave del envío (idempotencia)')
 
     def __str__(self):
         return self.motive
@@ -2159,7 +2170,9 @@ class CreditNote(TenantModel):
     class Meta:
         verbose_name = 'Nota de Credito'
         verbose_name_plural = 'Notas de Credito'
-        constraints = [models.UniqueConstraint(fields=['receipt', 'voucher_number'], name='nota_numero_unico_por_secuencia')]
+        constraints = [models.UniqueConstraint(fields=['receipt', 'voucher_number'], name='nota_numero_unico_por_secuencia'),
+                       models.UniqueConstraint(fields=['company', 'clave_envio'], condition=models.Q(clave_envio__isnull=False),
+                                               name='nota_credito_clave_envio_unica')]
         indexes = [models.Index(fields=['company', 'emission_date'], name='nc_emision')]
         default_permissions = ()
         permissions = (

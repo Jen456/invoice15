@@ -74,21 +74,23 @@ def compra_de_mercaderia(empresa, usuario, producto, cantidad, costo, **cambios)
                                     [ayuda.linea_producto(producto, cant=cantidad, price=costo)])
 
 
-def vender_lineas(web, cliente, lineas, credito=False):  # noqa: F811
-    """POST «Emitir factura» de la pantalla de venta con [(producto, cantidad)] al precio del catálogo (11,50 con IVA)."""
+def vender_lineas(web, cliente, lineas, credito=False, **extra):  # noqa: F811
+    """POST «Emitir factura» de la pantalla de venta con [(producto, cantidad)] al precio del catálogo (11,50 con IVA).
+    `extra`: más campos del formulario (p. ej. clave_envio)."""
     datos = {'action': 'add', 'receipt': '01', 'client': cliente.pk, 'payment_type': 'efectivo', 'time_limit': '0',
              'date_joined': HOY.isoformat(), 'payment_method': '01', 'additional_info': '[]',
              'products': json.dumps([{'id': p.pk, 'cant': c, 'precio_con_iva': '11.50', 'dscto': 0} for p, c in lineas])}
     if credito:
         datos.update(payment_type='credito', end_credit=(HOY + timedelta(days=30)).isoformat())
+    datos.update(extra)
     return web.post(f'{VENTAS}add/', datos).json()
 
 
-def acreditar(web, venta, cantidades):  # noqa: F811
-    """POST «Nota de crédito» de la pantalla con {detalle de la venta: cantidad}."""
+def acreditar(web, venta, cantidades, **extra):  # noqa: F811
+    """POST «Nota de crédito» de la pantalla con {detalle de la venta: cantidad}; `extra`: más campos (clave_envio)."""
     productos = [{'id': detalle, 'quantity': cantidad} for detalle, cantidad in cantidades.items()]
     return web.post('/pos/credit/note/admin/add/', {'action': 'add', 'sale': venta.pk, 'motive': 'Devolución ficticia',
-                                                     'products': json.dumps(productos)}).json()
+                                                     'products': json.dumps(productos), **extra}).json()
 
 
 def stock(empresa, producto):  # noqa: F811
@@ -318,23 +320,21 @@ def test_nota_de_credito_ajuste_economico_y_devolucion(web, empresa, dueno, comp
     assert [en(empresa_b, m.objects.count) for m in (CreditNote, PaymentsCtaCollect)] == [0, 0]
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason='Pendiente real: la emisión de factura y de nota de crédito no tiene clave de envío en el '
-                                       'servidor; un doble envío de la misma pantalla crea dos comprobantes con número y envío al '
-                                       'SRI. El remedio toca la emisión (protegida) y el formulario (Codex): ver recorridos.md.')
 @pytest.mark.parametrize('documento', ['factura', 'nota_de_credito'])
 def test_doble_envio_de_la_pantalla_no_duplica_el_comprobante(web, empresa, comprador, sri, documento):  # noqa: F811
+    """Los dos POST llevan la misma clave del envío (campo oculto de la pantalla, core/pos/clave_envio.py)."""
     producto = ayuda.crear_producto(empresa, 'REC-DOB', stock=10)
     sri.respuestas_autorizacion = ['AUTORIZADO'] * 4
-    vender_lineas(web, comprador, [(producto, 3)])
+    vender_lineas(web, comprador, [(producto, 3)], clave_envio='recorrido-factura-0001')
     if documento == 'factura':
-        vender_lineas(web, comprador, [(producto, 3)])
-        assert en(empresa, Sale.objects.count) == 1
+        assert vender_lineas(web, comprador, [(producto, 3)], clave_envio='recorrido-factura-0001')['repetido'] is True
+        assert (en(empresa, Sale.objects.count), stock(empresa, producto), len(sri.recepciones)) == (1, 7, 1)
     else:
         venta = en(empresa, lambda: Sale.objects.get())
         detalle = en(empresa, lambda: SaleDetail.objects.get(sale=venta).pk)
-        acreditar(web, venta, {detalle: 1})
-        acreditar(web, venta, {detalle: 1})
-        assert en(empresa, CreditNote.objects.count) == 1
+        acreditar(web, venta, {detalle: 1}, clave_envio='recorrido-nota-0001')
+        assert acreditar(web, venta, {detalle: 1}, clave_envio='recorrido-nota-0001')['repetido'] is True
+        assert (en(empresa, CreditNote.objects.count), stock(empresa, producto), len(sri.recepciones)) == (1, 8, 2)
 
 
 # ---------------------------------------------------------------- 6. recibidos → libros → conciliación → ATS y formularios

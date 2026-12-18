@@ -1,4 +1,5 @@
 import json
+import uuid
 
 from django.db import transaction
 from django.http import HttpResponse
@@ -7,6 +8,7 @@ from django.views.generic import CreateView, UpdateView, DeleteView, FormView
 
 from core.adjuntos import registro as adjuntos
 from core.adjuntos.servicios import al_eliminar_documento
+from core.pos import clave_envio
 from core.pos.forms import ExpensesForm, Expenses
 from core.reports.forms import ReportForm
 from core.security.mixins import GroupPermissionMixin
@@ -59,11 +61,24 @@ class ExpensesCreateView(GroupPermissionMixin, CreateView):
         action = request.POST['action']
         try:
             if action == 'add':
-                form = self.get_form()
-                with transaction.atomic():   # el comprobante adjunto (opcional) va en la misma transacción que el gasto
-                    data = form.save()
-                    if not data.get('error'):
-                        adjuntos.adjuntar_al_registrar(request, 'gasto', form.instance)
+                # Clave del envío (core/pos/clave_envio.py): con un gasto que ya la tiene no se registra otro ni su adjunto.
+                clave = clave_envio.leer(request)
+                previo = clave_envio.existente(Expenses, clave)
+                if previo is None:
+                    form = self.get_form()
+                    form.instance.clave_envio = clave
+                    try:
+                        with transaction.atomic():   # el comprobante adjunto (opcional) va en la misma transacción que el gasto
+                            clave_envio.esperar_turno(Expenses, clave)
+                            data = form.save()
+                            if not data.get('error'):
+                                adjuntos.adjuntar_al_registrar(request, 'gasto', form.instance)
+                    except clave_envio.Repetido as e:
+                        previo = e.documento
+                    if data.get('error') and clave:   # dos envíos a la vez: form.save() calla el choque y todo se deshizo
+                        previo = clave_envio.existente(Expenses, clave)
+                if previo is not None:
+                    data = {'repetido': True, 'id': previo.pk, 'mensaje': 'Este gasto ya quedó registrado. Revísalo en el listado.'}
             else:
                 data['error'] = 'No ha seleccionado ninguna opción'
         except Exception as e:
@@ -73,6 +88,7 @@ class ExpensesCreateView(GroupPermissionMixin, CreateView):
     def get_context_data(self, **kwargs):
         context = super().get_context_data()
         context['title'] = 'Nuevo registro de un Gasto'
+        context['clave_envio'] = uuid.uuid4().hex   # idempotencia del alta (core/pos/clave_envio.py)
         context['list_url'] = self.success_url
         context['url_gasto'] = URL_GASTO
         context['action'] = 'add'

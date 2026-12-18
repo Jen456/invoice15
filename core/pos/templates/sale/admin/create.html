@@ -20,6 +20,8 @@
 {% block form_title %}<span id="fp-sale-title">Nueva factura</span>{% endblock %}
 
 {% block form_fields %}
+    {# Clave del envío (core/pos/clave_envio.py): un doble envío de esta pantalla no emite otro comprobante. #}
+    <input type="hidden" name="clave_envio" value="{{ clave_envio }}">
     {% if proforma_facturar %}
         <div class="alert alert-info fp-proforma-aviso" role="status">
             <p class="mb-1"><b>Facturando la cotización {{ proforma_facturar.numero }} (total USD {{ proforma_facturar.total }})</b></p>

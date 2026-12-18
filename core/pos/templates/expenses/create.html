@@ -11,6 +11,8 @@
 
 {% block form_title %}{% if action == 'add' %}Registrar gasto{% else %}Editar gasto{% endif %}{% endblock %}
 {% block form_fields %}
+{# Clave del envío (core/pos/clave_envio.py): un doble envío del alta no registra otro gasto. #}
+{% if action == 'add' %}<input type="hidden" name="clave_envio" value="{{ clave_envio }}">{% endif %}
 <div class="fp-gasto" data-fp-gasto>
     <header class="fp-gasto-intro">
         <div><span class="fp-eyebrow">Gastos del día a día</span><h2>Guarda el detalle de tu gasto</h2><p>Adjunta el recibo, escribe una nota o conserva ambos junto a tu gasto.</p></div>

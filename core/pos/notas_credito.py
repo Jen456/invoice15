@@ -52,9 +52,10 @@ def validar_factura(venta, company):
                                f'en {company.get_environment_type_display()}.')
 
 
-def crear(company, venta_id, lineas, motivo, punto=None):
+def crear(company, venta_id, lineas, motivo, punto=None, clave_envio=None):
     """Nota de crédito guardada y aún sin firmar. lineas: [(id de detalle de la venta, cantidad)] o None = todo lo pendiente.
     `punto`: punto de emisión ya validado para el usuario (core/configuracion/puntos.py); sin punto, el predeterminado.
+    `clave_envio`: la de la pantalla (core/pos/clave_envio.py); un envío simultáneo con la misma choca al guardar la nota.
 
     Debe llamarse dentro de una transacción (la vista firma a continuación con emision.preparar).
     """
@@ -91,6 +92,7 @@ def crear(company, venta_id, lineas, motivo, punto=None):
     nota.receipt = receipt_para_emitir(company, VOUCHER_TYPE[1][0], electronica=True, punto=punto)
     nota.voucher_number = nota.generate_voucher_number()
     nota.voucher_number_full = nota.get_voucher_number_full()
+    nota.clave_envio = clave_envio
     nota.save()
     for detalle, cantidad in a_acreditar:
         # Precio con IVA y descripción de la línea de la factura (NULL / '' en las anteriores, que siguen igual): una

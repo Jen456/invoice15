@@ -1,12 +1,13 @@
 import json
 import logging
+import uuid
 from datetime import date
 from decimal import Decimal
 
 from django.contrib import messages
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.contrib.auth.models import Group
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import Q
 from django.http import HttpResponse, HttpResponseRedirect
 from django.urls import reverse_lazy
@@ -20,7 +21,7 @@ from core.pos.choices import MEDIOS_DE_PAGO, PAYMENT_METHOD
 from core.cobros import servicios as cobros
 from core.configuracion import puntos as pt
 from core.configuracion.servicios import requisitos_de_emision, secuencia_configurada
-from core.pos import emision, lineas_venta, listados
+from core.pos import clave_envio, emision, lineas_venta, listados
 from core.pos import clientes
 from core.pos.clientes import consumidor_final, unir_correos
 from core.pos.notas_credito import crear as crear_nota_credito, es_consumidor_final
@@ -196,11 +197,18 @@ class SaleCreateView(GroupPermissionMixin, CreateView):
                     data = {'mensaje': proformas.MENSAJES['borrador_descartado'].format(
                         numero=p.numero_completo, estado=proformas._estado_en_texto(p)), 'url': proformas._url_ver(p.pk)}
             elif action == 'add':
+                # Clave del envío (core/pos/clave_envio.py): lo primero, antes de bloquear la cotización o reservar el número.
+                # Si esta pantalla ya emitió la factura (doble clic, reintento), se responde con ella sin crear nada.
+                previa = clave_envio.existente(Sale, clave_envio.leer(request))
+                if previa is not None:
+                    return HttpResponse(json.dumps(self.repetida(previa)), content_type='application/json')
                 if request.POST['receipt'] == VOUCHER_TYPE[2][0] and request.company.environment_type == emision.PRODUCCION:
                     raise ValueError('El ticket de venta no está disponible en Producción: emite una factura.')
                 proforma_id, proforma = (request.POST.get('proforma_id') or '').strip(), None
                 borrador_id, borrador = (request.POST.get('borrador_id') or '').strip(), None
                 with transaction.atomic():
+                    # Antes que la cotización y la secuencia: otro envío en curso con la misma clave se espera y se devuelve.
+                    clave_envio.esperar_turno(Sale, clave_envio.leer(request))
                     if proforma_id or borrador_id:
                         # Factura de una proforma: se bloquea ANTES de reservar el número (orden fijo proforma → secuencia).
                         from core.proformas import servicios as proformas
@@ -271,6 +279,7 @@ class SaleCreateView(GroupPermissionMixin, CreateView):
                             raise ValueError(PLAZO_CREDITO) from None
                         if sale.end_credit < sale.date_joined:
                             raise ValueError(PLAZO_ANTERIOR)
+                    sale.clave_envio = clave_envio.leer(request)   # dos envíos a la vez: el segundo choca aquí y se deshace
                     sale.save()
                     # Precio distinto del catálogo: con permiso o desde la proforma que se factura (core/pos/lineas_venta.py).
                     lineas_venta.comprobar_precios(request, lineas, proforma)
@@ -364,13 +373,27 @@ class SaleCreateView(GroupPermissionMixin, CreateView):
                 data = clientes.alta_rapida(request, CLIENTE_REPETIDO)
             else:
                 data['error'] = 'No ha seleccionado ninguna opción'
+        except clave_envio.Repetido as e:
+            data = self.repetida(e.documento)
+        except IntegrityError as e:
+            # Fuera de la transacción de la venta, ya deshecha (número incluido): solo el choque de la clave del envío.
+            previa = (clave_envio.existente(Sale, clave_envio.leer(request))
+                      if action == 'add' and clave_envio.es_choque(e, 'venta_clave_envio_unica') else None)
+            data = self.repetida(previa) if previa is not None else {'error': str(e)}
         except Exception as e:
             data['error'] = str(e)
         return HttpResponse(json.dumps(data), content_type='application/json')
 
+    @staticmethod
+    def repetida(venta):
+        """Respuesta de un envío repetido: la factura que ya existe, sin volver a enviarla (lo pendiente lo retoma el listado)."""
+        impresion = None if venta.create_electronic_invoice else str(reverse_lazy('sale_admin_print_invoice', kwargs={'pk': venta.id}))
+        return clave_envio.respuesta(venta, 'factura' if venta.create_electronic_invoice else 'venta', impresion)
+
     def get_context_data(self, **kwargs):
         context = super().get_context_data()
         context['title'] = f'Nuevo registro de una Venta'
+        context['clave_envio'] = uuid.uuid4().hex   # idempotencia de la emisión (core/pos/clave_envio.py)
         context['frmClient'] = ClientForm()
         context['list_url'] = self.success_url
         context['action'] = 'add'

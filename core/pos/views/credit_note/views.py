@@ -1,8 +1,9 @@
 import json
+import uuid
 
 from django.contrib import messages
 
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import Q
 from django.http import HttpResponseRedirect, HttpResponse
 from django.urls import reverse_lazy
@@ -11,7 +12,7 @@ from django.views.generic import CreateView, DeleteView, FormView
 from core.pos.forms import CreditNoteForm, CreditNote, CreditNoteDetail, Company, Sale, Receipt, SaleDetail, VOUCHER_TYPE, INVOICE_STATUS, IDENTIFICATION_TYPE
 from core.configuracion import puntos as pt
 from core.configuracion.servicios import requisitos_de_emision, secuencia_configurada
-from core.pos import emision, listados
+from core.pos import clave_envio, emision, listados
 from core.pos.notas_credito import AUTORIZADOS, acreditado_por_detalle, crear as crear_nota_credito
 from core.pos.utilities.sri import SRI
 from core.reports.forms import ReportForm
@@ -81,13 +82,20 @@ class CreditNoteCreateView(GroupPermissionMixin, CreateView):
         data = {}
         try:
             if action == 'add':
+                # Clave del envío (core/pos/clave_envio.py): lo primero, antes de bloquear la factura o reservar el número.
+                clave = clave_envio.leer(request)
+                previa = clave_envio.existente(CreditNote, clave)
+                if previa is not None:
+                    return HttpResponse(json.dumps(clave_envio.respuesta(previa, 'nota de crédito')), content_type='application/json')
                 # Reglas en el servidor (core/pos/notas_credito.py): cantidades, precios y tarifa salen de la factura.
                 # Una línea que la pantalla envía sin marcar (`state` 0) no se acredita (antes se acreditaba igual).
                 lineas = [(i['id'], i['quantity']) for i in json.loads(request.POST['products']) if i.get('state', 1) != 0]
                 # Punto de emisión fijado al formulario (`punto`), validado otra vez para este usuario; sin él, su punto activo.
                 punto = pt.punto_del_formulario(request.user, request.company, request.POST.get('punto'))
                 with transaction.atomic():
-                    credit_note = crear_nota_credito(request.company, request.POST['sale'], lineas, request.POST.get('motive'), punto=punto)
+                    clave_envio.esperar_turno(CreditNote, clave)   # antes que la factura y la secuencia
+                    credit_note = crear_nota_credito(request.company, request.POST['sale'], lineas, request.POST.get('motive'), punto=punto,
+                                                     clave_envio=clave)
                     emision.preparar(credit_note)   # si la firma falla, la nota se deshace: nada salió al SRI
                 data = credit_note.generate_electronic_invoice()
             elif action == 'search_sale':
@@ -108,6 +116,13 @@ class CreditNoteCreateView(GroupPermissionMixin, CreateView):
                     data.append(item)
             else:
                 data['error'] = 'No ha seleccionado ninguna opción'
+        except clave_envio.Repetido as e:
+            data = clave_envio.respuesta(e.documento, 'nota de crédito')
+        except IntegrityError as e:
+            # Fuera de la transacción de la nota, ya deshecha (número incluido): solo el choque de la clave del envío.
+            previa = (clave_envio.existente(CreditNote, clave_envio.leer(request))
+                      if action == 'add' and clave_envio.es_choque(e, 'nota_credito_clave_envio_unica') else None)
+            data = clave_envio.respuesta(previa, 'nota de crédito') if previa is not None else {'error': str(e)}
         except Exception as e:
             data['error'] = str(e)
         return HttpResponse(json.dumps(data), content_type='application/json')
@@ -127,6 +142,7 @@ class CreditNoteCreateView(GroupPermissionMixin, CreateView):
     def get_context_data(self, **kwargs):
         context = super().get_context_data()
         context['title'] = f'Nuevo registro de una Nota de Credito - {self.voucher_number_full}'
+        context['clave_envio'] = uuid.uuid4().hex   # idempotencia de la emisión (core/pos/clave_envio.py)
         context['list_url'] = self.success_url
         context['action'] = 'add'
         context.update(self.contexto_punto)
