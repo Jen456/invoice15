@@ -1,10 +1,10 @@
 # Handoff compartido — frontend
 
-## Cierre comercial, rama `fase/cierre-comercial` sin publicar (Claude, 17/12/2026)
+## Cierre comercial, PUBLICADO el 20/12/2026 02:54 UTC como `18b1a51` (Claude; rama `fase/cierre-comercial`, ya en `plataforma`)
 
 Encargo de la propietaria del 17/12/2026 sobre el alcance aprobado (`FacturaPorAqui_Mejoras_Cotizaciones_2026-12-14.pdf`): completar el backend, optimizar cada módulo, comprobar los recorridos entre módulos y preparar la salida a producción. Parte de `plataforma` `73c2523` e incluye `fase/cotizaciones-en-comprobantes`.
 
-**Hash definitivo del código: `18b1a5122d09d5d0bc42ae453d927fc8cdc552f1` (`18b1a51`).** El código de la aplicación es el de `9a333d5`; `18b1a51` solo añade encima la corrección de dos pruebas en `tests/`. Los commits posteriores de la rama solo añaden documentación y evidencias en `entregas/` (este archivo incluido); se comprueba con `git diff --stat 18b1a51 fase/cierre-comercial -- . ':!entregas'`, que sale vacío. **No publicar ni fusionar a `plataforma`: espera la autorización expresa de SuproHosting para ese hash.**
+**Hash definitivo del código: `18b1a5122d09d5d0bc42ae453d927fc8cdc552f1` (`18b1a51`).** El código de la aplicación es el de `9a333d5`; `18b1a51` solo añade encima la corrección de dos pruebas en `tests/`. Los commits posteriores de la rama solo añaden documentación y evidencias en `entregas/` (este archivo incluido); se comprueba con `git diff --stat 18b1a51 fase/cierre-comercial -- . ':!entregas'`, que sale vacío. **Publicado el 20/12/2026 a las 02:54 UTC con la autorización expresa de SuproHosting; `plataforma` contiene esta rama, así que Codex puede partir de `plataforma`. Registro de la publicación y vuelta atrás: [cierre-comercial/publicacion.md](cierre-comercial/publicacion.md).**
 
 - **Estado por módulo, rendimiento, suites y recorridos:** [cierre-comercial/LEEME.md](cierre-comercial/LEEME.md).
 - **Respaldo, ensayo de migraciones y restauración:** [cierre-comercial/ensayo-migraciones.md](cierre-comercial/ensayo-migraciones.md).

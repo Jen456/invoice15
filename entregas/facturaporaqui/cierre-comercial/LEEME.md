@@ -11,7 +11,8 @@ completar el backend, optimizar cada módulo, comprobar los recorridos entre mó
   sobre `9a333d5`. De `3b84336` a `18b1a51` solo cambian `static/js/functions.js` (aviso «Sin respuesta del servidor» con
   «Reintentar») y tres archivos de `tests/`, sin Python de la aplicación, migraciones ni despliegue: ver «Suites
   definitivas» y «Después de la suite PostgreSQL completa» más abajo.
-- Producción sigue en `plataforma` `73c2523`. **Sin publicar: espera la aprobación expresa de SuproHosting.**
+- **Publicado el 20/12/2026 a las 02:54 UTC** (19/12, 21:54 de Ecuador) con la autorización expresa de SuproHosting:
+  producción atiende `18b1a51` y `plataforma` contiene esta rama. Registro en [publicacion.md](publicacion.md).
 - Frente a producción (sin `entregas/`): 342 archivos (228 nuevos y 114 modificados), 77.670 líneas añadidas y 548 quitadas, en 354 commits.
 - Contratos nuevos para las pantallas (Codex): [../CONTRATOS-CODEX-CIERRE-COMERCIAL.md](../CONTRATOS-CODEX-CIERRE-COMERCIAL.md).
 
@@ -19,29 +20,29 @@ completar el backend, optimizar cada módulo, comprobar los recorridos entre mó
 
 | Módulo | Corregido | Optimizado | Probado | Publicado | Pendiente real |
 |---|---|---|---|---|---|
-| Inicio | El gráfico «Ventas» ya no cuenta rechazadas, sin autorizar ni de pruebas, y resta las notas de crédito. Nuevo resumen con indicadores, pendientes y alertas (`POST /dashboard/ action=resumen`, `GET /contabilidad/api/inicio/`) | Panel de 91 a 34 consultas (121 → 60 ms); gráfico de 28 a 7 | `test_cc_inicio.py`, navegador | No: espera aprobación | Pintar las tarjetas y accesos rápidos (Codex). Umbral de «stock bajo» (decisión) |
-| Empresa y configuración | Sin defectos | Aviso «Configura tu facturación» y «Locales y puntos» leen las secuencias una sola vez | `test_cc_menu_consultas.py`, navegador | No | Abrir Numeración y Diseño de factura fuera del piloto (protegido). Simplificar la pantalla inicial (Codex) |
-| Usuarios y permisos | Un Administrador ya no puede cambiar la clave del Propietario, bajarle el rol ni quitarlo; la empresa no puede quedarse sin Propietario | Menú del rol: de ~28 consultas por página a 2 | `test_cc_usuarios_propietario.py` | No | Permisos por punto de emisión al consultar (decisión pendiente; al emitir ya se valida) |
-| Clientes y proveedores | Duplicados por identificación normalizada con «usar el existente»; el perfil del portal ya no crea un cliente vacío; alta de cliente desde la cotización | Listado de clientes: 15.019 → 11 consultas (15,0 → 1,4 s) | `test_cc_ventas_duplicados.py`, `test_cc_ventas_cliente_en_cotizacion.py` | No | Botones «Usar el existente» y «Nuevo cliente» en cotización (Codex). Clientes compartidos sigue en piloto |
-| Cotizaciones | Dentro de «Comprobantes emitidos»; convertir repetido responde con la factura existente | Buscadores de producto y cliente con consultas fijas (7 y 8) | `test_cotizaciones_en_comprobantes.py`, recorrido 1, navegador | No | Prefijo PRO-/COT-, textos «Proforma» en PDF y correo (decisión) |
-| Facturación | Una sola factura ante doble clic, envíos simultáneos y reintento por pérdida de conexión (clave del envío; aviso «Sin respuesta del servidor» con «Reintentar», que repite la misma petición); reintento con cupo agotado ya no da 403 | «Facturas emitidas» ver todo: 167 s → 6,8 s (160.010 → 19 consultas); productos 11,9 s → 0,2 s | `test_cc_clave_envio.py`, carrera real en PostgreSQL, recorridos 1 y 4, navegador (doble envío y corte de conexión: 3 envíos, 1 factura) | No | Paginación en la pantalla (servidor listo; Codex). Selector «incluye/no incluye IVA» (contradice el contrato vigente) |
-| Comprobantes electrónicos | Reenvío por correo en retención, liquidación, nota de débito y guía; causa del error del SRI visible; filtros en servidor | Listados sin leer el XML firmado de cada fila | `test_cc_comprobantes.py`, navegador | No | «Corregir y reenviar» un devuelto (toca secuenciales: protegido). Formulario de filtros (Codex) |
-| Notas de crédito y débito | Una sola nota ante doble clic, envíos simultáneos y reintento por pérdida de conexión (NC y ND); borrado doble de NC ya no descuenta dos veces; causa del error | Listado NC: 13.010 → 23 consultas (15,1 → 0,7 s) | `test_cc_clave_envio.py`, carrera real en PostgreSQL, recorrido 5, navegador (corte de conexión: 2 envíos, 1 nota de crédito) | No | NC como ajuste económico sin reingreso y devolución de dinero (decisión contable) |
-| Retenciones y liquidaciones | La retención propone los códigos de la última al mismo proveedor; repetido ya se rechazaba (confirmado) | — | `test_cc_precarga.py`, recorrido 2 | No | Ninguno |
-| Guías de remisión | Trae transportista y placa de la última guía; doble envío parcial = una sola guía | — | `test_cc_precarga.py`, `test_cc_clave_envio.py`, navegador | No | Ninguno |
-| Compras | Compra repetida rechazada (confirmado) | Listado en 5 consultas | `test_cc_compras.py`, recorridos 2 y 3 | No | Listado único «Documentos de compra» (Codex) |
-| Gastos | Doble envío = un solo gasto | Recibos por completar: 49 → 10 consultas con 40 recibos | `test_cc_compras.py`, `test_cc_clave_envio.py` | No | Ninguno |
-| Importación | Clave ya importada queda como «duplicado» sin volver a consultar al SRI | Lote de 500 claves: 1.005 → 17 consultas | `test_cc_compras.py`, recorrido 6 | No | Descarga automática desde el SRI (falta confirmar el mecanismo que admite el SRI) |
-| Inventario y almacén | Ajuste de stock rechaza negativos | Inventario a fecha: 9,8 → 2,8 s; exportación XLSX: +390 → +94 MB de memoria | `test_cc_inventario_cartera.py`, recorridos 3 y 4 | No | Varios almacenes y traslados: módulo que no existe (decisión de alcance). Kardex valorado sigue en piloto |
-| Cuentas por cobrar | Resumen de vencimientos por antigüedad; días vencidos por fila | Listado ver todo: 7,2 → 2,8 s; índice parcial por vencimiento | `test_cc_inventario_cartera.py`, PostgreSQL, recorrido 1 | No | Anticipos de clientes (decisión contable). Paginación en pantalla (Codex) |
-| Cuentas por pagar | Pago idempotente (doble clic = un pago); vencimientos | Resumen en una consulta indexada | `test_cc_inventario_cartera.py`, recorrido 2 | No | Anticipos a proveedores (decisión contable) |
+| Inicio | El gráfico «Ventas» ya no cuenta rechazadas, sin autorizar ni de pruebas, y resta las notas de crédito. Nuevo resumen con indicadores, pendientes y alertas (`POST /dashboard/ action=resumen`, `GET /contabilidad/api/inicio/`) | Panel de 91 a 34 consultas (121 → 60 ms); gráfico de 28 a 7 | `test_cc_inicio.py`, navegador | Sí, 20/12/2026 | Pintar las tarjetas y accesos rápidos (Codex). Umbral de «stock bajo» (decisión) |
+| Empresa y configuración | Sin defectos | Aviso «Configura tu facturación» y «Locales y puntos» leen las secuencias una sola vez | `test_cc_menu_consultas.py`, navegador | Sí, 20/12/2026 | Abrir Numeración fuera del piloto (protegido). Simplificar la pantalla inicial (Codex) |
+| Usuarios y permisos | Un Administrador ya no puede cambiar la clave del Propietario, bajarle el rol ni quitarlo; la empresa no puede quedarse sin Propietario | Menú del rol: de ~28 consultas por página a 2 | `test_cc_usuarios_propietario.py` | Sí, 20/12/2026 | Permisos por punto de emisión al consultar (decisión pendiente; al emitir ya se valida) |
+| Clientes y proveedores | Duplicados por identificación normalizada con «usar el existente»; el perfil del portal ya no crea un cliente vacío; alta de cliente desde la cotización | Listado de clientes: 15.019 → 11 consultas (15,0 → 1,4 s) | `test_cc_ventas_duplicados.py`, `test_cc_ventas_cliente_en_cotizacion.py` | Sí, 20/12/2026 | Botones «Usar el existente» y «Nuevo cliente» en cotización (Codex). Clientes compartidos sigue en piloto |
+| Cotizaciones | Dentro de «Comprobantes emitidos»; convertir repetido responde con la factura existente | Buscadores de producto y cliente con consultas fijas (7 y 8) | `test_cotizaciones_en_comprobantes.py`, recorrido 1, navegador | Sí, 20/12/2026 | Prefijo PRO-/COT-, textos «Proforma» en PDF y correo (decisión) |
+| Facturación | Una sola factura ante doble clic, envíos simultáneos y reintento por pérdida de conexión (clave del envío; aviso «Sin respuesta del servidor» con «Reintentar», que repite la misma petición); reintento con cupo agotado ya no da 403 | «Facturas emitidas» ver todo: 167 s → 6,8 s (160.010 → 19 consultas); productos 11,9 s → 0,2 s | `test_cc_clave_envio.py`, carrera real en PostgreSQL, recorridos 1 y 4, navegador (doble envío y corte de conexión: 3 envíos, 1 factura) | Sí, 20/12/2026 | Paginación en la pantalla (servidor listo; Codex). Selector «incluye/no incluye IVA» (contradice el contrato vigente) |
+| Comprobantes electrónicos | Reenvío por correo en retención, liquidación, nota de débito y guía; causa del error del SRI visible; filtros en servidor | Listados sin leer el XML firmado de cada fila | `test_cc_comprobantes.py`, navegador | Sí, 20/12/2026 | «Corregir y reenviar» un devuelto (toca secuenciales: protegido). Formulario de filtros (Codex) |
+| Notas de crédito y débito | Una sola nota ante doble clic, envíos simultáneos y reintento por pérdida de conexión (NC y ND); borrado doble de NC ya no descuenta dos veces; causa del error | Listado NC: 13.010 → 23 consultas (15,1 → 0,7 s) | `test_cc_clave_envio.py`, carrera real en PostgreSQL, recorrido 5, navegador (corte de conexión: 2 envíos, 1 nota de crédito) | Sí, 20/12/2026 | NC como ajuste económico sin reingreso y devolución de dinero (decisión contable) |
+| Retenciones y liquidaciones | La retención propone los códigos de la última al mismo proveedor; repetido ya se rechazaba (confirmado) | — | `test_cc_precarga.py`, recorrido 2 | Sí, 20/12/2026 | Ninguno |
+| Guías de remisión | Trae transportista y placa de la última guía; doble envío parcial = una sola guía | — | `test_cc_precarga.py`, `test_cc_clave_envio.py`, navegador | Sí, 20/12/2026 | Ninguno |
+| Compras | Compra repetida rechazada (confirmado) | Listado en 5 consultas | `test_cc_compras.py`, recorridos 2 y 3 | Sí, 20/12/2026 | Listado único «Documentos de compra» (Codex) |
+| Gastos | Doble envío = un solo gasto | Recibos por completar: 49 → 10 consultas con 40 recibos | `test_cc_compras.py`, `test_cc_clave_envio.py` | Sí, 20/12/2026 | Ninguno |
+| Importación | Clave ya importada queda como «duplicado» sin volver a consultar al SRI | Lote de 500 claves: 1.005 → 17 consultas | `test_cc_compras.py`, recorrido 6 | Sí, 20/12/2026 | Descarga automática desde el SRI (falta confirmar el mecanismo que admite el SRI) |
+| Inventario y almacén | Ajuste de stock rechaza negativos | Inventario a fecha: 9,8 → 2,8 s; exportación XLSX: +390 → +94 MB de memoria | `test_cc_inventario_cartera.py`, recorridos 3 y 4 | Sí, 20/12/2026 | Varios almacenes y traslados: módulo que no existe (decisión de alcance). Kardex valorado sigue en piloto |
+| Cuentas por cobrar | Resumen de vencimientos por antigüedad; días vencidos por fila | Listado ver todo: 7,2 → 2,8 s; índice parcial por vencimiento | `test_cc_inventario_cartera.py`, PostgreSQL, recorrido 1 | Sí, 20/12/2026 | Anticipos de clientes (decisión contable). Paginación en pantalla (Codex) |
+| Cuentas por pagar | Pago idempotente (doble clic = un pago); vencimientos | Resumen en una consulta indexada | `test_cc_inventario_cartera.py`, recorrido 2 | Sí, 20/12/2026 | Anticipos a proveedores (decisión contable) |
 | Caja y bancos | — | — | — | — | Módulo que no existe: cuentas, caja y conciliación esperan muestras de extractos (decisión D6). No bloquea el resto |
-| Contabilidad | Apertura: orden de bloqueos, permisos del histórico, capacidades con sustituta en curso | `GET /contabilidad/api/inicio/` 883 ms, 51 consultas | `test_cc_contabilidad.py`, 20 archivos de PostgreSQL | No | Asientos automáticos (espera al contador: apagado). Estados financieros (D5), cierre de mes (decisión 8), pantalla «Corregir apertura» (Codex) |
-| Tributario | Conciliación documental en la revisión del mes; 104, 103 y ATS marcan «provisional» con sus motivos | Revisión: 4,5 → 1,2 s (2.785 → 62 consultas); 104: 2,4 → 0,8 s | `test_cc_tributario.py`, `test_cc_conciliacion.py`, recorrido 6 | No | Formulario 101 (reglas sin validar), estados Preparado/Validado/Presentado (decisión), Supercias (no existe) |
-| Reportes | Aviso de resultado provisional; CSV de ventas desde el servidor | Ventas todo: 89 → 7 s; ganancias: 11 s → 0,13 s | `test_cc_reportes.py` | No | Botón CSV, aviso y atajos de período en pantalla (Codex) |
-| Suscripciones | Solicitud de factura una sola vez por pago; activación manual sin duplicar períodos | — | `test_cc_suscripciones.py`, recorrido 7 | No | Emitir la factura de la suscripción desde la plataforma (decisión D8) |
-| Documentos y archivos | Sin defectos | Permisos leídos una vez por petición | `test_cc_compras.py` | No | Los XML y RIDE por `/media/` comprueban empresa, no permiso del módulo (decisión) |
-| Otros: acceso, seguridad y multiempresa | Sin defectos | Menú armado una vez por petición | Suite completa | No | Caducidad del enlace de recuperación de clave (decisión) |
+| Contabilidad | Apertura: orden de bloqueos, permisos del histórico, capacidades con sustituta en curso | `GET /contabilidad/api/inicio/` 883 ms, 51 consultas | `test_cc_contabilidad.py`, 20 archivos de PostgreSQL | Sí, 20/12/2026 | Asientos automáticos (espera al contador: apagado). Estados financieros (D5), cierre de mes (decisión 8), pantalla «Corregir apertura» (Codex) |
+| Tributario | Conciliación documental en la revisión del mes; 104, 103 y ATS marcan «provisional» con sus motivos | Revisión: 4,5 → 1,2 s (2.785 → 62 consultas); 104: 2,4 → 0,8 s | `test_cc_tributario.py`, `test_cc_conciliacion.py`, recorrido 6 | Sí, 20/12/2026 | Formulario 101 (reglas sin validar), estados Preparado/Validado/Presentado (decisión), Supercias (no existe) |
+| Reportes | Aviso de resultado provisional; CSV de ventas desde el servidor | Ventas todo: 89 → 7 s; ganancias: 11 s → 0,13 s | `test_cc_reportes.py` | Sí, 20/12/2026 | Botón CSV, aviso y atajos de período en pantalla (Codex) |
+| Suscripciones | Solicitud de factura una sola vez por pago; activación manual sin duplicar períodos | — | `test_cc_suscripciones.py`, recorrido 7 | Sí, 20/12/2026 | Emitir la factura de la suscripción desde la plataforma (decisión D8) |
+| Documentos y archivos | Sin defectos | Permisos leídos una vez por petición | `test_cc_compras.py` | Sí, 20/12/2026 | Los XML y RIDE por `/media/` comprueban empresa, no permiso del módulo (decisión) |
+| Otros: acceso, seguridad y multiempresa | Sin defectos | Menú armado una vez por petición | Suite completa | Sí, 20/12/2026 | Caducidad del enlace de recuperación de clave (decisión) |
 | Otros: sitio público | Sin cambios | — | — | — | Formulario de contacto real (decisión: destino y privacidad) |
 
 «Probado» nombra la prueba propia del módulo; además, todo pasa por las dos suites completas de abajo.
@@ -210,9 +211,12 @@ vuelta atrás en el orden ensayado (primero el código; la base, solo sin tráfi
 
 ## Sigue protegido (no se abrió)
 
-Numeración y Diseño de factura fuera de sus pilotos, clientes compartidos, Complemento Contable (por lista de RUC),
+Numeración fuera de su piloto, clientes compartidos, Complemento Contable (por lista de RUC),
 asientos automáticos (matriz del contador sin validar) y «corregir y reenviar» un comprobante devuelto. No cambian los
 cálculos de impuestos y totales, la generación y firma del XML, el envío al SRI, los secuenciales ni el RIDE.
+
+«Diseño de factura» no está en esa lista: en producción ya estaba abierto a todas las empresas desde el 02/12/2026
+(`FPA_DISENO_FACTURA_PILOTO=*`) y esta publicación no cambió ningún interruptor.
 
 ## Bitácoras por paquete
 
@@ -220,4 +224,5 @@ cálculos de impuestos y totales, la generación y firma del XML, el envío al S
 [compras.md](compras.md) · [inventario-cartera.md](inventario-cartera.md) ·
 [tributario-suscripciones.md](tributario-suscripciones.md) · [inicio-reportes.md](inicio-reportes.md) ·
 [contabilidad.md](contabilidad.md) · [optimizacion.md](optimizacion.md) · [recorridos.md](recorridos.md) ·
-[clave-envio.md](clave-envio.md) · [navegador.md](navegador.md) · [ensayo-migraciones.md](ensayo-migraciones.md)
+[clave-envio.md](clave-envio.md) · [navegador.md](navegador.md) · [ensayo-migraciones.md](ensayo-migraciones.md) ·
+[publicacion.md](publicacion.md)
