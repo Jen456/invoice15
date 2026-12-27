@@ -22,7 +22,6 @@ PROVEEDOR_FIJO = {
     "nombre": "FACTURAPORAQUI",
     "ruc": "0941609729001",
     "email": "soporte@facturaporaqui.com",
-    "direccion": "Milagro, Manta y Rumiñahui",
 }
 DESCRIPCIONES = {
     "clasico": "Plantilla original de FacturaPorAquí. Seleccionada por defecto.",

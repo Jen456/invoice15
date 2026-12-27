@@ -177,7 +177,7 @@
                 {% if proveedor %}
                     <p>Sistema de facturación electrónica:<br>{{ proveedor.nombre }}</p>
                     <p>RUC Proveedor: {{ proveedor.ruc }}</p>
-                    <p>{{ proveedor.email }}<br>{{ proveedor.direccion }}</p>
+                    <p>{{ proveedor.email }}{% if proveedor.direccion %}<br>{{ proveedor.direccion }}{% endif %}</p>
                 {% else %}
                     <p>FacturaPorAquí</p>
                 {% endif %}

@@ -31,7 +31,7 @@ def test_ticket_de_factura(client, admin, venta):
     texto = " ".join(PdfReader(io.BytesIO(respuesta.content)).pages[0].extract_text().split()).upper()
     assert f"FACTURA N.º {venta.voucher_number_full}" in texto and "TICKET N.º" not in texto
     assert "FACTURAPORAQUI" in texto and "0941609729001" in texto and "SOPORTE@FACTURAPORAQUI.COM" in texto
-    assert "MILAGRO, MANTA Y RUMIÑAHUI" in texto
+    assert "RUMIÑAHUI" not in texto   # la dirección física del proveedor no se publica
     assert " Y CLAVE " not in texto and "SU USUARIO" not in texto and "PORTAL" not in texto
     assert "%%" not in texto and "CONTRIBUYENTE ESPECIAL" not in texto   # la empresa no es contribuyente especial
 
@@ -71,6 +71,7 @@ def test_ticket_de_factura_sin_firmar_con_los_datos_del_xml(client, admin, empre
 def test_ride_con_datos_del_proveedor(venta):
     with company_context(venta.company):
         html = render_to_string("sale/format/invoice.html", {"sale": venta, "access_code_barcode": ""})
-    for dato in ("RUC Proveedor", "0941609729001", "FACTURAPORAQUI", "soporte@facturaporaqui.com", "Milagro, Manta y Rumiñahui"):
+    for dato in ("RUC Proveedor", "0941609729001", "FACTURAPORAQUI", "soporte@facturaporaqui.com"):
         assert dato in html
+    assert "Rumiñahui" not in html   # la dirección física del proveedor no se publica
     assert "Contribuyente Especial" not in html

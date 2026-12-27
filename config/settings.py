@@ -243,9 +243,10 @@ FPA_CORREO_FACTURACION = env('FPA_CORREO_FACTURACION', default='bill@facturapora
 # Vacío: no se emite en Producción.
 FPA_RUC_PROVEEDOR = env('FPA_RUC_PROVEEDOR', default='')
 # Datos del proveedor que se imprimen junto al RUC Proveedor en el RIDE y en el ticket (sin teléfono).
+# La dirección física NO se publica, por seguridad del proveedor: dejarla vacía.
 FPA_PROVEEDOR_NOMBRE = env('FPA_PROVEEDOR_NOMBRE', default='FACTURAPORAQUI')
 FPA_PROVEEDOR_EMAIL = env('FPA_PROVEEDOR_EMAIL', default='soporte@facturaporaqui.com')
-FPA_PROVEEDOR_DIRECCION = env('FPA_PROVEEDOR_DIRECCION', default='Milagro, Manta y Rumiñahui')
+FPA_PROVEEDOR_DIRECCION = env('FPA_PROVEEDOR_DIRECCION', default='')
 
 # Sesiones y cookies. El JavaScript existente lee la cookie csrftoken, por eso
 # CSRF_COOKIE_HTTPONLY queda en False.

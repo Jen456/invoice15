@@ -501,7 +501,8 @@ class TestMuestra:
             texto = ' '.join(textos_pdf(r.content))
             assert 'Marca de muestra' in texto and 'Gracias por su compra' in texto
             assert 'FACTURAPORAQUI · RUC Proveedor: 0941609729001' in texto
-            assert 'soporte@facturaporaqui.com · Milagro, Manta y Rumiñahui' in texto
+            assert 'soporte@facturaporaqui.com' in texto
+            assert 'Rumiñahui' not in texto   # la dirección física del proveedor no se publica
             assert 'No debe aparecer' not in texto
 
     def test_la_muestra_usa_el_estilo_pedido(self, piloto, rojo, contextos):
