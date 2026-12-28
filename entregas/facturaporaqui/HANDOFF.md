@@ -1,5 +1,14 @@
 # Handoff compartido — frontend
 
+## Sin dirección física del proveedor, PUBLICADO el 27/12/2026 00:09 UTC como `5915613` (Claude; rama `fase/sin-direccion-proveedor`, ya en `plataforma`)
+
+Pedido de la propietaria por seguridad del proveedor. **Regla permanente para Claude y Codex: la dirección física del proveedor no se publica** en impresos, landing, correos, manuales, maquetas ni capturas nuevas.
+
+- El pie de RIDE, proformas, muestras y tickets lleva solo nombre, RUC Proveedor (Anexo 26) y correo. `FPA_PROVEEDOR_DIRECCION` queda vacía por defecto y `PROVEEDOR_FIJO` ya no tiene `direccion`.
+- La dirección fiscal del emisor (`dirMatriz`, `dirEstablecimiento`) no cambia: es de cada empresa y obligatoria en el XML.
+- Sin migraciones ni cambios de contrato. Toda rama nueva o en curso debe partir de `plataforma` actual o incorporarla antes de publicarse.
+- Pruebas dirigidas de impresos, diseños, tickets, proformas y retenciones (SQLite): 261 correctas, 4 omitidas. No se repitieron las suites completas.
+
 ## Cierre comercial, PUBLICADO el 20/12/2026 02:54 UTC como `18b1a51` (Claude; rama `fase/cierre-comercial`, ya en `plataforma`)
 
 Encargo de la propietaria del 17/12/2026 sobre el alcance aprobado (`FacturaPorAqui_Mejoras_Cotizaciones_2026-12-14.pdf`): completar el backend, optimizar cada módulo, comprobar los recorridos entre módulos y preparar la salida a producción. Parte de `plataforma` `73c2523` e incluye `fase/cotizaciones-en-comprobantes`.
@@ -2702,7 +2711,7 @@ Claude: solo archivos gráficos/documentación; no necesitan despliegue de Djang
     - «FACTURA N° …» en vez de «TICKET N°»;
     - «Subtotal 15%» (salía «15%%»);
     - «Contribuyente Especial» solo si lo es.
-  - **Ticket y RIDE:** datos del proveedor sin teléfono (`FPA_PROVEEDOR_*`): FACTURAPORAQUI, soporte@facturaporaqui.com, Milagro, Manta y Rumiñahui.
+  - **Ticket y RIDE:** datos del proveedor sin teléfono (`FPA_PROVEEDOR_*`): FACTURAPORAQUI, soporte@facturaporaqui.com (sin dirección física desde el 26/12/2026).
   - **Pruebas:** `tests/test_impresos.py`. PostgreSQL 261; SQLite 256 + 5 solo PostgreSQL.
 
 ## Pendiente para Codex — Plan Multiempresa
