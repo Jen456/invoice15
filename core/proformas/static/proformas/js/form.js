@@ -28,17 +28,19 @@ var fpForm = {
             tarifa: Number(p.tarifa), nombre_tarifa: p.nombre_tarifa, stock: p.stock, inventariado: p.inventoried
         };
     },
+    // Devuelve si añadió la línea (el alta rápida de un producto lo usa para decir qué pasó).
     agregar: function (producto) {
         if (fpForm.ids().indexOf(producto.id) !== -1) {
             message_error('Ese producto ya está en la cotización: cambia la cantidad de su línea.');
-            return;
+            return false;
         }
         if (fpForm.lineas.length >= fpForm.config.max_lineas) {
             message_error('Una cotización admite hasta ' + fpForm.config.max_lineas + ' líneas.');
-            return;
+            return false;
         }
         fpForm.lineas.push(fpForm.desdeProducto(producto));
         fpForm.dibujar();
+        return true;
     },
     // Importes en centavos (contrato §1): T = precio con IVA × cantidad − descuento; base e IVA se derivan. null si algún
     // dato de la línea no es válido.
@@ -329,6 +331,26 @@ $(function () {
             }
         }
     });
+    // Sin resultados: ayuda bajo el buscador (con el permiso, recuerda «Crear producto aquí»).
+    var sinResultados = document.getElementById('fp-proforma-sin-resultados');
+    buscador.on('autocompleteresponse', function (evento, ui) {
+        sinResultados.hidden = !this.value.trim() || ui.content.length !== 0;
+    }).on('input autocompleteselect', function () { sinResultados.hidden = true; });
+    // «Crear producto aquí»: la misma alta rápida de la factura (static/js/fp-producto-rapido.js; sin el botón no hace
+    // nada). En la cotización el producto se añade aunque se cree sin existencias: el stock solo se informa.
+    var zonaProductos = document.getElementById('fp-proforma-productos');
+    if (window.fpProductoRapido && zonaProductos) {
+        fpProductoRapido.iniciar({
+            documento: 'cotización', empresa: zonaProductos.dataset.company, buscador: buscador[0], exigeExistencias: false,
+            // Al añadirlo, la ayuda «no encontramos productos» de la búsqueda anterior ya no aplica.
+            agregar: function (producto) {
+                var anadido = fpForm.agregar(producto);
+                if (anadido) { sinResultados.hidden = true; }
+                return anadido;
+            },
+            textoAgregado: 'Revisa la cantidad, el precio y el descuento antes de guardar.'
+        });
+    }
     $('#fp-abrir-busqueda').on('click', function () {
         $('#fp-modal-productos').modal('show');
         fpForm.buscarEnModal();

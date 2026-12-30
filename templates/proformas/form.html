@@ -1,5 +1,5 @@
 {% extends 'form.html' %}
-{% load static %}
+{% load static permisos %}
 {% block assets_form %}
     <script src="{% static 'lib/select2-4.0.13/js/select2.min.js' %}"></script>
     <script src="{% static 'lib/select2-4.0.13/js/i18n/es.js' %}"></script>
@@ -7,10 +7,12 @@
     <link rel="stylesheet" href="{% static 'lib/select2-4.0.13/css/select2-bootstrap4.min.css' %}">
     <script src="{% static 'js/fp-importes.js' %}"></script>
     <script src="{% static 'js/fp-lineas.js' %}"></script>
+    <script src="{% static 'js/fp-producto-rapido.js' %}"></script>
     <script src="{% static 'proformas/js/form.js' %}"></script>
 {% endblock %}
 
 {% block form_fields %}
+    {% permisos_de 'add_product' as fp_alta %}
     {% if aviso_estado %}<div class="alert alert-warning" role="status">{{ aviso_estado }}</div>{% endif %}
     <div id="fp-errores" class="alert alert-danger d-none" role="alert" tabindex="-1"></div>
     <p class="text-muted small">Cotización sin validez tributaria. Número: {% if proforma %}{{ proforma.numero }}{% else %}se asigna al guardar{% endif %}.</p>
@@ -99,7 +101,7 @@
         <small id="fp-ocultar-vendedor-ayuda" class="form-text text-muted">El PDF muestra solo la empresa emisora. Quién preparó la cotización queda registrado en el sistema.</small>
     </div>
 
-    <div class="card p-3 fp-stage-group"><h2 class="h5">2 · Productos y condiciones</h2>
+    <div class="card p-3 fp-stage-group" id="fp-proforma-productos" data-company="{{ company.pk }}"><h2 class="h5">2 · Productos y condiciones</h2>
         <div class="form-group">
             <label for="fp-buscar-producto">Agregar producto (nombre o código; Enter busca por código de barras)</label>
             <div class="input-group">
@@ -108,8 +110,12 @@
                     <button type="button" class="btn btn-primary" id="fp-abrir-busqueda"><i class="fas fa-search" aria-hidden="true"></i> Buscar productos</button>
                 </div>
             </div>
-            <small class="form-text text-muted">Incluye productos sin stock: en la cotización el stock solo se informa. Los precios incluyen IVA y se pueden negociar; el descuento es un porcentaje entero, igual que en la factura.</small>
+            <small class="form-text text-muted">Incluye productos sin stock: en la cotización el stock solo se informa. Los precios incluyen IVA y se pueden negociar; el descuento es un porcentaje entero, igual que en la factura.{% if fp_alta.add_product %} Si el producto aún no existe, puedes crearlo sin salir de esta cotización.{% endif %}</small>
         </div>
+        {# La misma alta rápida de la factura (static/js/fp-producto-rapido.js): solo con permiso para crear productos. #}
+        {% if fp_alta.add_product %}<div class="fp-sale-tools"><button type="button" class="btn btn-outline-primary fp-open-product" data-product-url="{% url 'product_create' %}" aria-haspopup="dialog" aria-controls="fp-product-dialog"><i class="fas fa-plus" aria-hidden="true"></i> Crear producto aquí</button></div>{% endif %}
+        <p id="fp-product-status" class="alert alert-info" role="status" hidden></p>
+        <div id="fp-proforma-sin-resultados" class="fp-sale-empty" hidden>No encontramos productos con esa búsqueda; los que ya están en la cotización no se repiten.{% if fp_alta.add_product %} Puedes usar «Crear producto aquí» sin perder los datos de esta cotización.{% endif %}</div>
         <div class="invalid-feedback d-block" data-campo="lineas"></div>
         <p id="fp-orden-ayuda" class="fp-orden-ayuda"><span aria-hidden="true">⋮⋮</span> Arrastra el asa para cambiar el orden de las líneas, o enfócala y usa las flechas arriba y abajo. La cotización sale en este orden.</p>
         <div class="table-responsive">
@@ -154,6 +160,7 @@
 {% endblock %}
 
 {% block content_form_before %}
+    {% include "sale/admin/_producto_rapido.html" with fp_documento="cotización" %}
     <div id="fp-modal-productos" class="modal fade" tabindex="-1" role="dialog" aria-labelledby="fp-modal-productos-titulo" aria-hidden="true">
         <div class="modal-dialog modal-lg" role="document">
             <div class="modal-content">
