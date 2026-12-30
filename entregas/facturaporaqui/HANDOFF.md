@@ -1,8 +1,8 @@
 # Handoff compartido — frontend
 
-## Crear producto desde la cotización, SIN publicar (Claude; rama `fase/cotizacion-crear-producto`, desde `plataforma` `5c0dc24`)
+## Crear producto desde la cotización, PUBLICADO el 30/12/2026 21:15 UTC como `3528b9a` (Claude; rama `fase/cotizacion-crear-producto`, ya en `plataforma`)
 
-Pedido de la propietaria del 30/12/2026: que en la cotización se pueda crear el producto «tal como se hace para emitir una factura». **No está en `plataforma` ni en producción: espera su autorización.**
+Pedido de la propietaria del 30/12/2026: que en la cotización se pueda crear el producto «tal como se hace para emitir una factura». Autorizado por ella el mismo día. **Hash publicado: `3528b9a1f6de10fccbd476247c187ddc68608f36`**; los commits posteriores de la rama solo tocan `entregas/`. Sin migraciones; volcado previo `pre-20261230-211430-3528b9a1.dump`; comprobación de lectura en producción con la cuenta de demostración: botón y diálogo en cotización y factura, sin errores. Revertir: `desplegar.sh pruebas --revertir` (vuelve a `5915613`).
 
 - **Qué hace:** el editor de cotizaciones (`/proformas/add/` y `/proformas/update/<pk>/`) tiene «Crear producto aquí» con el mismo diálogo de la factura. Solo lo ve el rol con `add_product`; el alta sigue yendo a `product_create`, que exige ese permiso.
 - **Un solo diálogo para las dos pantallas:** la lógica que estaba en `core/pos/static/sale/admin/js/llenado.js` pasó a `static/js/fp-producto-rapido.js` (`fpProductoRapido.iniciar({documento, empresa, buscador, agregar, exigeExistencias, textoAgregado})`). La factura lo inicia desde `llenado.js` y la cotización desde `core/proformas/static/proformas/js/form.js`. La plantilla `sale/admin/_producto_rapido.html` recibe `fp_documento` («factura» si no se indica) para sus textos.
