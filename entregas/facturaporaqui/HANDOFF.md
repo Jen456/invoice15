@@ -1,5 +1,18 @@
 # Handoff compartido — frontend
 
+## Crear producto desde la cotización, SIN publicar (Claude; rama `fase/cotizacion-crear-producto`, desde `plataforma` `5c0dc24`)
+
+Pedido de la propietaria del 30/12/2026: que en la cotización se pueda crear el producto «tal como se hace para emitir una factura». **No está en `plataforma` ni en producción: espera su autorización.**
+
+- **Qué hace:** el editor de cotizaciones (`/proformas/add/` y `/proformas/update/<pk>/`) tiene «Crear producto aquí» con el mismo diálogo de la factura. Solo lo ve el rol con `add_product`; el alta sigue yendo a `product_create`, que exige ese permiso.
+- **Un solo diálogo para las dos pantallas:** la lógica que estaba en `core/pos/static/sale/admin/js/llenado.js` pasó a `static/js/fp-producto-rapido.js` (`fpProductoRapido.iniciar({documento, empresa, buscador, agregar, exigeExistencias, textoAgregado})`). La factura lo inicia desde `llenado.js` y la cotización desde `core/proformas/static/proformas/js/form.js`. La plantilla `sale/admin/_producto_rapido.html` recibe `fp_documento` («factura» si no se indica) para sus textos.
+- **Única diferencia de comportamiento:** en la factura un producto con control de existencias (nace sin stock) no se añade hasta registrar su entrada; en la cotización se añade igual, porque ahí el stock solo se informa.
+- **Empresa de la pestaña:** el diálogo manda ahora `X-FPA-Empresa` en sus peticiones (antes no lo hacía, tampoco en la factura). Si la empresa activa cambió en otra pestaña, el servidor responde 409 `empresa_cambiada` y no se crea el producto en la otra empresa.
+- **Además:** bajo el buscador de la cotización aparece la ayuda «No encontramos productos…» cuando la búsqueda no da resultados, y se retira al añadir el producto (también en la factura, donde antes se quedaba a la vista).
+- Sin migraciones, sin cambios en vistas, modelos, rutas ni contratos del servidor.
+- **Para Codex:** el aspecto del botón, de la ayuda y del diálogo se puede cambiar. Hay que conservar `.fp-open-product` con `data-product-url`, los ids `fp-product-*` del diálogo, `#fp-product-status`, `#fp-proforma-productos` con `data-company`, `#fp-proforma-sin-resultados` y el orden de carga (el módulo común antes del script que lo inicia).
+- **Pruebas:** `tests/test_alta_producto_en_cotizacion.py` (8 nuevas) y `tests/test_alta_producto_en_factura.py`, en SQLite y en PostgreSQL; suite SQLite completa (4.521 pruebas, las de solo PostgreSQL omitidas): sin fallos. Recorrido en navegador (escritorio y teléfono, cotización y factura, datos ficticios): 37 comprobaciones correctas con `capturas/cotizacion-crear-producto-20261230/fpa-cot-producto.mjs` sobre la vista previa de `previa_cot_producto.sh`.
+
 ## Sin dirección física del proveedor, PUBLICADO el 27/12/2026 00:09 UTC como `5915613` (Claude; rama `fase/sin-direccion-proveedor`, ya en `plataforma`)
 
 Pedido de la propietaria por seguridad del proveedor. **Regla permanente para Claude y Codex: la dirección física del proveedor no se publica** en impresos, landing, correos, manuales, maquetas ni capturas nuevas.
